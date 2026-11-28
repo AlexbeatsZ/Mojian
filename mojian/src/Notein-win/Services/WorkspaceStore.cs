@@ -746,7 +746,7 @@ public sealed class WorkspaceStore
             if ((external || stale) && File.Exists(path))
             {
                 var disk = File.ReadAllBytes(path);
-                var diskContent = disk.AsMemory();
+                ReadOnlyMemory<byte> diskContent = disk;
                 if (inLibrary)
                     try { diskContent = PageFileFormat.ReadContent(disk); diskHead = PageFileFormat.ReadHead(path).Page; }
                     catch (Exception error) when (error is JsonException or InvalidDataException) { diskHead = null; }
