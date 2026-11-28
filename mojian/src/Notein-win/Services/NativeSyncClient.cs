@@ -460,7 +460,8 @@ public sealed class NativeSyncClient : IDisposable
             var remaining = await Task.Run(ScanStable, cancellation).ConfigureAwait(false);
             if (remaining == null)
             { SetStatus(NativeSyncPhase.WaitingForIdle, "本地变更事务进行中，等待稳定快照后同步"); return false; }
-            var pending = remaining.Keys.Union(_state.Files.Keys).Count(path => remaining.GetValueOrDefault(path)?.Hash != Hash(_state.Files, path) && !IsHeld(path));
+            // Retired v2 names stay in an old checkpoint (their tombstones are never received): not pending.
+            var pending = remaining.Keys.Union(_state.Files.Keys).Count(path => !NativeSyncStorage.IsLegacy(path) && remaining.GetValueOrDefault(path)?.Hash != Hash(_state.Files, path) && !IsHeld(path));
             if (truncated) pending = Math.Max(pending, 1);
             if (failures.Count > 0)
             {

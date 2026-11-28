@@ -318,7 +318,7 @@ class PageContentRepositoryTest {
     }
 
     @Test
-    fun externalReplacementReportingOurExactStampIsStillRefusedBySave() {
+    fun externalReplacementReportingOurExactStampIsKeptForReviewBySave() {
         val root = Files.createTempDirectory("mojian-same-stamp-external").toFile()
         try {
             val repository = PageContentRepository(root)
@@ -334,13 +334,37 @@ class PageContentRepositoryTest {
             assertEquals(document.diskStamp, repository.pageStamp("book", "page"))
 
             document.objects += InsertObject.NoteLink("more", 1f, 2f, 300f, 32f, "b", "s", "p", "more")
-            assertThrows(IllegalStateException::class.java) { repository.save(document) }
-            assertEquals(external, file.readText())
+            // A save never refuses: the editor's version is published, the displaced one waits for review.
+            repository.save(document)
+            assertTrue(file.readText().contains("\"more\""))
+            val record = repository.editorConflicts.records().single()
+            assertEquals(file.relativeTo(root).invariantSeparatorsPath, record.path)
+            assertEquals(external, record.other.readText())
         } finally { root.deleteRecursively() }
     }
 
     @Test
-    fun realExternalContentChangeIsStillRefusedEvenWhenMtimeLooksOld() {
+    fun externalRewriteOfUnchangedContentSavesWithoutConflict() {
+        val root = Files.createTempDirectory("mojian-volatile-external").toFile()
+        try {
+            val repository = PageContentRepository(root)
+            val document = PageInsertDocument("book", "page")
+            document.objects += InsertObject.NoteLink("mine", 1f, 2f, 300f, 32f, "b", "s", "p", "mine")
+            repository.save(document)
+            val file = repository.pageFile("book", "page")
+            // A sync merge that only raised revision/updatedAt (or a page head) changed nothing the editor would lose.
+            val json = org.json.JSONObject(file.readText()).put("revision", 99).put("updatedAt", "2030-01-01T00:00:00Z")
+            replaceByRename(file, json.toString())
+            assertTrue(file.setLastModified(1_700_000_000_000L))
+            document.objects += InsertObject.NoteLink("more", 1f, 2f, 300f, 32f, "b", "s", "p", "more")
+            repository.save(document)
+            assertTrue(file.readText().contains("\"more\""))
+            assertTrue(repository.editorConflicts.records().isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun realExternalContentChangeIsKeptForReviewEvenWhenMtimeLooksOld() {
         val root = Files.createTempDirectory("mojian-mtime-external").toFile()
         try {
             val repository = PageContentRepository(root)
@@ -358,8 +382,12 @@ class PageContentRepositoryTest {
             assertTrue(repository.pageChanged("book", "page"))
             assertFalse(repository.pageUnchangedSince("book", "page", stamp))
             document.objects += InsertObject.NoteLink("more", 1f, 2f, 300f, 32f, "b", "s", "p", "more")
-            assertThrows(IllegalStateException::class.java) { repository.save(document) }
-            assertEquals(external, file.readText())
+            // A save never refuses: the editor's version is published, the displaced one waits for review.
+            repository.save(document)
+            assertTrue(file.readText().contains("\"more\""))
+            val record = repository.editorConflicts.records().single()
+            assertEquals(file.relativeTo(root).invariantSeparatorsPath, record.path)
+            assertEquals(external, record.other.readText())
         } finally { root.deleteRecursively() }
     }
 

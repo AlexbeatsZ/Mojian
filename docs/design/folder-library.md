@@ -83,3 +83,20 @@ opened. Read-only opening never writes; folders without an id get one derived fr
 A page file whose head cannot be read keeps its place through the head of its previous version
 (`.mojian/previous`), and loading the page recovers the content from there, on every client.
 
+
+### Editor save conflicts
+
+A save never refuses (user rule, 2026-11-28, after a tablet kept refusing every save of a homework page). Both
+clients remember the content the open document derives from (Android: the loaded/saved content; Windows: a content
+hash per loaded/saved stamp). When the page file changed under the editor:
+
+- content equal to that base (a head-only rewrite such as a sync merge raising `sheetCount`, or only `revision`/
+  `updatedAt`): the disk head is kept and the editor's content is saved, silently;
+- content different: the disk version is copied to `.mojian-sync/editor-conflicts/<id>/other.mojian` (never synced; a
+  second displaced version of the same page is merged in with the BOTH union), the editor's version is saved, and the
+  page appears in the same conflict review (M/A/D, red/green/yellow preview). Choices: keep this device's file, take
+  the displaced version, or keep both items of each. A page deleted while it changed under the device is kept the
+  same way. Library structure edits (folder add/rename/remove by another device) are still refused until reload.
+
+Failure that led here: the Android sync merged an open page (head only) without updating the editor's identity, so
+every later save was refused and the strokes stayed only in memory; the refusal path never offered the review.

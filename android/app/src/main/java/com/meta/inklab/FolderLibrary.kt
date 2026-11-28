@@ -378,7 +378,7 @@ class FolderLibrary(val root: File) {
 
     /** Turns [library] (canonical JSON) into folder operations; [writeContent] supplies new page content. */
     @Synchronized
-    fun apply(library: JSONObject, beforeWrite: (File) -> Unit = {}, afterWrite: (File, String?) -> Unit = { _, _ -> }) {
+    fun apply(library: JSONObject, beforeDelete: (File) -> Unit = {}, afterWrite: (File, String?) -> Unit = { _, _ -> }) {
         ensureIndex()
         val placements = mutableListOf<Placement>()
         fun addSection(section: JSONObject, parent: String, owner: String) {
@@ -397,7 +397,7 @@ class FolderLibrary(val root: File) {
 
         for ((id, relative) in index.pages.filterKeys { it !in wanted }) {
             val file = absolute(relative)
-            if (file.isFile) { beforeWrite(file); file.delete() }
+            if (file.isFile) { beforeDelete(file); file.delete() }
             assetDirectory(id).deleteRecursively()
             index.pages.remove(id); index.pageMeta.remove(id); index.keys.remove(id); index.pageOwner.remove(id)
         }
@@ -444,7 +444,6 @@ class FolderLibrary(val root: File) {
             .sortedByDescending { currentRelative(it)!!.length }.forEach { item ->
                 val current = absolute(currentRelative(item)!!)
                 val temporary = File(current.parentFile, ".mojian-move-${java.util.UUID.randomUUID()}")
-                if (item.isPage) beforeWrite(current)
                 check(current.renameTo(temporary)) { "无法移动 ${current.name}" }
                 moveIndex(currentRelative(item)!!, temporary.relativeTo(root).invariantSeparatorsPath, item.isPage)
                 staged += item.id
@@ -471,7 +470,7 @@ class FolderLibrary(val root: File) {
                     afterWrite(target, source.path)
                     index.pages[item.id] = finalRelative(item)
                 }
-                writePageHead(item, target, keys.getValue(item.id), beforeWrite, afterWrite)
+                writePageHead(item, target, keys.getValue(item.id), afterWrite)
             }
             index.keys[item.id] = keys.getValue(item.id)
         }
@@ -485,14 +484,14 @@ class FolderLibrary(val root: File) {
 
     private fun pageMetadata(page: JSONObject) = JSONObject(page.toString()).apply { remove("id"); remove("title") }
 
-    private fun writePageHead(item: Placement, target: File, key: String, beforeWrite: (File) -> Unit, afterWrite: (File, String?) -> Unit) {
+    private fun writePageHead(item: Placement, target: File, key: String, afterWrite: (File, String?) -> Unit) {
         val meta = pageMetadata(item.json)
         index.pageOwner[item.id] = item.owner
         if (target.isFile && item.id in index.pages) {
             val stored = index.pageMeta[item.id]?.let(::JSONObject)
             val unchanged = stored != null && WorkspaceJson.fingerprint(stored) == WorkspaceJson.fingerprint(meta)
             if (unchanged && index.keys[item.id] == key) return
-            beforeWrite(target)
+            // The head is rewritten around the content on disk now, so another device's strokes are never replaced.
             val file = target.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
             val content = file.optJSONObject("content") ?: JSONObject()
             atomicJson(target, PageFileFormat.compose(item.id, key, if (unchanged) stored!! else meta, content))

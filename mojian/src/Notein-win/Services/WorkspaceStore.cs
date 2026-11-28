@@ -39,10 +39,36 @@ public sealed class WorkspaceStore
     private static (long Length, long Modified)? Stamp(string path) => File.Exists(path)
         ? (new FileInfo(path).Length, File.GetLastWriteTimeUtc(path).Ticks) : null;
     private void Observe(string path) { lock (_sync) _observedFiles[path] = Stamp(path); }
-    private void GuardExternalWrite(string path)
+    /// <summary>Versions an editor save or deletion displaced, awaiting the user's choice in the conflict review.</summary>
+    public EditorConflictStore EditorConflicts => _editorConflicts ??= new EditorConflictStore(RootDirectory);
+    private EditorConflictStore? _editorConflicts;
+    private bool _conflictPending;
+    private void RaisePendingConflicts()
     {
-        if (_observedFiles.TryGetValue(path, out var seen) && seen != Stamp(path))
-            throw new IOException("笔记已在另一台设备更新，已阻止覆盖。请等待同步完成并重新加载笔记库。");
+        bool raise;
+        lock (_sync) { raise = _conflictPending; _conflictPending = false; }
+        if (raise) EditorConflictRecorded?.Invoke();
+    }
+    /// <summary>Raised (outside the store lock) after a displaced version was kept for review.</summary>
+    public event Action? EditorConflictRecorded;
+    // Page path -> (stamp a document was loaded or saved at -> SHA-256 of its content). A save compares the disk content with
+    // the version its document derives from: a head-only rewrite by another writer is no conflict, an older document is.
+    private readonly Dictionary<string, Dictionary<string, string>> _versionHashes = new(StringComparer.Ordinal);
+    private void RememberVersion(string path, string? stamp, string hash)
+    {
+        if (stamp == null) return;
+        if (!_versionHashes.TryGetValue(path, out var versions) || versions.Count > 32) _versionHashes[path] = versions = new(StringComparer.Ordinal);
+        versions[stamp] = hash;
+    }
+    private static string ContentHash(ReadOnlySpan<byte> content) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
+    private string RelativePath(string path) => Path.GetRelativePath(RootDirectory, path).Replace('\\', '/');
+
+    /// <summary>Before deleting a file that changed under this device: keep that version for review instead of losing it.</summary>
+    private bool PreserveExternalChange(string path)
+    {
+        if (!_observedFiles.TryGetValue(path, out var seen) || seen == Stamp(path) || !File.Exists(path)) return false;
+        EditorConflicts.Record(RelativePath(path), path);
+        return true;
     }
 
     /// <summary>True when an observed page changed or another device added, moved or renamed library items.</summary>
@@ -306,7 +332,10 @@ public sealed class WorkspaceStore
     public bool SaveLibrary(NotebookLibrary library)
     {
         using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
-        lock (_sync) return SaveLibraryCore(library);
+        bool saved;
+        lock (_sync) saved = SaveLibraryCore(library);
+        RaisePendingConflicts();
+        return saved;
     }
 
     /// <param name="structureChecked">The deletion transaction checked the structure before moving its files aside.</param>
@@ -398,7 +427,7 @@ public sealed class WorkspaceStore
         foreach (var (id, relative) in _index.Pages.Where(pair => !wanted.Contains(pair.Key)).ToArray())
         {
             var path = Absolute(relative);
-            if (File.Exists(path)) { GuardExternalWrite(path); File.Delete(path); }
+            if (File.Exists(path)) { if (PreserveExternalChange(path)) _conflictPending = true; File.Delete(path); }
             ForgetPath(path);
             var assets = AssetDirectory(id);
             if (Directory.Exists(assets)) Directory.Delete(assets, recursive: true);
@@ -451,7 +480,7 @@ public sealed class WorkspaceStore
         {
             var current = Absolute(CurrentRelative(item)!);
             var temporary = Path.Combine(Path.GetDirectoryName(current)!, $".mojian-move-{Guid.NewGuid():N}");
-            if (item.IsPage) { GuardExternalWrite(current); File.Move(current, temporary); }
+            if (item.IsPage) File.Move(current, temporary); // a move keeps the bytes on disk: nothing to guard
             else Directory.Move(current, temporary);
             staged[item.Id] = temporary;
             MoveIndexPrefix(CurrentRelative(item)!, Path.GetRelativePath(RootDirectory, temporary).Replace('\\', '/'), item.IsPage);
@@ -663,10 +692,13 @@ public sealed class WorkspaceStore
         RestoreMissingCurrent(path);
         if (!File.Exists(path)) { Observe(path); throw new PageContentMissingException(notebookId, pageId); }
         var inLibrary = _index.Pages.ContainsKey(pageId);
+        string? loadedHash = null;
         PageDocument Parse(byte[] raw)
         {
             var content = inLibrary ? PageFileFormat.ReadContent(raw) : raw;
-            return JsonSerializer.Deserialize<PageDocument>(content.Span, PageJsonOptions) ?? throw new JsonException("页面为空");
+            var parsed = JsonSerializer.Deserialize<PageDocument>(content.Span, PageJsonOptions) ?? throw new JsonException("页面为空");
+            loadedHash = ContentHash(content.Span);
+            return parsed;
         }
         PageDocument document;
         try { document = Parse(File.ReadAllBytes(path)); }
@@ -686,6 +718,7 @@ public sealed class WorkspaceStore
         if (_observedFiles.TryGetValue(path, out var previous) && previous != Stamp(path)) _localVersions.Remove(path);
         Observe(path);
         document.DiskStamp = PageStamp(path);
+        if (loadedHash != null) RememberVersion(path, document.DiskStamp, loadedHash);
         return document;
     }
 
@@ -702,24 +735,46 @@ public sealed class WorkspaceStore
         lock (_sync)
         {
             var path = PagePath(snapshot.PageId);
-            GuardExternalWrite(path);
             var current = PageStamp(path);
-            if (current != null && snapshot.DiskStamp != current && !(_localVersions.TryGetValue(path, out var local) && local.Contains(snapshot.DiskStamp)))
-                throw new IOException("页面已更新，已阻止旧页面覆盖。请重新加载。");
+            var inLibrary = _index.Pages.ContainsKey(snapshot.PageId);
+            // A save never refuses (docs/design/folder-library.md "Editor save conflicts"). When the file changed under the
+            // editor, its head is kept; if its content differs from what this store last read or wrote, that version is
+            // kept for review and the editor's version is published.
+            var external = _observedFiles.TryGetValue(path, out var seen) && seen != Stamp(path);
+            var stale = current != null && snapshot.DiskStamp != current && !(_localVersions.TryGetValue(path, out var local) && local.Contains(snapshot.DiskStamp));
+            JsonObject? diskHead = null;
+            if ((external || stale) && File.Exists(path))
+            {
+                var disk = File.ReadAllBytes(path);
+                var diskContent = disk.AsMemory();
+                if (inLibrary)
+                    try { diskContent = PageFileFormat.ReadContent(disk); diskHead = PageFileFormat.ReadHead(path).Page; }
+                    catch (Exception error) when (error is JsonException or InvalidDataException) { diskHead = null; }
+                var known = snapshot.DiskStamp != null && _versionHashes.TryGetValue(path, out var baseVersions) ? baseVersions.GetValueOrDefault(snapshot.DiskStamp) : null;
+                if (known != ContentHash(diskContent.Span))
+                {
+                    EditorConflicts.Record(RelativePath(path), path);
+                    _conflictPending = true;
+                }
+                if (diskHead != null) _index.PageRaw[snapshot.PageId] = diskHead.ToJsonString();
+            }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var content = JsonSerializer.SerializeToUtf8Bytes(snapshot, PageJsonOptions);
-            var bytes = _index.Pages.ContainsKey(snapshot.PageId)
-                ? PageFileFormat.Compose(snapshot.PageId, _index.Keys[snapshot.PageId], StoredHead(snapshot.PageId), content)
+            var bytes = inLibrary
+                ? PageFileFormat.Compose(snapshot.PageId, _index.Keys[snapshot.PageId], diskHead ?? StoredHead(snapshot.PageId), content)
                 : content;
             var encodeMs = clock.Elapsed.TotalMilliseconds;
             AtomicWrite(path, bytes);
+            var writtenHash = ContentHash(content);
             System.Diagnostics.Trace.TraceInformation($"MojianSave encode {encodeMs:F1} ms, write {clock.Elapsed.TotalMilliseconds - encodeMs:F1} ms, {bytes.Length} bytes");
             if (!_localVersions.TryGetValue(path, out var versions)) _localVersions[path] = versions = new HashSet<string?>();
             versions.Add(snapshot.DiskStamp);
             snapshot.DiskStamp = PageStamp(path);
             versions.Add(snapshot.DiskStamp);
+            RememberVersion(path, snapshot.DiskStamp, writtenHash);
             Observe(path);
         }
+        RaisePendingConflicts();
     }
 
     internal static void WriteRecoverySnapshot(string path, PageDocument snapshot) =>
@@ -744,9 +799,10 @@ public sealed class WorkspaceStore
             }
             if (pageIds == null && _index.Folders.TryGetValue(notebookId, out var notebookFolder))
                 files.AddRange(Directory.EnumerateFiles(Absolute(notebookFolder), "*", SearchOption.AllDirectories));
-            foreach (var path in files.Distinct()) GuardExternalWrite(path);
+            foreach (var path in files.Distinct()) if (PreserveExternalChange(path)) _conflictPending = true;
             WorkspaceDeletionTransaction.Execute(RootDirectory, files.Distinct(), () => SaveLibraryCore(library, structureChecked: true));
         }
+        RaisePendingConflicts();
     }
 
     /// <summary>A file a crashed deletion moved aside is restored only while its page or folder still exists.</summary>

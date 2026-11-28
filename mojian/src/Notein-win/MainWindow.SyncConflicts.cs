@@ -46,12 +46,16 @@ public partial class MainWindow
     }
 
     /// <summary>Reads the conflict list once per change of the conflict record (it parses both copies of every file).</summary>
-    private async Task RefreshSyncConflictsAsync(NativeSyncClient client, WorkspaceStore store)
+    private async Task RefreshSyncConflictsAsync(NativeSyncClient? client, WorkspaceStore store)
     {
-        var record = client.Snapshot.ConflictDirectory is { } folder ? Path.Combine(folder, "conflicts.json") : null;
-        (string, long, DateTime)? stamp = record != null && File.Exists(record) ? (record, new FileInfo(record).Length, File.GetLastWriteTimeUtc(record)) : null;
+        var record = client?.Snapshot.ConflictDirectory is { } folder ? Path.Combine(folder, "conflicts.json") : null;
+        var synced = record != null && File.Exists(record);
+        // Versions an editor save displaced are reviewed in the same list (docs/design/folder-library.md "Editor save conflicts").
+        var editor = store.EditorConflicts.Signature();
+        (string, long, DateTime)? stamp = synced ? (record + "|" + editor, new FileInfo(record!).Length, File.GetLastWriteTimeUtc(record!))
+            : editor.Length > 0 ? ("|" + editor, 0, default) : null;
         if (stamp == _conflictRecordStamp) return;
-        var items = stamp == null ? [] : await Task.Run(client.ConflictReview);
+        var items = stamp == null ? [] : await Task.Run(() => (synced ? client!.ConflictReview() : []).Concat(store.EditorConflicts.Items()).ToList());
         if (!ReferenceEquals(store, ViewModel.Store)) return;
         _conflictRecordStamp = stamp;
         ViewModel.SetSyncConflicts(items);
@@ -101,10 +105,23 @@ public partial class MainWindow
         var discarded = row.Item.LocalOnly ?? 0;
         if (choice == NativeSyncChoice.Remote && (discarded > 0 || row.Mark == ConflictMark.Delete) &&
             !ConfirmSyncChoice(row.Mark == ConflictMark.Delete ? $"删除「{row.Label}」？" : $"移除本机独有的 {discarded} 项？")) return;
-        if (_nativeSyncClient is not { } client) { ShowConflictNotice("同步未连接"); return; }
         if (_nativeSyncRunning) { ShowConflictNotice("同步进行中，稍后再试"); return; }
         if (!ViewModel.CanApplyNativeSync) { ShowConflictNotice("正在保存，稍后再试"); return; }
         var store = ViewModel.Store;
+        if (store.EditorConflicts.Contains(row.Path))
+        {
+            // Resolved locally inside the incoming-application barrier, which reloads the open page.
+            try
+            {
+                if (!ViewModel.TryApplyNativeSync(() => store.EditorConflicts.Resolve(row.Path, choice), () => !_pageMetadataSavePending))
+                    ShowConflictNotice("正在保存，稍后再试");
+            }
+            catch (Exception error) { ShowConflictNotice(error.Message); }
+            await RefreshSyncConflictsAsync(_nativeSyncClient, store);
+            if (_nativeSyncClient != null && !_nativeSyncLifetime.IsCancellationRequested) _ = RunNativeSync();
+            return;
+        }
+        if (_nativeSyncClient is not { } client) { ShowConflictNotice("同步未连接"); return; }
         _nativeSyncRunning = true;
         ViewModel.IsResolvingSyncConflict = true;
         try

@@ -237,7 +237,8 @@ class NativeSyncClient(
             }
             val epoch = localMutations.capture() ?: run { setStatus("本地写入中，等待下一轮同步"); return }
             val current = hashCache.scan(root, cancelled, rejectSyncthing = true)
-            val pending = (current.keys + checkpoint.keys).count { current[it] != checkpoint[it]?.hash && !isHeldFailure(it) } + if (truncated) 1 else 0
+            // Retired v2 names stay in an old checkpoint (the server's tombstones for them are never received): not pending.
+            val pending = (current.keys + checkpoint.keys).count { !NativeSyncFiles.isLegacy(it) && current[it] != checkpoint[it]?.hash && !isHeldFailure(it) } + if (truncated) 1 else 0
             if (failures.isNotEmpty()) {
                 val (failed, reason) = failures.entries.first()
                 setStatus("其他内容已同步；${failures.size} 项无法同步：$failed（$reason）")

@@ -4,6 +4,9 @@ import java.io.File
 import org.json.JSONObject
 
 class PageContentRepository(val root: File, private val hashFile: (File) -> String? = NativeSyncFiles::hash) {
+    internal val editorConflicts = EditorConflictStore(root)
+    /** Called (on the save thread) after a save kept a displaced disk version for review. */
+    @Volatile var onEditorConflict: (() -> Unit)? = null
     private val localMutations = LocalMutationEpoch.forWorkspace(root)
     /** The v3 folder library: notebooks/sections are folders, pages `<title>.mojian`, assets `.mojian/assets/<page>`. */
     val folder = FolderLibrary(root)
@@ -60,9 +63,11 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
             check(librarySource === source) { "笔记库已重新加载，请重试操作" }
             check(!libraryChanged()) { "笔记库已在另一台设备更新，请重新加载后编辑" }
             localMutations.begin().use {
-                folder.apply(next, beforeWrite = { file ->
-                    if (observed.containsKey(file.path)) check(unchanged(file, observed[file.path], verifyContent = true)) {
-                        "页面已在另一台设备更新，已阻止覆盖；请重新加载"
+                folder.apply(next, beforeDelete = { file ->
+                    // Removing a page whose bytes changed under this device would discard another version: keep it for review.
+                    if (observed.containsKey(file.path) && !unchanged(file, observed[file.path], verifyContent = true)) {
+                        editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
+                        onEditorConflict?.invoke()
                     }
                 }, afterWrite = { file, movedFrom ->
                     // This store's own head rewrite or move: the page bytes stay this device's version.
@@ -179,7 +184,18 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
             observed[file.path] = null
         }
         val started = System.nanoTime()
-        check(unchanged(file, document.diskStamp, verifyContent = true)) { "页面已在另一台设备更新，已阻止覆盖；请重新加载" }
+        // A save never refuses (docs/design/folder-library.md "Editor save conflicts"): when the file changed under the
+        // editor, keep the disk head, and if its content differs from what the editor loaded, keep that version for review.
+        var diskHead: JSONObject? = null
+        var conflicted = false
+        if (!unchanged(file, document.diskStamp, verifyContent = true) && file.isFile) {
+            val disk = file.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
+            diskHead = disk.optJSONObject("page")
+            if (!sameContent(contentOf(disk, document.notebookId, document.pageId), document.sharedSource)) {
+                editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
+                conflicted = true
+            }
+        }
         val verified = System.nanoTime()
         // Content was verified above; continue from the stamp the disk reports now. The pre-replace
         // check below only guards the short encode/write window, so its stamp fast path is enough.
@@ -193,7 +209,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         // A library page keeps its stored head; content staged before the page joins the library is written bare.
         val pageId = document.pageId
         val output = folder.index.pages[pageId]?.let {
-            PageFileFormat.compose(pageId, folder.index.keys[pageId].orEmpty(), JSONObject(folder.index.pageMeta[pageId] ?: "{}"), json)
+            PageFileFormat.compose(pageId, folder.index.keys[pageId].orEmpty(), diskHead ?: JSONObject(folder.index.pageMeta[pageId] ?: "{}"), json)
         } ?: json
         val writtenHash = atomicWrite(file,output,expectedStamp,strokeText)
         val written = System.nanoTime()
@@ -207,6 +223,18 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         observed[file.path] = savedStamp; document.diskStamp = savedStamp
         remember(file, writtenHash, physical(file), savedStamp)
         loadedPages[file.path]=java.lang.ref.WeakReference(document)
+        if (conflicted) onEditorConflict?.invoke()
+    }
+
+    /** Page content equality ignoring the fields every save and merge bumps. */
+    private fun sameContent(left: JSONObject, right: JSONObject): Boolean {
+        fun fingerprint(value: JSONObject): String {
+            val removed = VOLATILE.associateWith { value.opt(it) }
+            VOLATILE.forEach(value::remove)
+            try { return WorkspaceJson.fingerprint(value) }
+            finally { removed.forEach { (key, old) -> if (old != null) value.put(key, old) } }
+        }
+        return fingerprint(left) == fingerprint(right)
     }
 
     private fun stamp(file: File) = if(file.isFile) "${file.lastModified()}:${file.length()}" else null
@@ -234,7 +262,13 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 
     private fun atomicWrite(file: File,json: JSONObject,expectedStamp: String?,cache: StrokeTextCache?) = atomicWrite(file,
-        beforeReplace={ check(unchanged(file, expectedStamp)) { "页面已在另一台设备更新，已阻止覆盖；请重新加载" } }) { WorkspaceJson.write(json,it,cache) }
+        beforeReplace={
+            // Changed during encoding: never refuse; keep that version for review and publish the editor's.
+            if (!unchanged(file, expectedStamp) && file.isFile) {
+                editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
+                onEditorConflict?.invoke()
+            }
+        }) { WorkspaceJson.write(json,it,cache) }
     /** Returns the SHA-256 of the bytes published at [file]. */
     private fun atomicWrite(file: File,beforeReplace: ()->Unit = {},rotatePrevious: Boolean = true,write: (java.io.Writer)->Unit): String {
         localMutations.begin().use {
@@ -373,6 +407,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
 
     companion object {
         internal const val STALE_TEMPORARY_MS = 60 * 60 * 1000L
+        private val VOLATILE = listOf("revision", "updatedAt")
 
         fun safeId(value: String): String {
             // Same component rule as native sync and Windows WorkspaceStore.SafeId.

@@ -568,7 +568,13 @@ class MainActivity : Activity() {
         fingerCursorModeEnabled = prefs.getBoolean(FINGER_CURSOR_MODE_KEY, false)
         val configured = requireNotNull(prefs.getString("sharedWorkspaceRoot",null)) { "请先选择笔记文件夹" }
         val root = File(configured).canonicalFile
-        pageContentRepository = PageContentRepository(root)
+        pageContentRepository = PageContentRepository(root).also { repository ->
+            // A save never refuses: a version it displaced waits in the conflict review.
+            repository.onEditorConflict = { runOnUiThread {
+                Toast.makeText(this, "页面在别处也改过：已保存当前内容，另一版本请在冲突审阅中选择", Toast.LENGTH_LONG).show()
+                nativeSyncController.localSaved()
+            } }
+        }
         if(root != filesDir.canonicalFile) {
             check(root.canonicalFile.toPath().startsWith(filesDir.canonicalFile.toPath()) || hasSharedStorageAccess()) {
                 "共享文件夹需要 Android 11 或更高版本，并允许墨笺访问共享笔记文件夹"
