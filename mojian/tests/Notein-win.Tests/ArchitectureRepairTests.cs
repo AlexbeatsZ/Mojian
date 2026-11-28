@@ -91,17 +91,18 @@ public sealed class ArchitectureRepairTests
     }
 
     [Fact]
-    public void FailedExternalWriteCanBePreservedWithoutOverwritingTheRemotePage()
+    public void ExternalWriteUnderTheEditorSavesLocalAndKeepsTheRemotePageForReview()
     {
         using var temp = new Workspace(); var model = temp.Model(); var live = model.FocusedDocument!;
         var other = new WorkspaceStore(temp.Root); var remote = other.LoadPage(live.NotebookId, live.PageId);
         remote.TextItems.Add(new TextItem { Text = "remote" }); other.SavePage(remote);
         var remoteBytes = File.ReadAllBytes(other.GetPageDocumentPath(live.NotebookId, live.PageId));
         live.TextItems.Add(new TextItem { Text = "unsaved local" }); live.HasPendingContentChanges = true;
-        Assert.Throws<IOException>(model.SaveAll);
-        var recovery = model.PreserveUnsavedChanges();
-        Assert.Contains("unsaved local", File.ReadAllText(Path.Combine(recovery, "current", live.NotebookId, live.PageId + ".json")));
-        Assert.Equal(remoteBytes, File.ReadAllBytes(other.GetPageDocumentPath(live.NotebookId, live.PageId)));
+        // A save never refuses: the editor's version is published, the remote bytes wait in the conflict review.
+        model.SaveAll();
+        Assert.Contains("unsaved local", File.ReadAllText(other.GetPageDocumentPath(live.NotebookId, live.PageId)));
+        var kept = Assert.Single(model.Store.EditorConflicts.Records());
+        Assert.Equal(remoteBytes, File.ReadAllBytes(kept.Other));
     }
 
     [Fact]
