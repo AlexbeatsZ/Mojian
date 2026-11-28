@@ -16,7 +16,7 @@ public sealed class EditorConflictStore(string root)
     public sealed record Record(string Path, string Other, string Folder);
 
     /// <summary>Keeps the current bytes of <paramref name="page"/> as the displaced version; an earlier one is merged in.</summary>
-    public void Record(string relativePath, string page)
+    public void Preserve(string relativePath, string page)
     {
         RequireInside(relativePath);
         lock (Gate)

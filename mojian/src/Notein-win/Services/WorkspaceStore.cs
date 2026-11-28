@@ -67,7 +67,7 @@ public sealed class WorkspaceStore
     private bool PreserveExternalChange(string path)
     {
         if (!_observedFiles.TryGetValue(path, out var seen) || seen == Stamp(path) || !File.Exists(path)) return false;
-        EditorConflicts.Record(RelativePath(path), path);
+        EditorConflicts.Preserve(RelativePath(path), path);
         return true;
     }
 
@@ -753,7 +753,7 @@ public sealed class WorkspaceStore
                 var known = snapshot.DiskStamp != null && _versionHashes.TryGetValue(path, out var baseVersions) ? baseVersions.GetValueOrDefault(snapshot.DiskStamp) : null;
                 if (known != ContentHash(diskContent.Span))
                 {
-                    EditorConflicts.Record(RelativePath(path), path);
+                    EditorConflicts.Preserve(RelativePath(path), path);
                     _conflictPending = true;
                 }
                 if (diskHead != null) _index.PageRaw[snapshot.PageId] = diskHead.ToJsonString();
