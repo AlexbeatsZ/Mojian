@@ -9,6 +9,8 @@
 
 # Current State
 
+- 2026-11-29 Android 0.8.2/code52 已装到平板：修复 v3 重构引入的“新建页面首笔前笔记库写出空白文件后每次保存被拒（Load the page before modifying it）”。保存路径已无拒绝分支；空白页（仅标识字段+空 strokes/objects）不进冲突审阅。Windows 同步改动，0.8.2 尚未部署到 OMEN/ROG/K70，未发 release。
+
 - 2026-11-28 文件夹库 v3 已上线：服务器 rev2076 为 v3（无活跃 v2 路径，迁移前 DR 快照 rev2075）。Windows/Android 0.8.1/code51、macOS 0.3.0 已发布并装到 OMEN/ROG/平板/K70；平板与 Mac 已完成首次接收并显示文件夹层级。0.8.1 起保存永不拒绝：磁盘内容与编辑器基础版本不同时保存编辑器版本，另一版本进冲突审阅（`.mojian-sync/editor-conflicts/`，见 folder-library.md "Editor save conflicts"）。OMEN 未上传页作为冲突副本在 `Chemistry/未归档页面`。读 `docs/design/folder-library.md`。
 
 - 2026-11-26 生命周期服务器0.3.1/core0.3.4已上线，真实DR恢复revision1676/1923项通过；普通升级不复制笔记。客户端0.7.45/code49支持祖先过期保留冲突，Windows37同步、Android348项(0失败/2跳过)、release/lint通过；已发版，部署与离线平板边界见当月日志。

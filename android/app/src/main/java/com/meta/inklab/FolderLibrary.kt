@@ -502,12 +502,12 @@ class FolderLibrary(val root: File) {
             val content = if (pending.isFile) pending.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
                 else JSONObject().put("version", 2).put("notebookId", item.owner).put("pageId", item.id).put("strokes", JSONArray()).put("objects", JSONArray())
             atomicJson(target, PageFileFormat.compose(item.id, key, meta, content))
-            val staged = pending.isFile
             pending.delete()
             index.pages[item.id] = target.relativeTo(root).invariantSeparatorsPath
             index.pageMeta[item.id] = meta.toString()
-            // The staged page now lives in the library file: its open document follows it.
-            afterWrite(target, if (staged) pending.path else null)
+            // The page now lives in the library file: an open document follows it, also one loaded before
+            // anything was staged (a new page opened before its first stroke).
+            afterWrite(target, pending.path)
         }
     }
 

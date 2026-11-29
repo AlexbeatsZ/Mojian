@@ -100,3 +100,12 @@ hash per loaded/saved stamp). When the page file changed under the editor:
 
 Failure that led here: the Android sync merged an open page (head only) without updating the editor's identity, so
 every later save was refused and the strokes stayed only in memory; the refusal path never offered the review.
+
+- A page file this store never read is not a refusal either (Android removed "Load the page before modifying it" in
+  0.8.2): it goes through the same comparison. Disk content without strokes and objects is blank and never a conflict
+  (both clients), since the library writes such a file for every new page.
+- When the library writes a new page's file, the open document always follows from the staged path, also when nothing
+  was staged yet. Android tracks "loaded but no file yet" as a `null` stamp: move it with `containsKey`, not by value.
+
+Second failure (2026-11-29, tablet 0.8.1): a new page was opened before its first stroke, the library then wrote the
+blank `作业 7.mojian`, the move was skipped because no staged file existed, and every save was refused.

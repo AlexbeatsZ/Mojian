@@ -71,7 +71,8 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                     }
                 }, afterWrite = { file, movedFrom ->
                     // This store's own head rewrite or move: the page bytes stay this device's version.
-                    movedFrom?.let { from -> observed.remove(from)?.let { observed[file.path] = it }; identities.remove(from)?.let { identities[file.path] = it }
+                    // containsKey, not the value: a page loaded before its file existed is observed as null.
+                    movedFrom?.let { from -> if (observed.containsKey(from)) observed[file.path] = observed.remove(from); identities.remove(from)?.let { identities[file.path] = it }
                         loadedPages.remove(from)?.let { loadedPages[file.path] = it } }
                     val stamp = stamp(file)
                     hashFile(file)?.let { hash -> remember(file, hash, physical(file), stamp, observed[file.path]) }
@@ -179,10 +180,9 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     @Synchronized
     fun save(document: PageInsertDocument) {
         val file = pageFile(document.notebookId, document.pageId)
-        if (!observed.containsKey(file.path)) {
-            check(!file.exists()) { "Load the page before modifying it" }
-            observed[file.path] = null
-        }
+        // A page file this store never read (e.g. written by the library for a new page) is not a reason to refuse:
+        // the comparison below keeps any real content found there for review.
+        if (!observed.containsKey(file.path)) observed[file.path] = null
         val started = System.nanoTime()
         // A save never refuses (docs/design/folder-library.md "Editor save conflicts"): when the file changed under the
         // editor, keep the disk head, and if its content differs from what the editor loaded, keep that version for review.
@@ -191,7 +191,8 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         if (!unchanged(file, document.diskStamp, verifyContent = true) && file.isFile) {
             val disk = file.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
             diskHead = disk.optJSONObject("page")
-            if (!sameContent(contentOf(disk, document.notebookId, document.pageId), document.sharedSource)) {
+            val diskContent = contentOf(disk, document.notebookId, document.pageId)
+            if (!isBlank(diskContent) && !sameContent(diskContent, document.sharedSource)) {
                 editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
                 conflicted = true
             }
@@ -224,6 +225,11 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         remember(file, writtenHash, physical(file), savedStamp)
         loadedPages[file.path]=java.lang.ref.WeakReference(document)
         if (conflicted) onEditorConflict?.invoke()
+    }
+
+    /** Nothing to lose: only identity fields and empty strokes/objects (the library writes this for a new page). */
+    private fun isBlank(content: JSONObject) = content.keys().asSequence().all { key ->
+        key in BLANK_FIELDS || (key in BLANK_ARRAYS && (content.optJSONArray(key)?.length() ?: 1) == 0)
     }
 
     /** Page content equality ignoring the fields every save and merge bumps. */
@@ -406,6 +412,8 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     }
 
     companion object {
+        private val BLANK_FIELDS = setOf("version", "notebookId", "pageId", "revision", "updatedAt")
+        private val BLANK_ARRAYS = setOf("strokes", "objects")
         internal const val STALE_TEMPORARY_MS = 60 * 60 * 1000L
         private val VOLATILE = listOf("revision", "updatedAt")
 

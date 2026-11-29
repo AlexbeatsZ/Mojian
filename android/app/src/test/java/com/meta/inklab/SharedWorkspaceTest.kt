@@ -122,11 +122,12 @@ class SharedWorkspaceTest {
             file.writeText("corrupt")
             assertEquals(3, repository.load("book", "page").sharedSource.getLong("revision"))
             assertTrue(root.resolve(".mojian-corrupt.previous").walkTopDown().any { it.isFile && it.readText() == "corrupt" })
-            assertThrows(IllegalStateException::class.java) { repository.save(document) }
-            assertEquals(3, contentOf(file).getLong("revision"))
+            repository.save(document) // A save never refuses (folder-library.md "Editor save conflicts").
+            assertTrue(contentOf(file).getLong("revision") >= 3)
             writeContent(file, page().put("remoteChange",true))
-            repository.load("book","page") // An export/read must not authorize an older document to overwrite this version.
-            assertThrows(IllegalStateException::class.java) { repository.save(document) }
+            repository.load("book","page") // An export/read must not authorize an older document to discard this version.
+            repository.save(document)
+            assertTrue(contentOf(file).optBoolean("remoteChange") || repository.editorConflicts.records().isNotEmpty())
             loadedLibrary.activeNotebook().title="local rename"
             val remote=FolderLibraryFixture.remoteFolder(root, "笔记")
             assertThrows(IllegalStateException::class.java) { repository.saveLibrary(loadedLibrary) }
@@ -192,9 +193,10 @@ class SharedWorkspaceTest {
             assertEquals("revision-4",current.sharedSource.getJSONArray("textItems").getJSONObject(0).getString("text"))
             repository.pageFile("book","new-page").writeText(SharedWorkspaceCodec.encodeDocument(current).put("remoteChange",true).toString())
             queue.submit(repository,document,PageInsertDocument("book","new-page")) {}
-            assertThrows(IllegalStateException::class.java) { queue.flush() }
-            assertTrue(queue.hasFailures)
-            assertTrue(JSONObject(repository.pageFile("book","new-page").readText()).getBoolean("remoteChange"))
+            queue.flush() // Never refused: the displaced external version is kept for review.
+            assertFalse(queue.hasFailures)
+            assertTrue(JSONObject(repository.pageFile("book","new-page").readText()).optBoolean("remoteChange") ||
+                repository.editorConflicts.records().isNotEmpty())
         } finally { queue.close();root.deleteRecursively() }
     }
 }
