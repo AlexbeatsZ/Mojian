@@ -15,7 +15,7 @@ public class SharedWorkspaceTests
         public void Dispose() => Directory.Delete(Path, true);
     }
     [Fact]
-    public void IncomingPageCannotBeOverwrittenByAnOlderLoadedDocument()
+    public void OlderLoadedDocumentSavesAndKeepsTheIncomingVersionForReview()
     {
         using var temp = new TemporaryDirectory();
         var desktop = new WorkspaceStore(temp.Path);
@@ -26,10 +26,36 @@ public class SharedWorkspaceTests
         incoming.TextItems.Add(new TextItem { Text = "from phone" });
         mobile.SavePage(incoming);
         Assert.True(desktop.HasExternalChanges);
-        Assert.Throws<IOException>(() => desktop.SavePage(older));
-        desktop.LoadPage("book", "page");
-        Assert.Throws<IOException>(() => desktop.SavePage(older));
-        Assert.Equal("from phone", mobile.LoadPage("book", "page").TextItems.Single().Text);
+        var raised = 0;
+        desktop.EditorConflictRecorded += () => raised++;
+        older.TextItems.Add(new TextItem { Text = "from desktop" });
+
+        // A save never refuses: the editor's version is published and the displaced one waits for review.
+        desktop.SavePage(older);
+        Assert.Equal(1, raised);
+        Assert.Equal("from desktop", mobile.LoadPage("book", "page").TextItems.Single().Text);
+        var item = Assert.Single(desktop.EditorConflicts.Items());
+        Assert.Contains("from phone", File.ReadAllText(item.RemoteFile!));
+
+        desktop.EditorConflicts.Resolve(item.Path, NativeSyncChoice.Remote);
+        Assert.Equal("from phone", desktop.LoadPage("book", "page").TextItems.Single().Text);
+        Assert.Empty(desktop.EditorConflicts.Records());
+    }
+
+    [Fact]
+    public void ResavingAfterReloadIsNoConflict()
+    {
+        using var temp = new TemporaryDirectory();
+        var desktop = new WorkspaceStore(temp.Path);
+        desktop.SavePage(new PageDocument("book", "page"));
+        var mobile = new WorkspaceStore(temp.Path);
+        var incoming = mobile.LoadPage("book", "page");
+        incoming.TextItems.Add(new TextItem { Text = "from phone" });
+        mobile.SavePage(incoming);
+        var reloaded = desktop.LoadPage("book", "page");
+        reloaded.TextItems.Add(new TextItem { Text = "more" });
+        desktop.SavePage(reloaded);
+        Assert.Empty(desktop.EditorConflicts.Records());
     }
 
     [Fact]

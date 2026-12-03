@@ -46,12 +46,16 @@ public partial class MainWindow
     }
 
     /// <summary>Reads the conflict list once per change of the conflict record (it parses both copies of every file).</summary>
-    private async Task RefreshSyncConflictsAsync(NativeSyncClient client, WorkspaceStore store)
+    private async Task RefreshSyncConflictsAsync(NativeSyncClient? client, WorkspaceStore store)
     {
-        var record = client.Snapshot.ConflictDirectory is { } folder ? Path.Combine(folder, "conflicts.json") : null;
-        (string, long, DateTime)? stamp = record != null && File.Exists(record) ? (record, new FileInfo(record).Length, File.GetLastWriteTimeUtc(record)) : null;
+        var record = client?.Snapshot.ConflictDirectory is { } folder ? Path.Combine(folder, "conflicts.json") : null;
+        var synced = record != null && File.Exists(record);
+        // Versions an editor save displaced are reviewed in the same list (docs/design/folder-library.md "Editor save conflicts").
+        var editor = store.EditorConflicts.Signature();
+        (string, long, DateTime)? stamp = synced ? (record + "|" + editor, new FileInfo(record!).Length, File.GetLastWriteTimeUtc(record!))
+            : editor.Length > 0 ? ("|" + editor, 0, default) : null;
         if (stamp == _conflictRecordStamp) return;
-        var items = stamp == null ? [] : await Task.Run(client.ConflictReview);
+        var items = stamp == null ? [] : await Task.Run(() => (synced ? client!.ConflictReview() : []).Concat(store.EditorConflicts.Items()).ToList());
         if (!ReferenceEquals(store, ViewModel.Store)) return;
         _conflictRecordStamp = stamp;
         ViewModel.SetSyncConflicts(items);
@@ -98,14 +102,26 @@ public partial class MainWindow
 
     internal async Task ResolveSyncConflictAsync(SyncConflictRow row, NativeSyncChoice choice)
     {
-        if (ViewModel.SyncConflictNeedsLibraryFirst(row, choice)) { ShowConflictNotice("先处理笔记目录"); return; }
         var discarded = row.Item.LocalOnly ?? 0;
         if (choice == NativeSyncChoice.Remote && (discarded > 0 || row.Mark == ConflictMark.Delete) &&
             !ConfirmSyncChoice(row.Mark == ConflictMark.Delete ? $"删除「{row.Label}」？" : $"移除本机独有的 {discarded} 项？")) return;
-        if (_nativeSyncClient is not { } client) { ShowConflictNotice("同步未连接"); return; }
         if (_nativeSyncRunning) { ShowConflictNotice("同步进行中，稍后再试"); return; }
         if (!ViewModel.CanApplyNativeSync) { ShowConflictNotice("正在保存，稍后再试"); return; }
         var store = ViewModel.Store;
+        if (store.EditorConflicts.Contains(row.Path))
+        {
+            // Resolved locally inside the incoming-application barrier, which reloads the open page.
+            try
+            {
+                if (!ViewModel.TryApplyNativeSync(() => store.EditorConflicts.Resolve(row.Path, choice), () => !_pageMetadataSavePending))
+                    ShowConflictNotice("正在保存，稍后再试");
+            }
+            catch (Exception error) { ShowConflictNotice(error.Message); }
+            await RefreshSyncConflictsAsync(_nativeSyncClient, store);
+            if (_nativeSyncClient != null && !_nativeSyncLifetime.IsCancellationRequested) _ = RunNativeSync();
+            return;
+        }
+        if (_nativeSyncClient is not { } client) { ShowConflictNotice("同步未连接"); return; }
         _nativeSyncRunning = true;
         ViewModel.IsResolvingSyncConflict = true;
         try
@@ -145,9 +161,6 @@ public partial class MainWindow
 
     internal Window BuildSyncConflictDialog(SyncConflictRow row)
     {
-        var changes = row.Path == SyncConflictReview.Library &&
-            SyncConflictReview.ReadObject(row.Item.LocalFile) is { } local && SyncConflictReview.ReadObject(row.Item.RemoteFile) is { } remote
-            ? SyncConflictReview.LibraryChanges(local, remote) : [];
         var secondary = (Brush)FindResource("TextSecondary");
         var primary = (Brush)FindResource("TextPrimary");
         var panel = new StackPanel();
@@ -156,15 +169,6 @@ public partial class MainWindow
         title.Inlines.Add(new System.Windows.Documents.Run(row.Label));
         panel.Children.Add(title);
         if (row.Summary.Length > 0) panel.Children.Add(new TextBlock { Text = row.Summary, Foreground = secondary, FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
-        var list = new StackPanel();
-        foreach (var change in changes)
-            list.Children.Add(new TextBlock
-            {
-                Text = (change.Side switch { LibraryChangeSide.Local => "本机：", LibraryChangeSide.Remote => "服务器：", _ => "改动：" }) + change.Label,
-                Foreground = ConflictBrushes.For(change.Side switch { LibraryChangeSide.Local => ConflictMark.Delete, LibraryChangeSide.Remote => ConflictMark.Add, _ => ConflictMark.Modify }),
-                FontSize = 12.5, Margin = new Thickness(0, 3, 0, 3), TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-        if (changes.Count > 0) panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var dialog = new Window
         {
             Title = "同步冲突", Width = 460, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,

@@ -103,6 +103,8 @@ public partial class MainWindow
         catch (Exception error)
         {
             if (ReferenceEquals(store, ViewModel.Store)) ViewModel.NativeSyncStatus = "同步配置或本地恢复错误：" + error.Message;
+            // Editor save conflicts still need review when synchronization fails.
+            try { await RefreshSyncConflictsAsync(_nativeSyncClient, store); } catch (Exception refresh) when (refresh is IOException or UnauthorizedAccessException) { }
         }
         finally
         {

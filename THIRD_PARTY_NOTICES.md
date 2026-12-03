@@ -52,3 +52,8 @@ https://github.com/material-foundation/material-color-utilities
 
 This utility generates complete tonal palettes from custom/example system seed colors.
 It does not read native system colors or user wallpaper from the conversation preview.
+
+## fractional-indexing (rocicorp)
+
+`tools/folder-library/fractional-index.mjs` and the client ports of the same algorithm are derived from
+https://github.com/rocicorp/fractional-indexing, released under CC0-1.0 (public domain dedication).
