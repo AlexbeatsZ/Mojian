@@ -721,7 +721,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         SaveFocusedDocument();
         var notebook = _library.AddNotebook(title);
-        notebook.AddSection("未归档");
+        notebook.FocusNotebook(PagePaneMode);
         var page = notebook.AddPage("无标题页", LastPageAppearance);
         _store.SavePage(new PageDocument(notebook.Id, page.Id));
         SaveLibrary();
@@ -1777,7 +1777,17 @@ public sealed partial class MainViewModel : ObservableObject
                 foreach (var page in pages) NotebookTreeRows.Add(page);
                 foreach (var child in section.Children) Visit(child, depth + 1);
             }
-            foreach (var section in notebook.Sections) Visit(section, 0);
+            foreach (var section in notebook.Sections)
+            {
+                if (section.Id != notebook.Id) { Visit(section, 0); continue; }
+                var directPages = section.Pages.Select(page => new PagePaneRow
+                {
+                    NotebookId = notebook.Id, SectionId = notebook.Id, Page = page, Title = page.Title,
+                    Depth = 1, IsSelected = isActive && notebook.SelectedPageId == page.Id,
+                }).ToList();
+                MarkPageConflicts(directPages);
+                foreach (var page in directPages) NotebookTreeRows.Add(page);
+            }
         }
         RebuildSyncConflictRows();
     }

@@ -111,9 +111,13 @@
 
 - v3 上线遗留：OMEN/ROG 0.8.1 尚未打开实测；K70 首次接收未确认；Mac 检查点校验修复缺自动化回归测试；编辑器冲突审阅未在真机上触发验证；别的设备改了文件夹结构时笔记库结构编辑仍要求重新加载；Shale 有同类保存锁死问题（审查报告在共享笔记 `shale-save-conflict-audit.md`），未修。Windows 全量 333 项仅基线 HandPan 失败。
 
-- Material 0.9.0 is integrated into master; release finalization is active. Top-level folders still cannot
-  directly contain pages under the v3 storage adapter; removing that restriction is a separate
-  product decision, already asked of the user. Read `docs/design/material-expressive.md`.
+- Material 0.9.0 is integrated into master. User answered the pending question on 2026-12-03:
+  every folder level must allow pages directly. Branch `codex/folder-root-pages` implements
+  top-folder read/write/new-page/navigation and Mac receive-only compatibility. Android355
+  (0 failures/1 skipped), both lint/Release, emulator real creation pass; Windows342:341 pass
+  with only known HandPan failure; Swift core30/macOS38 pass. Mac0.3.1/code7 is fixed-signed.
+  Integration/release finalization is active. No release has been published: GitHub upload timed out and the incomplete draft was removed by gh. Keep the
+  final 0.9.0 deliverables aligned with the completed root-page work before retrying publication. Read `docs/design/material-expressive.md`.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
 - Windows pen/stability and Android stability/hold-width acceptance remain open; 0.7.20 tablet feel was accepted.

@@ -241,7 +241,11 @@ class FolderLibrary(val root: File) {
         val folders: List<FolderRead>, val pages: List<JSONObject>)
 
     private fun notebookJson(folder: FolderRead): JSONObject = copyInto(JSONObject(), folder.extras)
-        .put("id", folder.id).put("title", folder.name).put("sections", JSONArray().apply { folder.folders.forEach { put(sectionJson(it)) } })
+        .put("id", folder.id).put("title", folder.name).put("sections", JSONArray().apply {
+            if (folder.pages.isNotEmpty()) put(JSONObject().put("id", folder.id).put("title", folder.name)
+                .put("pages", JSONArray().apply { folder.pages.forEach(::put) }).put("children", JSONArray()))
+            folder.folders.forEach { put(sectionJson(it)) }
+        })
 
     private fun sectionJson(folder: FolderRead): JSONObject = copyInto(JSONObject(), folder.extras)
         .put("id", folder.id).put("title", folder.name)
@@ -285,7 +289,7 @@ class FolderLibrary(val root: File) {
                 val key = descriptor.optString("sortKey").takeIf { FractionalIndex.isValid(it) }.orEmpty()
                 val owner = notebookId ?: id
                 result += FolderRead(id, folder.name, childRelative, extras, readFolders(childRelative, index, owner),
-                    if (notebookId == null) emptyList() else readPages(childRelative, index, owner)).also { index.keys[id] = key }
+                    readPages(childRelative, index, owner)).also { index.keys[id] = key }
             }
         assignMissingKeys(result.map { Triple(it.id, index.keys[it.id].orEmpty(), it.name) }, index)
         return result.sortedWith(compareBy<FolderRead> { index.keys[it.id] }.thenBy { it.name })
@@ -382,7 +386,9 @@ class FolderLibrary(val root: File) {
         ensureIndex()
         val placements = mutableListOf<Placement>()
         fun addSection(section: JSONObject, parent: String, owner: String) {
-            placements += Placement(section.getString("id"), section.getString("title"), false, parent, owner, section)
+            // The top folder's direct-page adapter shares its id; it never creates an extra physical folder.
+            if (section.getString("id") != parent)
+                placements += Placement(section.getString("id"), section.getString("title"), false, parent, owner, section)
             SharedWorkspaceCodec.items(section.optJSONArray("pages")).forEach { page ->
                 placements += Placement(page.getString("id"), page.getString("title"), true, section.getString("id"), owner, page)
             }

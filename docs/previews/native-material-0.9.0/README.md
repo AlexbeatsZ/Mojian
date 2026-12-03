@@ -11,7 +11,9 @@ contains unused black space beyond the actual window; it is not an application p
 - `windows-appearance.png`: native appearance page with source/seed/mode controls.
 
 Android instrumentation also selected and loaded the page, checked 34/50 rows, independent
-light/dark system palettes when available, and two distinct frames of the official indicator.
+light/dark system palettes when available, and two distinct frames of the official indicator. The root-page follow-up additionally clicks
+a page directly inside the top folder, checks that no duplicate folder row is shown, and uses
+the real new-page dialog to create another direct page.
 Windows tests checked palette contrast, persistence without document recoloring, inactive-page
 operations, layout and the 140-frame/4670 ms transparent loading reference. Physical pen feel
 and real-device wallpaper/accent changes remain separate acceptance work.

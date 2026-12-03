@@ -4332,16 +4332,7 @@ class MainActivity : Activity() {
             installNavigationLongPressAndDrag(bookRow, null) { showNotebookMenu(bookRow, book) }
             add(bookRow)
             if (!book.expanded) continue
-            fun visit(folder: SectionNode, depth: Int) {
-                val folderRow = row(folder.title, if (folder.expanded) "folder_open" else "folder", depth, false, folder.expanded,
-                    click = {
-                        notebookLibrary.selectNotebook(book.id); book.selectSection(folder.id); folder.expanded = !folder.expanded
-                        clearContentSelection(); persistWorkspacePreferences(saveLibrary = false); renderWorkspace()
-                    }, toggle = { folder.expanded = !folder.expanded; persistWorkspacePreferences(saveLibrary = false); renderSections() })
-                folderRow.tag = SectionRowTag(book.id, folder.id)
-                installNavigationLongPressAndDrag(folderRow, NavigationDragPayload.Section(book.id, folder.id)) { showSectionMenu(folderRow, book, folder) }
-                add(folderRow)
-                if (!folder.expanded) return
+            fun addPages(folder: SectionNode, depth: Int) {
                 for (page in folder.pages) {
                     val selected = book.id == notebookLibrary.activeNotebookId && book.selectedPageId == page.id && book.selectedPageSectionId == folder.id
                     val pageRow = row(page.title, if (page.pdfPage == null) "document_page" else "document_pdf", depth + 1, selected, null,
@@ -4357,9 +4348,22 @@ class MainActivity : Activity() {
                     installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(book.id, folder.id, page.id)) { showPageMenu(pageRow, book, folder.id, page) }
                     add(pageRow)
                 }
+            }
+            fun visit(folder: SectionNode, depth: Int) {
+                val folderRow = row(folder.title, if (folder.expanded) "folder_open" else "folder", depth, false, folder.expanded,
+                    click = {
+                        notebookLibrary.selectNotebook(book.id); book.selectSection(folder.id); folder.expanded = !folder.expanded
+                        clearContentSelection(); persistWorkspacePreferences(saveLibrary = false); renderWorkspace()
+                    }, toggle = { folder.expanded = !folder.expanded; persistWorkspacePreferences(saveLibrary = false); renderSections() })
+                folderRow.tag = SectionRowTag(book.id, folder.id)
+                installNavigationLongPressAndDrag(folderRow, NavigationDragPayload.Section(book.id, folder.id)) { showSectionMenu(folderRow, book, folder) }
+                add(folderRow)
+                if (!folder.expanded) return
+                addPages(folder, depth)
                 folder.children.forEach { visit(it, depth + 1) }
             }
-            book.sections.forEach { visit(it, 1) }
+            book.rootPagesSection()?.let { addPages(it, 0) }
+            book.sections.filter { it.id != book.id }.forEach { visit(it, 1) }
         }
     }
 
@@ -4819,7 +4823,7 @@ class MainActivity : Activity() {
             buildList<Pair<String, String?>> {
                 add(notebook.title to null)
                 notebook.allSections()
-                    .filter { candidate -> candidate.id != section.id && notebook.breadcrumb(candidate.id).none { it.id == section.id } }
+                    .filter { candidate -> candidate.id != notebook.id && candidate.id != section.id && notebook.breadcrumb(candidate.id).none { it.id == section.id } }
                     .forEach { candidate -> add(notebook.breadcrumb(candidate.id).joinToString(" / ") { it.title } to candidate.id) }
             }
         val currentParentId = notebook.breadcrumb(section.id).dropLast(1).lastOrNull()?.id
@@ -4869,13 +4873,13 @@ class MainActivity : Activity() {
     }
 
     private fun showPageMoveOrCopyDialog(notebook: NotebookWorkspace, sourceSectionId: String, page: NotePage) {
-        val candidates = notebook.allSections()
+        val candidates = listOf(SectionNode(notebook.id, notebook.title)) + notebook.allSections().filter { it.id != notebook.id }
         if (candidates.isEmpty()) return
         var selectedIndex = candidates.indexOfFirst { it.id == sourceSectionId }.coerceAtLeast(0)
         AlertDialog.Builder(this)
             .setTitle("移动或复制“${page.title}”")
             .setSingleChoiceItems(
-                candidates.map { notebook.breadcrumb(it.id).joinToString(" / ") { node -> node.title } }.toTypedArray(),
+                candidates.map { if (it.id == notebook.id) notebook.title else notebook.breadcrumb(it.id).joinToString(" / ") { node -> node.title } }.toTypedArray(),
                 selectedIndex,
             ) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->

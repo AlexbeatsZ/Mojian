@@ -216,7 +216,7 @@ enum RibbonTab: Int, CaseIterable {
                 navRows.append(.section(n, s, depth: depth))
                 if !session.isCollapsed(s.id) { for child in s.children { add(child, depth + 1) } }
             }
-            for s in n.sections { add(s, 0) }
+            for s in n.sections where s.id != n.id { add(s, 0) }
         }
         pageRows = []
         guard let n = session.notebook, let r = root else { return }
@@ -232,6 +232,9 @@ enum RibbonTab: Int, CaseIterable {
     }
     private func toggle(_ id: String) { session.toggleCollapsed(id); refresh() }
     private func selectNotebook(_ n: Notebook) {
+        if let direct = n.sections.first(where: { $0.id == n.id }) {
+            navigate(n, direct, direct.pages.first, root: direct, focusNotebook: true); return
+        }
         if n === session.notebook { notebookFocused = true; refresh(); return }
         let s = n.allSections.first
         navigate(n, s, s?.pages.first, root: s, focusNotebook: true)

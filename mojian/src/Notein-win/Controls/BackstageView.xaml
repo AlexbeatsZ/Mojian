@@ -101,7 +101,7 @@
                 <StackPanel Visibility="{Binding IsBackstageNew, Converter={StaticResource BoolToVisibility}}">
                     <TextBlock Text="新建" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
                     <Button Style="{StaticResource ActionCard}" Click="OnNewNotebookClick">
-                        <StackPanel><TextBlock Text="新建根文件夹" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="创建一个带“未归档”文件夹和空白页面的本地文件夹" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel>
+                        <StackPanel><TextBlock Text="新建根文件夹" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="创建文件夹并直接添加空白页面" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel>
                     </Button>
                 </StackPanel>
 

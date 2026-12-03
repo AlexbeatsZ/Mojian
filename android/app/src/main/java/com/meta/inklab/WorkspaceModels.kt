@@ -80,7 +80,7 @@ class NotebookWorkspace(
         private set
 
     val selectedSectionId: String
-        get() = focusedSectionId.orEmpty()
+        get() = focusedSectionId ?: id
 
     var pagePaneMode: PagePaneMode = PagePaneMode.CURRENT_SECTION
         private set
@@ -99,7 +99,7 @@ class NotebookWorkspace(
                 if (node.expanded) visit(node.children, depth + 1)
             }
         }
-        visit(sections, 0)
+        visit(sections.filter { it.id != id }, 0)
         return rows
     }
 
@@ -117,6 +117,13 @@ class NotebookWorkspace(
 
     fun section(id: String): SectionNode? = findSection(id)
 
+    /** Internal adapter only: its id equals the top folder and no extra folder is stored or shown. */
+    fun rootPagesSection(create: Boolean = false): SectionNode? {
+        sections.firstOrNull { it.id == id }?.let { it.title = title; return it }
+        if (!create) return null
+        return SectionNode(id, title).also { sections.add(0, it) }
+    }
+
     fun page(sectionId: String, pageId: String): NotePage? =
         findSection(sectionId)?.pages?.firstOrNull { it.id == pageId }
 
@@ -132,10 +139,10 @@ class NotebookWorkspace(
     }
 
     fun selectedSection(): SectionNode? =
-        focusedSectionId?.let(::findSection)
+        focusedSectionId?.let(::findSection) ?: rootPagesSection()
 
     fun hasSelectedSection(): Boolean =
-        focusedSectionId != null && findSection(focusedSectionId!!) != null
+        focusedSectionId == null || findSection(focusedSectionId!!) != null
 
     fun selectedPage(): NotePage? =
         findSection(selectedPageSectionId)?.pages?.firstOrNull { it.id == selectedPageId }
@@ -162,10 +169,11 @@ class NotebookWorkspace(
     fun pagePaneRows(): List<PagePaneRow> {
         val focusedId = focusedSectionId
         if (focusedId == null) {
+            val direct = rootPagesSection()?.pages.orEmpty().map { PagePaneRow.PageItem(it, id, 0) }
             if (pagePaneMode == PagePaneMode.CURRENT_SECTION) {
-                return emptyList()
+                return direct
             }
-            val rows = mutableListOf<PagePaneRow>()
+            val rows = direct.toMutableList<PagePaneRow>()
             fun visit(section: SectionNode, depth: Int) {
                 rows += PagePaneRow.SectionHeader(section, depth)
                 rows += section.pages.map { PagePaneRow.PageItem(it, section.id, depth + 1) }
@@ -173,7 +181,7 @@ class NotebookWorkspace(
                     visit(child, depth + 1)
                 }
             }
-            for (section in sections) {
+            for (section in sections.filter { it.id != id }) {
                 visit(section, 0)
             }
             return rows
@@ -221,7 +229,7 @@ class NotebookWorkspace(
         val page = section.pages.firstOrNull { it.id == id } ?: return false
         val focusedId = focusedSectionId
         if (focusedId == null) {
-            if (pagePaneMode == PagePaneMode.CURRENT_SECTION) return false
+            if (pagePaneMode == PagePaneMode.CURRENT_SECTION && sectionId != this.id) return false
         } else {
             if (pagePaneMode == PagePaneMode.CURRENT_SECTION && section.id != focusedId) return false
             val selectedRoot = findSection(focusedId) ?: return false
@@ -244,8 +252,8 @@ class NotebookWorkspace(
         val focusedId = focusedSectionId
         if (focusedId == null) {
             if (pagePaneMode == PagePaneMode.CURRENT_SECTION) {
-                selectedPageSectionId = ""
-                selectedPageId = ""
+                selectedPageSectionId = id
+                selectedPageId = rootPagesSection()?.pages?.firstOrNull()?.id.orEmpty()
             } else {
                 val first = firstPageInNotebook()
                 selectedPageSectionId = first?.first.orEmpty()
@@ -294,6 +302,7 @@ class NotebookWorkspace(
     }
 
     fun renameSection(id: String, title: String): Boolean {
+        if (id == this.id) return false
         val section = findSection(id) ?: return false
         val normalized = title.trim()
         if (normalized.isEmpty()) return false
@@ -302,6 +311,7 @@ class NotebookWorkspace(
     }
 
     fun deleteSection(id: String): SectionNode? {
+        if (id == this.id) return null
         val position = locateSection(id) ?: return null
         val removed = position.siblings.removeAt(position.index)
         val removedIds = removed.sectionIds()
@@ -336,10 +346,11 @@ class NotebookWorkspace(
     }
 
     fun moveSectionToParent(sectionId: String, parentId: String?, index: Int = Int.MAX_VALUE): Boolean {
+        if (sectionId == id) return false
         val moving = findSection(sectionId) ?: return false
         if (parentId != null && parentId in moving.sectionIds()) return false
         val sourcePosition = locateSection(sectionId) ?: return false
-        val destination = parentId?.let(::findSection)?.children ?: sections.takeIf { parentId == null } ?: return false
+        val destination = if (parentId == null || parentId == id) sections else findSection(parentId)?.children ?: return false
         sourcePosition.siblings.removeAt(sourcePosition.index)
         val adjustedIndex =
             if (sourcePosition.siblings === destination && sourcePosition.index < index) index - 1 else index
@@ -349,14 +360,14 @@ class NotebookWorkspace(
     }
 
     fun mergeSectionInto(sectionId: String, targetSectionId: String): Boolean {
-        if (sectionId == targetSectionId) return false
+        if (sectionId == targetSectionId || sectionId == id) return false
         val source = findSection(sectionId) ?: return false
         val target = findSection(targetSectionId) ?: return false
         if (targetSectionId in source.sectionIds()) return false
         val position = locateSection(sectionId) ?: return false
         position.siblings.removeAt(position.index)
         target.pages += source.pages
-        target.children += source.children
+        (if (targetSectionId == id) sections else target.children).addAll(source.children)
         target.expanded = true
         if (focusedSectionId == source.id) focusedSectionId = target.id
         if (selectedPageSectionId == source.id) selectedPageSectionId = target.id
@@ -365,9 +376,10 @@ class NotebookWorkspace(
     }
 
     fun copySectionToParent(sectionId: String, parentId: String?, index: Int = Int.MAX_VALUE): SectionCopyResult? {
+        if (sectionId == id) return null
         val source = findSection(sectionId) ?: return null
         if (parentId != null && parentId in source.sectionIds()) return null
-        val destination = parentId?.let(::findSection)?.children ?: sections.takeIf { parentId == null } ?: return null
+        val destination = if (parentId == null || parentId == id) sections else findSection(parentId)?.children ?: return null
         val pageIds = source.allPages().associate { it.id to nextId("page") }
         val mappings = mutableListOf<PageCopyMapping>()
         fun cloneSection(section: SectionNode): SectionNode =
@@ -403,7 +415,7 @@ class NotebookWorkspace(
 
     fun addSection(parentId: String? = null): SectionNode {
         val node = SectionNode(nextId("section"), if (parentId == null) "新分区" else "新子分区")
-        if (parentId == null) {
+        if (parentId == null || parentId == id) {
             sections += node
         } else {
             val parent = findSection(parentId) ?: error("Parent section not found: $parentId")
@@ -420,7 +432,7 @@ class NotebookWorkspace(
         title: String = "无标题页",
         viewSettings: PageViewSettings = PageViewSettings(),
     ): NotePage {
-        val section = selectedSection() ?: error("Cannot add page without a selected section")
+        val section = selectedSection() ?: if (focusedSectionId == null) rootPagesSection(true)!! else error("Select a folder first")
         val page = NotePage(nextId("page"), title, viewSettings = viewSettings)
         section.pages += page
         selectedPageSectionId = section.id
@@ -543,7 +555,7 @@ class NotebookWorkspace(
     }
 
     fun breadcrumb(sectionId: String? = focusedSectionId): List<SectionNode> {
-        if (sectionId == null) return emptyList()
+        if (sectionId == null || sectionId == id) return emptyList()
         fun descend(nodes: List<SectionNode>, path: MutableList<SectionNode>): List<SectionNode>? {
             for (node in nodes) {
                 path += node
@@ -557,6 +569,7 @@ class NotebookWorkspace(
     }
 
     private fun findSection(id: String): SectionNode? {
+        if (id == this.id) return rootPagesSection(true)
         fun search(nodes: List<SectionNode>): SectionNode? {
             for (node in nodes) {
                 if (node.id == id) return node

@@ -295,7 +295,12 @@ public final class FolderLibrary: @unchecked Sendable {
         var result = extras.dictionary; for (k, v) in values { result[k] = v }; return .object(result)
     }
     private func notebookJSON(_ folder: FolderRead) -> JSON {
-        merged(folder.extras, ["id": .string(folder.id), "title": .string(folder.name), "sections": .array(folder.folders.map(sectionJSON))])
+        var sections = folder.folders.map(sectionJSON)
+        if !folder.pages.isEmpty {
+            sections.insert(.object(["id": .string(folder.id), "title": .string(folder.name), "children": .array([]),
+                                     "pages": .array(folder.pages.compactMap { index.pageObjects[$0] })]), at: 0)
+        }
+        return merged(folder.extras, ["id": .string(folder.id), "title": .string(folder.name), "sections": .array(sections)])
     }
     private func sectionJSON(_ folder: FolderRead) -> JSON {
         merged(folder.extras, ["id": .string(folder.id), "title": .string(folder.name), "children": .array(folder.folders.map(sectionJSON)),
@@ -358,7 +363,7 @@ public final class FolderLibrary: @unchecked Sendable {
             index.keys[id] = FractionalIndex.isValid(key) ? key : ""
             let owner = notebook ?? id
             let children = try readFolders(childRelative, &index, notebook: owner)
-            let pages = notebook == nil ? [] : try readPages(childRelative, &index, notebook: owner)
+            let pages = try readPages(childRelative, &index, notebook: owner)
             result.append(FolderRead(id: id, name: name, extras: .object(extras), folders: children, pages: pages))
         }
         assignMissingKeys(result.map { ($0.id, $0.name) }, &index)
@@ -464,7 +469,7 @@ public final class FolderLibrary: @unchecked Sendable {
         var placements = [Placement]()
         func addSection(_ section: JSON, parent: String, owner: String) {
             let id = section["id"].string
-            placements.append(Placement(id: id, title: section["title"].string, isPage: false, parent: parent, owner: owner, json: section))
+            if id != parent { placements.append(Placement(id: id, title: section["title"].string, isPage: false, parent: parent, owner: owner, json: section)) }
             for page in section["pages"].array {
                 placements.append(Placement(id: page["id"].string, title: page["title"].string, isPage: true, parent: id, owner: owner, json: page))
             }

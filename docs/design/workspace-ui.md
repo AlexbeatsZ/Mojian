@@ -19,8 +19,9 @@ The old page-pane mode remains readable in preferences but has no separate visib
 mode selector. Existing context operations, manual ordering, save/load barriers, first-click
 tool selection, second-click parameters and input behavior remain in force.
 
-The existing v3 storage restriction on pages directly inside top-level folders is retained;
-removing it is a separate product/storage decision, asked of the user. Theme source and
+The user confirmed that every folder level can directly contain pages, including top-level
+folders. The internal compatibility adapter must never appear as another visible folder;
+creation and page destinations must work at the top level too (folder-library.md). Theme source and
 light/dark mode are independent device-local settings and never recolor stored document data.
 
 Native-sync status is a compact canvas bottom-right overlay on both clients, rather than a

@@ -192,7 +192,7 @@ public sealed class WorkspaceStore
             index.FolderMeta[id] = extras.ToJsonString(CompactOptions);
             var owner = notebookId ?? id;
             result.Add(new FolderRead(id, name, childRelative, FractionalIndex.IsValid(key) ? key! : string.Empty,
-                index.FolderMeta[id], ReadFolders(childRelative, index, owner), notebookId == null ? [] : ReadPages(childRelative, index, owner)));
+                index.FolderMeta[id], ReadFolders(childRelative, index, owner), ReadPages(childRelative, index, owner)));
         }
         AssignMissingKeys(result.Select(folder => (folder.Id, folder.SortKey, folder.Name)).ToList(), index);
         return result.OrderBy(folder => index.Keys[folder.Id], StringComparer.Ordinal).ThenBy(folder => folder.Name, StringComparer.Ordinal).ToList();
@@ -304,6 +304,8 @@ public sealed class WorkspaceStore
     {
         var notebook = new NotebookWorkspace { Id = folder.Id, Title = folder.Name, AdditionalData = Extras(folder.Extras) };
         notebook.Sections = folder.Folders.Select(ToSection).ToList();
+        if (folder.Pages.Count > 0)
+            notebook.Sections.Insert(0, new SectionNode(folder.Id, folder.Name, folder.Pages.Select(item => item.Page)));
         return notebook;
 
         SectionNode ToSection(FolderRead section) => new()
@@ -416,7 +418,8 @@ public sealed class WorkspaceStore
         }
         void AddSection(SectionNode section, string parent, string owner)
         {
-            placements.Add(new Placement(section.Id, section.Title, false, parent, owner, section));
+            // A top folder's direct pages use its own id as an internal section adapter, never another disk folder.
+            if (section.Id != parent) placements.Add(new Placement(section.Id, section.Title, false, parent, owner, section));
             foreach (var page in section.Pages) placements.Add(new Placement(page.Id, page.Title, true, section.Id, owner, page));
             foreach (var child in section.Children) AddSection(child, section.Id, owner);
         }

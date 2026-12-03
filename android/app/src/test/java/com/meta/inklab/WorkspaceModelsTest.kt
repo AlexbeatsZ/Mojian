@@ -248,17 +248,20 @@ class WorkspaceModelsTest {
     }
 
     @Test
-    fun focusingNotebookInCurrentSectionModeEmptiesThePagePaneAndDisablesSectionScope() {
+    fun focusingTopFolderAllowsDirectPagesWithoutAnExtraFolder() {
         val workspace = NotebookWorkspace.sample()
         assertEquals(PagePaneMode.CURRENT_SECTION, workspace.pagePaneMode)
         assertTrue(workspace.hasSelectedSection())
 
         workspace.focusNotebook()
 
-        org.junit.Assert.assertFalse(workspace.hasSelectedSection())
+        assertTrue(workspace.hasSelectedSection())
         org.junit.Assert.assertNull(workspace.focusedSectionId)
         assertTrue(workspace.pagePaneRows().isEmpty())
         org.junit.Assert.assertNull(workspace.selectedPage())
+        val page = workspace.addPage("直接页面")
+        assertEquals(workspace.id, workspace.selectedPageSectionId)
+        assertEquals(page.id, (workspace.pagePaneRows().single() as PagePaneRow.PageItem).page.id)
     }
 
     @Test

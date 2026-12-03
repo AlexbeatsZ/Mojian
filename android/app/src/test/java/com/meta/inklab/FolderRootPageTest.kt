@@ -1,0 +1,46 @@
+package com.meta.inklab
+
+import java.io.File
+import java.nio.file.Files
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class FolderRootPageTest {
+    @Test fun topFolderPagesRoundTripRenameMoveAndKeepContent() {
+        val root = Files.createTempDirectory(File(System.getProperty("java.io.tmpdir"), ".agents").apply { mkdirs() }.toPath(), "mojian-root-pages").toFile()
+        try {
+            FolderLibraryFixture.copyTo(root)
+            val repository = PageContentRepository(root)
+            val library = repository.loadLibrary()
+            val book = library.activeNotebook()
+            val child = book.sections.first()
+            book.focusNotebook()
+            assertTrue(book.hasSelectedSection())
+            val page = book.addPage("直接页面")
+            repository.saveLibrary(library)
+            assertEquals(File(root, "${book.title}/直接页面.mojian"), repository.pageFile(book.id, page.id))
+            val document = repository.load(book.id, page.id)
+            document.sharedSource.put("textItems", JSONArray().put(JSONObject().put("id", "root-text").put("text", "direct content")))
+            repository.save(document)
+            assertTrue(book.movePage(book.id, page.id, child.id))
+            repository.saveLibrary(library)
+            assertTrue(book.movePage(child.id, page.id, book.id))
+            book.title = "改名文件夹"
+            assertTrue(book.renamePage(book.id, page.id, "改名页面"))
+            repository.saveLibrary(library)
+            val reread = PageContentRepository(root)
+            val loaded = reread.loadLibrary().activeNotebook()
+            assertEquals(page.id, loaded.rootPagesSection()!!.pages.single().id)
+            assertEquals(File(root, "改名文件夹/改名页面.mojian"), reread.pageFile(book.id, page.id))
+            assertEquals("direct content", reread.load(book.id, page.id).sharedSource.getJSONArray("textItems").getJSONObject(0).getString("text"))
+            assertFalse(File(root, "改名文件夹/改名文件夹").exists())
+            assertTrue(loaded.breadcrumb(book.id).isEmpty())
+            assertTrue(loaded.flattenSections().none { it.section.id == book.id })
+            val copied = loaded.copyPage(book.id, page.id, book.id)
+            assertNotNull(copied)
+            assertNotNull(loaded.deletePage(book.id, copied!!.copy.id))
+        } finally { root.deleteRecursively() }
+    }
+}

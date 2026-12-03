@@ -72,7 +72,7 @@ public class MainViewModelTests
     }
 
     [Fact]
-    public void ExpandedNotebookSectionsAreInsertedImmediatelyBelowTheirNotebookRow()
+    public void ExpandedTopFoldersShowTheirDirectPagesBeforeTheNextFolder()
     {
         using var temp = new TemporaryDirectory();
         var workspace = Path.Combine(temp.Path, "workspace");
@@ -90,10 +90,9 @@ public class MainViewModelTests
         var rows = viewModel.NotebookTreeRows.ToList();
         var middleIndex = rows.FindIndex(row => row is NotebookPaneRow notebook && notebook.Id == middleId);
         Assert.True(middleIndex >= 0);
-        Assert.Equal(middleSectionId, Assert.IsType<SectionRow>(rows[middleIndex + 1]).Section.Id);
-        Assert.IsType<PagePaneRow>(rows[middleIndex + 2]);
-        Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 3]).Id);
-        Assert.IsType<SectionRow>(rows[middleIndex + 4]);
+        Assert.Equal(middleSectionId, Assert.IsType<PagePaneRow>(rows[middleIndex + 1]).SectionId);
+        Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 2]).Id);
+        Assert.IsType<PagePaneRow>(rows[middleIndex + 3]);
         Assert.Single(rows.OfType<NotebookPaneRow>(), row => row.IsActive);
         Assert.All(rows.OfType<SectionRow>(), row => Assert.False(row.IsSelected));
     }
@@ -126,8 +125,9 @@ public class MainViewModelTests
         Assert.Equal(activeId, viewModel.ActiveWorkspace.Id);
         Assert.Same(document, viewModel.FocusedDocument);
         Assert.Equal(pageRows, viewModel.PagePaneRows.ToArray());
-        Assert.Equal(viewModel.ActiveWorkspace.FocusedSectionId,
-            Assert.Single(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.IsSelected).Section.Id);
+        Assert.True(Assert.Single(viewModel.NotebookTreeRows.OfType<NotebookPaneRow>(), row => row.Id == activeId).IsFocused);
+        Assert.Empty(viewModel.NotebookTreeRows.OfType<SectionRow>().Where(row => row.IsSelected));
+        Assert.Equal(document!.PageId, Assert.Single(viewModel.NotebookTreeRows.OfType<PagePaneRow>(), row => row.IsSelected).Page!.Id);
     }
 
     [Fact]
@@ -393,7 +393,7 @@ public class MainViewModelTests
         vm.AddChildSection(vm.ActiveWorkspace.Sections[0].Id, "Nested");
         vm.AddPage("Nested page", new PageAppearance());
         vm.ToggleSplitViewCommand.Execute(null);
-        var directory = Path.GetDirectoryName(Path.GetDirectoryName(vm.Store.GetPageDocumentPath(deletedId, deletedDocument.PageId)))!;
+        var directory = Path.Combine(root, vm.ActiveWorkspace.Title);
 
         Assert.True(vm.DeleteNotebook(deletedId));
         vm.SaveDocument(deletedDocument); // A late canvas notification cannot resurrect deleted data.

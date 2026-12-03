@@ -505,7 +505,7 @@ public partial class MainWindow : Window
         var moveOrCopy = new MenuItem { Header = "移动或复制…" };
         var moveMenu = new MenuItem { Header = "移动到" };
         var copyMenu = new MenuItem { Header = "复制到" };
-        foreach (var target in notebook.FlattenAllSections())
+        foreach (var target in new[] { new SectionNode(notebook.Id, notebook.Title) }.Concat(notebook.FlattenAllSections().Where(section => section.Id != notebook.Id)))
         {
             var captured = target;
             var label = SectionPath(notebook, target);
@@ -561,12 +561,12 @@ public partial class MainWindow : Window
     private static IEnumerable<(string Label, string? ParentId)> SectionParentTargets(NotebookWorkspace notebook, SectionNode source)
     {
         yield return (notebook.Title, null);
-        foreach (var candidate in notebook.FlattenAllSections().Where(candidate => candidate.Id != source.Id && !SectionContains(source, candidate.Id)))
+        foreach (var candidate in notebook.FlattenAllSections().Where(candidate => candidate.Id != notebook.Id && candidate.Id != source.Id && !SectionContains(source, candidate.Id)))
             yield return (SectionPath(notebook, candidate), candidate.Id);
     }
 
     private static string SectionPath(NotebookWorkspace notebook, SectionNode section) =>
-        string.Join(" / ", notebook.Breadcrumb(section.Id).Select(node => node.Title));
+        section.Id == notebook.Id ? notebook.Title : string.Join(" / ", notebook.Breadcrumb(section.Id).Select(node => node.Title));
 
     private static bool SectionContains(SectionNode section, string id) => section.Id == id || section.Children.Any(child => SectionContains(child, id));
 

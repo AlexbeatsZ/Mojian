@@ -42,7 +42,7 @@ public sealed class NotebookPaneRow : INotebookTreeRow
     {
         Notebook = notebook;
         IsActive = isActive;
-        IsFocused = isActive && notebook.FocusedSectionId == null;
+        IsFocused = isActive && (notebook.FocusedSectionId == null || notebook.FocusedSectionId == notebook.Id);
         AccentHex = SectionColors[Math.Abs(index) % SectionColors.Length];
         AccentBrush = new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(AccentHex));

@@ -154,7 +154,19 @@ public sealed class NotebookWorkspace
     public string SelectedPageSectionId { get; set; } = string.Empty;
     public string SelectedPageId { get; set; } = string.Empty;
     [JsonIgnore]
-    public string SelectedSectionId => FocusedSectionId ?? string.Empty;
+    public string SelectedSectionId => FocusedSectionId ?? Id;
+
+    // Compatibility adapter for pages directly in the top folder. The storage layer omits this
+    // node and writes its pages beside that folder's descriptor, preserving folder/page identities.
+    public SectionNode? RootPagesSection(bool create = false)
+    {
+        var section = Sections.FirstOrDefault(item => item.Id == Id);
+        if (section != null) { section.Title = Title; return section; }
+        if (!create) return null;
+        section = new SectionNode(Id, Title);
+        Sections.Insert(0, section);
+        return section;
+    }
 
     public NotebookWorkspace() { }
 
@@ -195,11 +207,11 @@ public sealed class NotebookWorkspace
                 if (node.Expanded) Visit(node.Children, depth + 1);
             }
         }
-        Visit(Sections, 0);
+        Visit(Sections.Where(section => section.Id != Id), 0);
         return result;
     }
 
-    public SectionNode? FindSection(string? id) => string.IsNullOrWhiteSpace(id)
+    public SectionNode? FindSection(string? id) => id == Id ? RootPagesSection(true) : string.IsNullOrWhiteSpace(id)
         ? null
         : FlattenAllSections().FirstOrDefault(section => section.Id == id);
 
@@ -217,8 +229,8 @@ public sealed class NotebookWorkspace
         return null;
     }
 
-    public SectionNode? SelectedSection() => FindSection(FocusedSectionId);
-    public bool HasSelectedSection() => SelectedSection() != null;
+    public SectionNode? SelectedSection() => FocusedSectionId == null ? RootPagesSection() : FindSection(FocusedSectionId);
+    public bool HasSelectedSection() => FocusedSectionId == null || SelectedSection() != null;
     public NotePage? SelectedPage() => FindPage(SelectedPageId, out _);
 
     public bool SelectSection(string id, PagePaneMode mode = PagePaneMode.CurrentSection)
@@ -239,7 +251,7 @@ public sealed class NotebookWorkspace
     {
         var section = FindSection(sectionId);
         if (section?.Pages.All(page => page.Id != pageId) != false) return false;
-        if (FocusedSectionId == null && mode == PagePaneMode.CurrentSection) return false;
+        if (FocusedSectionId == null && mode == PagePaneMode.CurrentSection && section.Id != Id) return false;
         if (FocusedSectionId != null && mode == PagePaneMode.CurrentSection && section.Id != FocusedSectionId) return false;
         if (FocusedSectionId != null && mode == PagePaneMode.Recursive)
         {
@@ -256,7 +268,8 @@ public sealed class NotebookWorkspace
         (SectionNode Section, NotePage Page)? first = null;
         if (FocusedSectionId == null)
         {
-            if (mode == PagePaneMode.Recursive) first = FirstPage(Sections);
+            if (RootPagesSection() is { } directRoot && directRoot.Pages.FirstOrDefault() is { } direct) first = (directRoot, direct);
+            else if (mode == PagePaneMode.Recursive) first = FirstPage(Sections);
         }
         else if (FindSection(FocusedSectionId) is { } root)
         {
@@ -273,8 +286,9 @@ public sealed class NotebookWorkspace
         var result = new List<PagePaneRow>();
         if (FocusedSectionId == null)
         {
+            if (RootPagesSection() is { } root) result.AddRange(root.Pages.Select(page => PageRow(page, Id, 0)));
             if (mode == PagePaneMode.CurrentSection) return result;
-            foreach (var root in Sections) AppendSection(result, root, 0, true);
+            foreach (var child in Sections.Where(section => section.Id != Id)) AppendSection(result, child, 0, true);
             return result;
         }
 
@@ -302,7 +316,7 @@ public sealed class NotebookWorkspace
     public SectionNode AddSection(string title, string? parentId = null)
     {
         var section = new SectionNode(IdFactory.New("section"), string.IsNullOrWhiteSpace(title) ? "新分区" : title.Trim());
-        if (string.IsNullOrWhiteSpace(parentId)) Sections.Add(section);
+        if (string.IsNullOrWhiteSpace(parentId) || parentId == Id) Sections.Add(section);
         else
         {
             var parent = FindSection(parentId) ?? throw new InvalidOperationException("找不到父分区。");
@@ -319,7 +333,7 @@ public sealed class NotebookWorkspace
 
     public NotePage AddPage(string title = "无标题页", PageAppearance? appearance = null)
     {
-        var section = SelectedSection() ?? throw new InvalidOperationException("请先选择一个分区。");
+        var section = SelectedSection() ?? (FocusedSectionId == null ? RootPagesSection(true)! : throw new InvalidOperationException("请先选择一个文件夹。"));
         var page = new NotePage(IdFactory.New("page"), string.IsNullOrWhiteSpace(title) ? "无标题页" : title.Trim())
         {
             Appearance = appearance?.Clone() ?? new PageAppearance(),
@@ -332,6 +346,7 @@ public sealed class NotebookWorkspace
 
     public bool RenameSection(string sectionId, string title)
     {
+        if (sectionId == Id) return false;
         var section = FindSection(sectionId);
         var normalized = title?.Trim();
         if (section == null || string.IsNullOrWhiteSpace(normalized)) return false;
@@ -341,6 +356,7 @@ public sealed class NotebookWorkspace
 
     public SectionNode? DeleteSection(string sectionId, PagePaneMode mode = PagePaneMode.CurrentSection)
     {
+        if (sectionId == Id) return null;
         var position = FindSectionPosition(sectionId);
         if (position == null) return null;
         var removed = position.Value.Siblings[position.Value.Index];
@@ -355,11 +371,12 @@ public sealed class NotebookWorkspace
 
     public bool MoveSectionToParent(string sectionId, string? targetParentId)
     {
+        if (sectionId == Id) return false;
         var source = FindSection(sectionId);
         if (source == null || source.Id == targetParentId || Contains(source, targetParentId ?? string.Empty)) return false;
         var sourcePosition = FindSectionPosition(sectionId);
         if (sourcePosition == null) return false;
-        var destination = string.IsNullOrWhiteSpace(targetParentId) ? Sections : FindSection(targetParentId)?.Children;
+        var destination = string.IsNullOrWhiteSpace(targetParentId) || targetParentId == Id ? Sections : FindSection(targetParentId)?.Children;
         if (destination == null) return false;
         sourcePosition.Value.Siblings.RemoveAt(sourcePosition.Value.Index);
         destination.Add(source);
@@ -386,9 +403,10 @@ public sealed class NotebookWorkspace
     public SectionNode? CopySectionToParent(string sectionId, string? targetParentId, out Dictionary<string, string> pageIds)
     {
         pageIds = new Dictionary<string, string>();
+        if (sectionId == Id) return null;
         var source = FindSection(sectionId);
         if (source == null || source.Id == targetParentId || Contains(source, targetParentId ?? string.Empty)) return null;
-        var destination = string.IsNullOrWhiteSpace(targetParentId) ? Sections : FindSection(targetParentId)?.Children;
+        var destination = string.IsNullOrWhiteSpace(targetParentId) || targetParentId == Id ? Sections : FindSection(targetParentId)?.Children;
         if (destination == null) return null;
         var copy = CloneSection(source, pageIds);
         destination.Add(copy);
@@ -398,13 +416,13 @@ public sealed class NotebookWorkspace
 
     public bool MergeSectionInto(string sourceSectionId, string targetSectionId)
     {
-        if (sourceSectionId == targetSectionId) return false;
+        if (sourceSectionId == targetSectionId || sourceSectionId == Id) return false;
         var source = FindSection(sourceSectionId);
         var target = FindSection(targetSectionId);
         var sourcePosition = FindSectionPosition(sourceSectionId);
         if (source == null || target == null || sourcePosition == null || Contains(source, targetSectionId)) return false;
         target.Pages.AddRange(source.Pages);
-        target.Children.AddRange(source.Children);
+        (targetSectionId == Id ? Sections : target.Children).AddRange(source.Children);
         target.Expanded = true;
         sourcePosition.Value.Siblings.RemoveAt(sourcePosition.Value.Index);
         if (FocusedSectionId == sourceSectionId) FocusedSectionId = targetSectionId;
@@ -483,6 +501,7 @@ public sealed class NotebookWorkspace
     public List<SectionNode> Breadcrumb(string? sectionId = null)
     {
         var target = sectionId ?? SelectedPageSectionId;
+        if (target == Id) return new List<SectionNode>();
         var path = new List<SectionNode>();
         bool Visit(IEnumerable<SectionNode> nodes)
         {

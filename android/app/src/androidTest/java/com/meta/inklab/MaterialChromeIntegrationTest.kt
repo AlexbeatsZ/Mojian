@@ -30,6 +30,8 @@ class MaterialChromeIntegrationTest {
             .put("appearance", SharedWorkspaceCodec.encodeAppearance(PageViewSettings(), null))
         File(folder, "相平衡与化学势.mojian").writeText(PageFileFormat.compose("page-material", "a0", page,
             JSONObject().put("revision", 1).put("strokes", JSONArray()).put("objects", JSONArray())).toString())
+        File(root, "Chemistry/直接页面.mojian").writeText(PageFileFormat.compose("page-direct", "a0", page,
+            JSONObject().put("revision", 1).put("strokes", JSONArray()).put("objects", JSONArray())).toString())
         val preferences = context.getSharedPreferences("workspace-options", 0)
         preferences.edit().putString("sharedWorkspaceRoot", root.absolutePath).commit()
         ChromeAppearance().save(context)
@@ -51,7 +53,7 @@ class MaterialChromeIntegrationTest {
                 scenario.onActivity { activity ->
                     val tree = field(activity, "sectionList") as LinearLayout
                     val pageRow = (0 until tree.childCount).map(tree::getChildAt)
-                        .single { it.contentDescription == "相平衡与化学势" }
+                        .single { it.contentDescription == "直接页面" }
                     assertTrue(pageRow.performClick())
                 }
                 var pageReady = false
@@ -65,13 +67,15 @@ class MaterialChromeIntegrationTest {
                 check(pageReady) { "Fixture page did not finish loading" }
                 scenario.onActivity { activity ->
                     val boundKey = field(activity, "boundPageKey")
-                    assertEquals("page-material", boundKey.javaClass.getDeclaredField("pageId").apply { isAccessible = true }.get(boundKey))
+                    assertEquals("page-direct", boundKey.javaClass.getDeclaredField("pageId").apply { isAccessible = true }.get(boundKey))
                     val density = activity.resources.displayMetrics.density
                     assertEquals(34f, (field(activity, "ribbonTabs") as View).height / density, .6f)
                     assertEquals(50f, (field(activity, "drawingRibbon") as View).height / density, .6f)
                     val tree = field(activity, "sectionList") as LinearLayout
                     val labels = (0 until tree.childCount).map { tree.getChildAt(it).contentDescription?.toString() }
-                    assertTrue(labels.containsAll(listOf("Chemistry", "物理化学", "相平衡与化学势")))
+                    assertTrue(labels.containsAll(listOf("Chemistry", "直接页面", "物理化学", "相平衡与化学势")))
+                    assertEquals(1, labels.count { it == "Chemistry" })
+                    assertTrue((field(activity, "addPageButton") as View).isEnabled)
                     assertEquals(View.GONE, (field(activity, "pagePane") as View).visibility)
                     capture(activity, "android-normal-dark.png")
                     call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), true)
@@ -114,6 +118,38 @@ class MaterialChromeIntegrationTest {
                 Thread.sleep(250)
                 scenario.onActivity { capture(it, "android-loading-next.png") }
                 assertFalse(File(output, "android-loading-first.png").readBytes().contentEquals(File(output, "android-loading-next.png").readBytes()))
+                scenario.onActivity { activity ->
+                    call(activity, "endPageLoading")
+                    val library = field(activity, "notebookLibrary") as NotebookLibrary
+                    library.activeNotebook().focusNotebook()
+                    call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), false)
+                    call(activity, "renderWorkspace")
+                    assertTrue((field(activity, "addPageButton") as View).performClick())
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    fun descendants(view: View): Sequence<View> = sequence {
+                        yield(view)
+                        if (view is android.view.ViewGroup)
+                            for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+                    }
+                    val create = android.view.inspector.WindowInspector.getGlobalWindowViews().asSequence()
+                        .flatMap(::descendants).filterIsInstance<android.widget.TextView>()
+                        .single { it.text?.toString() == "创建" }
+                    assertTrue(create.performClick())
+                }
+                instrumentation.waitForIdleSync()
+                var created = false
+                repeat(30) {
+                    scenario.onActivity { activity ->
+                        val book = (field(activity, "notebookLibrary") as NotebookLibrary).activeNotebook()
+                        created = book.selectedPageId != "page-direct" && book.selectedPageSectionId == book.id &&
+                            !(field(activity, "pageLoadingFeedback") as PageLoadingFeedback).active
+                    }
+                    if (!created) Thread.sleep(100)
+                }
+                assertTrue("Top-folder new-page dialog must create a direct page", created)
+                assertEquals(2, File(root, "Chemistry").listFiles()!!.count { it.extension == "mojian" })
             }
         } finally {
             preferences.edit().remove("sharedWorkspaceRoot").commit()

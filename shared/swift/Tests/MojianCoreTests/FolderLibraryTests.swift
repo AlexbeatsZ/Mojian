@@ -99,4 +99,28 @@ final class FolderLibraryTests: XCTestCase {
         XCTAssertEqual(adopted.id, second[0].sections.first { $0.title == "文件管理器建的分区" }!.id)
         XCTAssertEqual(try CanonicalStore(root: library).loadPage(notebook: "book.dot", page: "page.dot").json["revision"], .number(5))
     }
+
+    func testTopFolderPagesWriteDirectlyAndReadOnlyCanOpenThem() throws {
+        let root = try scratch().appendingPathComponent("library")
+        let store = try CanonicalStore(root: root, create: true)
+        let books = try store.loadLibrary(), book = books[0]
+        let page = CanonicalStore.newPage(title: "直接页面")
+        book.sections.insert(Section(id: book.id, title: book.title, pages: [page]), at: 0)
+        try store.saveLibrary(books)
+        var document = try store.loadPage(notebook: book.id, page: page.id)
+        document.texts = [.object(["id": .string("root-text"), "text": .string("direct content")])]
+        try store.writePage(document)
+        book.title = "改名文件夹"; page.title = "改名页面"
+        try store.saveLibrary(books)
+        let path = root.appendingPathComponent("改名文件夹/改名页面.mojian")
+        XCTAssertEqual(try store.pageURL(notebook: book.id, page: page.id), path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("改名文件夹/改名文件夹").path))
+        let before = try Data(contentsOf: path)
+        let receiver = try CanonicalStore(root: root)
+        XCTAssertTrue(receiver.readOnly)
+        let loaded = try receiver.loadLibrary()[0]
+        XCTAssertEqual(loaded.sections.first(where: { $0.id == loaded.id })?.pages.first?.id, page.id)
+        XCTAssertEqual(try receiver.loadPage(notebook: book.id, page: page.id).texts.first?["text"], .string("direct content"))
+        XCTAssertEqual(try Data(contentsOf: path), before)
+    }
 }

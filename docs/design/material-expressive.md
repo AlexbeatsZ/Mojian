@@ -139,9 +139,10 @@ acceptance of the final conversation embed and the native implementation.
 - Windows OMEN's existing dirty checkout is untouched. Verification uses only
   `%LOCALAPPDATA%/Temp/.agents/mojian-material/source`; remove this duplicate when delivered.
   Android runtime tests use a read-only emulator clone and fictional notes, not the physical K70.
-- Open product question: current v3 storage disallows pages directly under top-level folders.
-  Asked whether this redesign should remove that restriction. No answer was received; the stated
-  implementation assumption retains that rule and does not introduce a storage migration.
+- User confirmed on 2026-12-03 that **all folder levels can contain pages directly**. Top folders
+  now follow the same visible rule as child folders. Root pages must appear directly in the single
+  tree, not below a synthetic adapter row. Read/write, native creation/navigation and receive-only compatibility are verified on
+  `codex/folder-root-pages`; see folder-library.md before modifying the storage mapping.
 
 ## Continuation boundary
 

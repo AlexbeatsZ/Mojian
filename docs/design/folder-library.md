@@ -18,16 +18,24 @@ Obsidian): the file system is the hierarchy, a page is a file named by its title
 ```text
 <library root>/
   .mojian/assets/<page-id>/<asset-name>      # page assets; never move when a page moves/renames
-  <Notebook title>/                          # notebook = top-level folder
+  <Folder title>/                            # any top-level folder
     .mojian-folder.json                      # {"version":3,"id":"…","sortKey":"…"}
-    <Section title>/                         # section = folder below a notebook, any depth
+    <Page title>.mojian                      # direct pages are allowed at every folder depth
+    <Child folder>/                          # any nesting depth
       .mojian-folder.json
       <Page title>.mojian                    # page = file named by its title
       <Child section>/ …
 ```
 
 - The folder or file name is the title. There is no second copy of a title.
-- A notebook holds sections only; a section holds pages and child sections (unchanged model).
+- Every folder, including a top-level folder, holds pages and child folders (user decision
+  2026-12-03). The library root remains the container of visible top-level folders.
+- Existing native notebook/section models use an invisible direct-page adapter whose section id
+  equals its owning top-folder id. The v3 reader synthesizes it only for direct pages; creation
+  may add it in memory. The writer omits the adapter folder placement and writes its pages
+  beside that folder descriptor. It never creates a same-name or unarchived child folder.
+  Keep this adapter hidden in navigation and folder destinations, while root-page destinations,
+  page lookup, copy/delete, metadata, assets and receive-only readers must retain it.
 - `.mojian-folder.json` holds the stable id and `sortKey`. A page file is
   `{"version":3,"id","sortKey","page":{createdAt, updatedAt, appearance, PDF fields…},"content":{revision, strokes…}}`.
   `page` (directory metadata) is always written before `content`, so listing a library parses each

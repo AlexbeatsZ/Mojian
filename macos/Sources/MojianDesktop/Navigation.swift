@@ -134,7 +134,7 @@ enum NavNode { case notebook(Notebook), section(Notebook, Section), page(Noteboo
         list.configure = { [weak self] view, row in
             guard let self else { return }
             let (n, s, p) = results[row]
-            view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: "\(n.title) › \(s.title)")
+            view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: s.id == n.id ? n.title : "\(n.title) › \(s.title)")
             view.onClick = { [weak self] _, _ in self?.open(n, s, p) }
             view.onMenu = nil
         }

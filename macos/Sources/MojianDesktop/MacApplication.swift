@@ -239,7 +239,13 @@ import MojianCore
                 session.mutate { d in
                     for (i, color) in [0, 1, 2].enumerated() {
                         var s = Settings(); s.color = color
-                        d.strokes.append(s.stroke((0..<40).map { k in InkSample(x: 90 + Double(k) * 9, y: 160 + Double(i) * 70 + sin(Double(k) / 4) * 18, pressure: 0.3 + Double(k % 10) / 20) }))
+                        let samples: [InkSample] = (0..<40).map { k in
+                            let x = 90.0 + Double(k) * 9.0
+                            let y = 160.0 + Double(i) * 70.0 + sin(Double(k) / 4.0) * 18.0
+                            let pressure = 0.3 + Double(k % 10) / 20.0
+                            return InkSample(x: x, y: y, pressure: pressure)
+                        }
+                        d.strokes.append(s.stroke(samples))
                     }
                     d.texts.append(.object(["id": .string("text-qa"), "text": .string("墨笺 macOS · 与 Windows 同一界面"), "x": .number(90), "y": .number(400), "width": .number(460), "height": .number(60), "fontSize": .number(22), "bold": .bool(true)]))
                 }
