@@ -97,14 +97,16 @@
 
 - 0.7.45/code49 同步兼容有限历史：旧合并祖先404保留冲突并继续其他页面；本次构建使用提交源码隔离归档，不携带 Material UI 工作树。预览 Android code49 日后发布前需要递增。
 
-- **Material preview revised 2026-12-02**: `codex/material-3-expressive` keeps a compact editor
+- **Material preview revised 2026-12-03**: `codex/material-3-expressive` keeps a compact editor
   (34/50 px top rows, one ~196 px folder/page tree), icon-first Home/Insert/Draw/View ribbons,
   and full-page canvas + content-sized floating tools with normal chrome hidden. UI uses folders,
   not notebook/section types. Only independent files/settings/sync pages may use spacious Material
   layouts; discuss new editor interaction changes first. Required: official morphing/rotating
   Google Loading Indicator, system dynamic colors + custom seed + default, separate light/dark.
-  Preview uses official color utilities and clearly labeled example OS palettes; document colors
-  do not follow seed colors. Read `docs/design/material-expressive.md`. Preview-first review remains
+  Preview embeds official icon assets without network fonts and renders the official loading
+  frames transparently in the theme color; verify offline iframe rendering, not just a browser
+  with cached fonts. It uses official color utilities and clearly labeled example OS palettes;
+  document colors do not follow seed colors. Read `docs/design/material-expressive.md`. Preview-first review remains
   active: no native builds/releases/deployment. Earlier native experiment was archived in branch
   history, predates production folder-library/save fixes and must not be shipped as this proposal.
 

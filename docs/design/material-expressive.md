@@ -1,6 +1,6 @@
 # Material 3 Expressive experiment
 
-Last verified: 2026-12-02. Branch: `codex/material-3-expressive`.
+Last verified: 2026-12-03. Branch: `codex/material-3-expressive`.
 Status: revised interactive proposal awaiting user review. Preview first; no native build,
 release or deployment is authorized by this design review.
 
@@ -28,6 +28,10 @@ the older two-pane workspace specification where explicitly changed below.
   Keep file/page names, top-level category tabs and functional values such as font/zoom.
   All Start/Insert/Draw/View command ribbons are icon-first with tooltips/accessibility names.
   Parameter labels belong in the selected tool's second-click flyout.
+- Preview icons embed the checked-in official Material Symbols SVG assets as data-URI masks.
+  Never depend on a network icon font or put ligature names into visible elements: the inline
+  conversation renderer did not load that font and exposed clipped English names on 2026-12-03.
+  Use platform system text fonts in the self-contained preview; no external fonts are required.
 - Full-page mode hides the tab row, regular ribbon and file tree, handing the view to the
   canvas and content-sized floating quick toolbar. Existing small floating restore/search/
   toolbar-toggle/exit actions remain. Reopening the tree is transient and does not restore
@@ -63,8 +67,12 @@ The user explicitly requires **Google Material 3 Expressive Loading Indicator**:
 continuous rotation with smoothly morphing irregular geometric shapes. A generic circular
 spinner, static star, progress line or hand-made approximate shape cycle is not an equivalent.
 
-- The preview embeds Google's official uncontained demonstration GIF and exposes a replay action.
-  The GIF has the source demo palette; it is not the native theme-aware implementation.
+- The preview embeds Google's official uncontained demonstration GIF and decodes its 140 frames
+  locally with `omggif@1.0.10`. Composite delta frames, retain original timing and derive coverage
+  from the reference foreground/background. Render the shape alone on a transparent 48 px canvas
+  in the generated Material primary color. Do not display the demo's brown/white palette or add
+  a white circle. The replay action runs for eight seconds so a full shape cycle is visible.
+  This is a theme-aware reference rendering, not a native component implementation.
 - Android must use Google's `com.google.android.material.loadingindicator.LoadingIndicator`.
 - Windows should reuse/port the official shapes and interpolation/motion behavior, then receive
   visual acceptance against the reference. Do not call the WPF port an official Google component.
@@ -85,6 +93,15 @@ the official animated loading reference, second-click pen parameters and custom/
 color source controls. A green-to-blue seed change altered chrome primary while paper and ink
 stayed byte-for-byte the same CSS values. Five seeds generated valid light/dark role colors with
 the official utility. Native touch/pen behavior and OS palette adoption remain unverified.
+
+The preceding browser checks missed the conversation renderer's icon-font failure and the
+demo GIF's visible background. The user's 2026-12-03 screenshots are the failure evidence.
+The correction removes external runtime resources entirely. Reinspection uses a sandboxed
+iframe with external styles/fonts/connections forbidden, checks all four command ribbons and
+the folder tree, and visually checks dark/default and light/custom-color loading frames.
+Desktop dimensions remain 34/50/196; full-page hides all three regular chrome areas, and the
+390 px phone view and 320 px container have no horizontal app overflow. Browser inspection is distinct from
+acceptance of the final conversation embed and the native implementation.
 
 ## Continuation boundary
 

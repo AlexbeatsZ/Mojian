@@ -35,8 +35,15 @@ uncontained loading-indicator demonstration from Material Components for Android
 https://github.com/material-components/material-components-android/blob/1.14.0/docs/components/assets/loadingindicator/loading-indicator.gif
 
 Copyright Google LLC / The Android Open Source Project. Licensed under the Apache License 2.0;
-see `shared/material/LICENSE-MATERIAL.txt`. The preview requests Roboto and Material Symbols
-Rounded from Google Fonts; no proprietary Google product artwork is included.
+see `shared/material/LICENSE-MATERIAL.txt`. The preview embeds the checked-in Material Symbols
+Rounded SVG assets as data-URI masks and uses system text fonts. No runtime font download or
+proprietary Google product artwork is included.
+
+The reference GIF is decoded into transparent, theme-colored coverage frames with
+`omggif` version 1.0.10, Copyright (c) 2013 Dean McNamee, MIT License.
+The embedded decoder retains its full MIT license notice. Source:
+https://github.com/deanm/omggif
+Pinned distribution: https://cdn.jsdelivr.net/npm/omggif@1.0.10/omggif.js
 
 The revised preview also embeds `@material/material-color-utilities` version 0.3.0
 (Google LLC, Apache License 2.0), obtained as a dependency-free bundle from esm.sh.
