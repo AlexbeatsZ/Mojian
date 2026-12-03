@@ -68,6 +68,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public NotebookLibrary Library => _library;
     public NotebookWorkspace ActiveWorkspace => _library.ActiveNotebook;
+    public NotebookWorkspace? NotebookForSection(string sectionId) => _library.FindNotebookForSection(sectionId);
     public WorkspaceStore Store => _store;
     public string WorkspaceRoot => _store.RootDirectory;
     public ToolShelf ToolShelf => _toolShelf;
@@ -568,6 +569,7 @@ public sealed partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(IsBackstageToolbar));
             OnPropertyChanged(nameof(IsBackstageAccount));
             OnPropertyChanged(nameof(IsBackstageOptions));
+            OnPropertyChanged(nameof(IsBackstageAppearance));
             OnPropertyChanged(nameof(IsBackstageShortcuts));
         }
     }
@@ -581,6 +583,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsBackstageExport => BackstageTab == "Export";
     public bool IsBackstageToolbar => BackstageTab == "Toolbar";
     public bool IsBackstageAccount => BackstageTab == "Account";
+    public bool IsBackstageAppearance => BackstageTab == "Appearance";
     public bool IsBackstageOptions => BackstageTab == "Options";
     public bool IsBackstageShortcuts => BackstageTab == "Shortcuts";
 
@@ -921,8 +924,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool RenamePage(string sectionId, string pageId, string title)
     {
-        if (!ActiveWorkspace.RenamePage(sectionId, pageId, title)) return false;
-        FinishNavigationMutation();
+        var notebook = _library.FindNotebookForSection(sectionId);
+        if (notebook == null || !notebook.RenamePage(sectionId, pageId, title)) return false;
+        FinishNavigationMutation(notebook);
         return true;
     }
 
@@ -932,26 +936,30 @@ public sealed partial class MainViewModel : ObservableObject
     private bool DeletePageCore(string sectionId, string pageId)
     {
         SaveAll();
+        var notebook = _library.FindNotebookForSection(sectionId);
+        if (notebook == null) return false;
         var candidate = _library.CopyForSave();
-        if (candidate.ActiveNotebook.DeletePage(sectionId, pageId, PagePaneMode) == null) return false;
-        CommitDeletion(candidate, ActiveWorkspace.Id, new[] { pageId });
-        FinishDeletionMutation();
+        if (candidate.FindNotebookForSection(sectionId)?.DeletePage(sectionId, pageId, PagePaneMode) == null) return false;
+        CommitDeletion(candidate, notebook.Id, new[] { pageId });
+        FinishDeletionMutation(notebook.Id);
         return true;
     }
 
     public bool MovePage(string sourceSectionId, string pageId, string targetSectionId, int? targetIndex = null)
     {
         SaveFocusedDocument();
-        if (!ActiveWorkspace.MovePage(sourceSectionId, pageId, targetSectionId, targetIndex)) return false;
-        FinishNavigationMutation();
+        var notebook = _library.FindNotebookForSection(sourceSectionId);
+        if (notebook == null || !notebook.MovePage(sourceSectionId, pageId, targetSectionId, targetIndex)) return false;
+        FinishNavigationMutation(notebook);
         return true;
     }
 
     public bool MovePageAdjacent(string sourceSectionId, string pageId, string targetSectionId, string targetPageId, bool after)
     {
         SaveFocusedDocument();
-        if (!ActiveWorkspace.MovePageAdjacent(sourceSectionId, pageId, targetSectionId, targetPageId, after)) return false;
-        FinishNavigationMutation();
+        var notebook = _library.FindNotebookForSection(sourceSectionId);
+        if (notebook == null || !notebook.MovePageAdjacent(sourceSectionId, pageId, targetSectionId, targetPageId, after)) return false;
+        FinishNavigationMutation(notebook);
         return true;
     }
 
@@ -960,10 +968,12 @@ public sealed partial class MainViewModel : ObservableObject
         SaveFocusedDocument();
         using var mutation = NativeSyncMutationEpoch.ForRoot(_store.RootDirectory).BeginMutation();
         var candidate = _library.CopyForSave();
-        var copy = candidate.ActiveNotebook.CopyPage(sourceSectionId, pageId, targetSectionId, targetIndex);
+        var notebook = candidate.FindNotebookForSection(sourceSectionId);
+        if (notebook == null) return null;
+        var copy = notebook.CopyPage(sourceSectionId, pageId, targetSectionId, targetIndex);
         if (copy == null) return null;
-        CommitCopies(candidate, candidate.ActiveNotebook.Id, new Dictionary<string, string> { [pageId] = copy.Id });
-        FinishNavigationMutation();
+        CommitCopies(candidate, notebook.Id, new Dictionary<string, string> { [pageId] = copy.Id });
+        FinishNavigationMutation(notebook);
         return copy;
     }
 
@@ -1403,6 +1413,10 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (row?.Page == null || row.IsHeader) return;
         SaveFocusedDocument();
+        var notebook = _library.FindNotebookForSection(row.SectionId);
+        if (notebook == null) return;
+        _library.SelectNotebook(notebook.Id);
+        notebook.FocusedSectionId = row.SectionId;
         if (!ActiveWorkspace.SelectPage(row.SectionId, row.Page.Id, PagePaneMode)) return;
         LoadSelectedIntoFocusedSlot();
         SaveLibrary();
@@ -1749,8 +1763,21 @@ public sealed partial class MainViewModel : ObservableObject
             var notebook = _library.Notebooks[index];
             var isActive = notebook.Id == _library.ActiveNotebookId;
             NotebookTreeRows.Add(new NotebookPaneRow(notebook, index, isActive));
-            if (notebook.Expanded)
-                foreach (var row in notebook.FlattenSections(isActive)) NotebookTreeRows.Add(row);
+            if (!notebook.Expanded) continue;
+            void Visit(SectionNode section, int depth)
+            {
+                NotebookTreeRows.Add(new SectionRow(section, depth, isActive && notebook.FocusedSectionId == section.Id));
+                if (!section.Expanded) return;
+                var pages = section.Pages.Select(page => new PagePaneRow
+                {
+                    NotebookId = notebook.Id, SectionId = section.Id, Page = page, Title = page.Title,
+                    Depth = depth + 2, IsSelected = isActive && notebook.SelectedPageId == page.Id && notebook.SelectedPageSectionId == section.Id,
+                }).ToList();
+                MarkPageConflicts(pages);
+                foreach (var page in pages) NotebookTreeRows.Add(page);
+                foreach (var child in section.Children) Visit(child, depth + 1);
+            }
+            foreach (var section in notebook.Sections) Visit(section, 0);
         }
         RebuildSyncConflictRows();
     }

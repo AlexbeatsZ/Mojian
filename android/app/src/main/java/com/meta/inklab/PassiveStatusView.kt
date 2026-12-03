@@ -4,14 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
-import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
 
 /**
  * Display-only canvas status label. It never consumes touch, stylus hover or generic motion,
  * so an accidental contact falls through to the canvas below and cannot open configuration.
  * Do not add click listeners or tooltips: a tooltip alone makes Android views consume touches.
  */
-internal class PassiveStatusView(context: Context) : TextView(context) {
+internal class PassiveStatusView(context: Context) : AppCompatTextView(context) {
     init {
         isClickable = false
         isLongClickable = false

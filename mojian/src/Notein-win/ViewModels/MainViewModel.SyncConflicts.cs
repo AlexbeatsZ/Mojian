@@ -104,10 +104,11 @@ public sealed partial class MainViewModel
     private void MarkPageConflicts(IEnumerable<PagePaneRow> rows)
     {
         if (_syncConflictItems.Count == 0) return;
-        var related = ConflictRows().Where(row => row.NotebookId == ActiveWorkspace.Id).ToList();
+        var related = ConflictRows().ToList();
         foreach (var row in rows.Where(row => !row.IsHeader && row.Page != null))
         {
-            var matches = related.Where(conflict => conflict.PageId == row.Page!.Id).ToList();
+            var notebookId = row.NotebookId.Length > 0 ? row.NotebookId : ActiveWorkspace.Id;
+            var matches = related.Where(conflict => conflict.NotebookId == notebookId && conflict.PageId == row.Page!.Id).ToList();
             row.Conflict = matches.FirstOrDefault(conflict => conflict.IsPage)?.Mark ?? (matches.Count > 0 ? ConflictMark.Modify : null);
         }
     }

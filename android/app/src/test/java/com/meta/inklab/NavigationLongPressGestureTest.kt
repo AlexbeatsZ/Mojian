@@ -7,7 +7,7 @@ class NavigationLongPressGestureTest {
     @Test
     fun sectionAndPageMenusKeepTheRequestedCommandsAndOrder() {
         assertEquals(
-            listOf("重命名", "导出…", "删除", "移动或复制…", "与其他分区合并…", "复制指向分区的链接", "新建分区"),
+            listOf("重命名", "导出…", "删除", "移动或复制…", "与其他文件夹合并…", "复制指向文件夹的链接", "新建文件夹"),
             NavigationMenuCatalog.sectionItems,
         )
         assertEquals(

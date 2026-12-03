@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private string? _toolFlyoutPointerToolId;
     private bool _toolFlyoutAnchorInFullPageToolbar;
     private UndoTapGesture? _undoTap;
+    private MaterialThemeWatcher? _materialThemeWatcher;
     private MainViewModel ViewModel => (MainViewModel)DataContext;
     private NoteCanvas FocusedCanvas => ViewModel.FocusedSlot == CanvasSlot.Right ? RightCanvas : LeftCanvas;
 
@@ -40,6 +41,11 @@ public partial class MainWindow : Window
     {
         DataContext = viewModel;
         InitializeComponent();
+        void ApplyMaterialTheme() => MaterialTheme.Apply(Resources, viewModel.ChromeAppearance);
+        ApplyMaterialTheme();
+        viewModel.ChromeAppearanceChanged += ApplyMaterialTheme;
+        _materialThemeWatcher = new MaterialThemeWatcher(this, () => viewModel.ChromeAppearance, ApplyMaterialTheme);
+        Closed += (_, _) => { viewModel.ChromeAppearanceChanged -= ApplyMaterialTheme; _materialThemeWatcher.Dispose(); };
         InitializeSyncConflictReview();
         viewModel.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(MainViewModel.SelectedTool)) RefreshPenStyleControls(); };
         RefreshPenStyleControls();
@@ -83,6 +89,8 @@ public partial class MainWindow : Window
     private const int HtMaxButton = 9;
     private bool _maximizeCaptionHot;
     private bool _maximizeCaptionPressed;
+
+    private void OnCollapseFileTree(object sender, RoutedEventArgs e) => ViewModel.CollapseFileTree();
 
     private void OnMinimizeCaptionClick(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void OnMaximizeCaptionClick(object sender, RoutedEventArgs e) => ToggleMaximized();
@@ -368,10 +376,10 @@ public partial class MainWindow : Window
     {
         if (sender is not Button button) return;
         var menu = new ContextMenu();
-        AddMenuItem(menu, "新建笔记本", NewNotebook);
-        AddMenuItem(menu, "新建分区", () =>
+        AddMenuItem(menu, "新建根文件夹", NewNotebook);
+        AddMenuItem(menu, "新建子文件夹", () =>
         {
-            var title = Prompt("新建分区", "分区名称", "新分区");
+            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
             if (title != null) ViewModel.AddSection(title);
         });
         menu.PlacementTarget = button;
@@ -386,21 +394,21 @@ public partial class MainWindow : Window
         var menu = new ContextMenu();
         AddMenuItem(menu, "重命名", () =>
         {
-            var title = Prompt("重命名笔记本", "笔记本名称", notebook.Title);
+            var title = Prompt("重命名文件夹", "文件夹名称", notebook.Title);
             if (title != null) ViewModel.RenameNotebook(notebook.Id, title);
         });
         AddMenuItem(menu, "删除", () =>
         {
             var sections = notebook.FlattenAllSections().Count();
             var pages = notebook.FlattenAllSections().Sum(section => section.Pages.Count);
-            if (MessageBox.Show(this, $"将删除“{notebook.Title}”以及其中 {sections} 个分区、{pages} 个页面和本地附件。此操作无法撤销。", "删除笔记本？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            if (MessageBox.Show(this, $"将删除“{notebook.Title}”以及其中 {sections} 个文件夹、{pages} 个页面和本地附件。此操作无法撤销。", "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             if (ViewModel.DeleteNotebook(notebook.Id) && _pageNavigationClipboard?.NotebookId == notebook.Id)
                 _pageNavigationClipboard = null;
         });
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, "新建分区", () =>
+        AddMenuItem(menu, "新建子文件夹", () =>
         {
-            var title = Prompt("新建分区", "分区名称", "新分区");
+            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
             if (title == null) return;
             ViewModel.SelectNotebookCommand.Execute(notebook.Id);
             ViewModel.AddSection(title);
@@ -420,7 +428,7 @@ public partial class MainWindow : Window
 
         AddMenuItem(menu, "重命名", () =>
         {
-            var title = Prompt("重命名分区", "分区名称", section.Title);
+            var title = Prompt("重命名文件夹", "文件夹名称", section.Title);
             if (title != null) ViewModel.RenameSection(section.Id, title);
         });
         AddMenuItem(menu, "导出…", () => ExportSection(notebook, section));
@@ -428,8 +436,8 @@ public partial class MainWindow : Window
         {
             var pages = PagesInSectionTree(section).Count();
             var children = FlattenSections(section.Children).Count();
-            var detail = pages + children > 0 ? $"以及其中 {children} 个子分区、{pages} 个页面" : string.Empty;
-            if (MessageBox.Show(this, $"将删除“{section.Title}”{detail}。此操作无法撤销。", "删除分区？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+            var detail = pages + children > 0 ? $"以及其中 {children} 个子文件夹、{pages} 个页面" : string.Empty;
+            if (MessageBox.Show(this, $"将删除“{section.Title}”{detail}。此操作无法撤销。", "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
                 ViewModel.DeleteSection(section.Id);
         });
 
@@ -446,23 +454,23 @@ public partial class MainWindow : Window
         moveOrCopy.Items.Add(copyMenu);
         menu.Items.Add(moveOrCopy);
 
-        var mergeMenu = new MenuItem { Header = "与其他分区合并…" };
+        var mergeMenu = new MenuItem { Header = "与其他文件夹合并…" };
         foreach (var target in notebook.FlattenAllSections().Where(candidate => candidate.Id != section.Id && !SectionContains(section, candidate.Id)))
         {
             var captured = target;
             AddMenuItem(mergeMenu, SectionPath(notebook, target), () =>
             {
-                if (MessageBox.Show(this, $"“{section.Title}”中的页面和子分区将移入“{captured.Title}”，原分区会被删除。", "合并分区？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+                if (MessageBox.Show(this, $"“{section.Title}”中的页面和子文件夹将移入“{captured.Title}”，原文件夹会被删除。", "合并文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
                     ViewModel.MergeSection(section.Id, captured.Id);
             });
         }
         mergeMenu.IsEnabled = mergeMenu.Items.Count > 0;
         menu.Items.Add(mergeMenu);
-        AddMenuItem(menu, "复制指向分区的链接", () => Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{section.Id}"));
+        AddMenuItem(menu, "复制指向文件夹的链接", () => Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{section.Id}"));
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, "新建分区", () =>
+        AddMenuItem(menu, "新建子文件夹", () =>
         {
-            var title = Prompt("新建分区", "分区名称", "新分区");
+            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
             if (title != null) ViewModel.AddChildSection(section.Id, title);
         });
         OpenContextMenu(anchor, menu);
@@ -472,7 +480,8 @@ public partial class MainWindow : Window
     private void OnPageRowRightClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement anchor || anchor.DataContext is not PagePaneRow row || row.Page == null || row.IsHeader) return;
-        var notebook = ViewModel.ActiveWorkspace;
+        var notebook = ViewModel.NotebookForSection(row.SectionId);
+        if (notebook == null) return;
         var page = row.Page;
         var menu = new ContextMenu();
         AddMenuItem(menu, "重命名", () =>
@@ -490,7 +499,7 @@ public partial class MainWindow : Window
         AddMenuItem(menu, "剪切", () => _pageNavigationClipboard = new PageNavigationClipboard(notebook.Id, row.SectionId, page.Id, true));
         AddMenuItem(menu, "复制", () => _pageNavigationClipboard = new PageNavigationClipboard(notebook.Id, row.SectionId, page.Id, false));
         var paste = AddMenuItem(menu, "粘贴", () => PastePageAfter(row.SectionId, page.Id));
-        paste.IsEnabled = _pageNavigationClipboard != null;
+        paste.IsEnabled = _pageNavigationClipboard?.NotebookId == notebook.Id;
         AddMenuItem(menu, "复制指向页面的链接", () => Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{row.SectionId}/page/{page.Id}"));
 
         var moveOrCopy = new MenuItem { Header = "移动或复制…" };
@@ -513,21 +522,22 @@ public partial class MainWindow : Window
     private void PastePageAfter(string targetSectionId, string targetPageId)
     {
         var clip = _pageNavigationClipboard;
-        if (clip == null || clip.NotebookId != ViewModel.ActiveWorkspace.Id) return;
-        if (ViewModel.ActiveWorkspace.FindPage(clip.PageId, out var sourceOwner) == null || sourceOwner == null) { _pageNavigationClipboard = null; return; }
+        var notebook = ViewModel.NotebookForSection(targetSectionId);
+        if (clip == null || notebook == null || clip.NotebookId != notebook.Id) return;
+        if (notebook.FindPage(clip.PageId, out var sourceOwner) == null || sourceOwner == null) { _pageNavigationClipboard = null; return; }
         if (clip.IsCut)
         {
             if (ViewModel.MovePageAdjacent(sourceOwner.Id, clip.PageId, targetSectionId, targetPageId, after: true)) _pageNavigationClipboard = null;
             return;
         }
-        var target = ViewModel.ActiveWorkspace.FindSection(targetSectionId);
+        var target = notebook.FindSection(targetSectionId);
         var targetIndex = target?.Pages.FindIndex(item => item.Id == targetPageId) ?? -1;
         if (targetIndex >= 0) ViewModel.CopyPage(sourceOwner.Id, clip.PageId, targetSectionId, targetIndex + 1);
     }
 
     private void ExportSection(NotebookWorkspace notebook, SectionNode section)
     {
-        var dialog = new SaveFileDialog { Title = "导出墨笺分区", Filter = "墨笺分区 (*.mjn)|*.mjn", FileName = $"{section.Title}.mjn", AddExtension = true, DefaultExt = ".mjn" };
+        var dialog = new SaveFileDialog { Title = "导出墨笺文件夹", Filter = "墨笺文件夹 (*.mjn)|*.mjn", FileName = $"{section.Title}.mjn", AddExtension = true, DefaultExt = ".mjn" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
@@ -536,9 +546,9 @@ public partial class MainWindow : Window
             if (currentPageId != null && PagesInSectionTree(section).All(page => page.Id != currentPageId)) currentPageId = null;
             var layers = currentPageId == null ? null : CaptureCurrentLayers();
             NotebookPackageService.ExportSection(dialog.FileName, notebook, section, ViewModel.Store, currentPageId, layers);
-            MessageBox.Show(this, "分区包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "文件夹包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
         }
-        catch (Exception ex) { MessageBox.Show(this, $"分区导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { MessageBox.Show(this, $"文件夹导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private Dictionary<string, byte[]> CaptureCurrentLayers() => new()
@@ -1527,7 +1537,7 @@ public partial class MainWindow : Window
 
     private void NewNotebook()
     {
-        var title = Prompt("新建笔记本", "笔记本名称", "新笔记本");
+        var title = Prompt("新建根文件夹", "文件夹名称", "新文件夹");
         if (title == null) return;
         ViewModel.AddNotebook(title);
         ViewModel.CloseBackstageCommand.Execute(null);
@@ -1555,7 +1565,7 @@ public partial class MainWindow : Window
 
     private void ExportNotebookPackage()
     {
-        var dialog = new SaveFileDialog { Title = "导出墨笺笔记本", Filter = "墨笺笔记本 (*.mjn)|*.mjn", FileName = $"{ViewModel.ActiveNotebookTitle}.mjn", AddExtension = true, DefaultExt = ".mjn" };
+        var dialog = new SaveFileDialog { Title = "导出墨笺文件夹", Filter = "墨笺文件夹 (*.mjn)|*.mjn", FileName = $"{ViewModel.ActiveNotebookTitle}.mjn", AddExtension = true, DefaultExt = ".mjn" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
@@ -1567,9 +1577,9 @@ public partial class MainWindow : Window
                 ["墨迹与文字"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.InkAndText)),
             };
             NotebookPackageService.Export(dialog.FileName, ViewModel.ActiveWorkspace, ViewModel.Store, ViewModel.FocusedDocument?.PageId, layers);
-            MessageBox.Show(this, "笔记本包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "文件夹包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
         }
-        catch (Exception ex) { MessageBox.Show(this, $"笔记本包导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { MessageBox.Show(this, $"文件夹包导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private static byte[] BitmapToPng(BitmapSource bitmap)

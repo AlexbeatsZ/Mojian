@@ -50,3 +50,10 @@ Windows 回归覆盖真实背景菜单跳转、默认值控件、打印控件改
 以及跨页/分屏/跨库主题和新建默认值、纸张增长。Android JVM 测试覆盖偏好迁移、损坏值、
 往返和一次性覆盖；APK、native-test APK、lint 属于编译层证据。Android 实机交互和
 实际打印机输出须单独验收，不能以编译或 Windows UI 测试替代。
+
+## 应用界面取色（2026-12-03）
+
+用户认可的 Material 方案将应用界面配色单独持久化：系统动态色/自选种子/默认墨紫，
+明暗模式独立支持系统/浅色/深色。Android 使用 `material-appearance`，Windows 使用
+`AppPreferences.ChromeAppearance`。这组偏好只影响界面和加载动画，既有 `PageTheme`
+依然控制文档显示；修改主题色不重写纸张、笔迹、图片/PDF 或页面数据。详见 material-expressive.md。

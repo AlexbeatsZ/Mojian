@@ -35,10 +35,36 @@ uncontained loading-indicator demonstration from Material Components for Android
 https://github.com/material-components/material-components-android/blob/1.14.0/docs/components/assets/loadingindicator/loading-indicator.gif
 
 Copyright Google LLC / The Android Open Source Project. Licensed under the Apache License 2.0;
-see `shared/material/LICENSE-MATERIAL.txt`. The preview requests Roboto and Material Symbols
-Rounded from Google Fonts; no proprietary Google product artwork is included.
+see `shared/material/LICENSE-MATERIAL.txt`. The preview embeds the checked-in Material Symbols
+Rounded SVG assets as data-URI masks and uses system text fonts. No runtime font download or
+proprietary Google product artwork is included.
+
+The reference GIF is decoded into transparent, theme-colored coverage frames with
+`omggif` version 1.0.10, Copyright (c) 2013 Dean McNamee, MIT License.
+The embedded decoder retains its full MIT license notice. Source:
+https://github.com/deanm/omggif
+Pinned distribution: https://cdn.jsdelivr.net/npm/omggif@1.0.10/omggif.js
+
+The revised preview also embeds `@material/material-color-utilities` version 0.3.0
+(Google LLC, Apache License 2.0), obtained as a dependency-free bundle from esm.sh.
+The embedded bundle retains its original license notices. Source:
+https://github.com/material-foundation/material-color-utilities
+
+This utility generates complete tonal palettes from custom/example system seed colors.
+It does not read native system colors or user wallpaper from the conversation preview.
 
 ## fractional-indexing (rocicorp)
 
 `tools/folder-library/fractional-index.mjs` and the client ports of the same algorithm are derived from
 https://github.com/rocicorp/fractional-indexing, released under CC0-1.0 (public domain dedication).
+
+## Native Material theme and motion
+
+Android uses Material Components for Android 1.14.0 (Google LLC, Apache-2.0), including
+LoadingIndicator and the bundled material-color-utilities. Native Google Material Symbols
+source assets and generated vector resources use the same Apache-2.0 license.
+
+Windows uses Bdziam.DynamicColor 0.0.11, a C# port of Google's Material Color Utilities
+(Apache-2.0): https://github.com/pmikstacki/Bdziam.DynamicColor
+The Windows loading renderer derives transparent coverage masks from the Google reference
+GIF described above and retains its frame timing; it is not an official Google WPF component.

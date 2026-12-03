@@ -91,8 +91,9 @@ public class MainViewModelTests
         var middleIndex = rows.FindIndex(row => row is NotebookPaneRow notebook && notebook.Id == middleId);
         Assert.True(middleIndex >= 0);
         Assert.Equal(middleSectionId, Assert.IsType<SectionRow>(rows[middleIndex + 1]).Section.Id);
-        Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 2]).Id);
-        Assert.IsType<SectionRow>(rows[middleIndex + 3]);
+        Assert.IsType<PagePaneRow>(rows[middleIndex + 2]);
+        Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 3]).Id);
+        Assert.IsType<SectionRow>(rows[middleIndex + 4]);
         Assert.Single(rows.OfType<NotebookPaneRow>(), row => row.IsActive);
         Assert.All(rows.OfType<SectionRow>(), row => Assert.False(row.IsSelected));
     }

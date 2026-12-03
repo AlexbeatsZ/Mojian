@@ -134,6 +134,15 @@ public class UiRenderTests
                 var backstageNavigationColumn = Assert.IsType<ColumnDefinition>(backstage.FindName("BackstageNavigationColumn"));
                 Assert.Equal(160, backstageNavigationColumn.ActualWidth);
 
+                vm.SetChromeAppearance(new ChromeAppearance("custom", "#307B62", "light"));
+                vm.SelectBackstageTabCommand.Execute("Appearance");
+                CaptureVisual(window, 1440, 900, "win_material_appearance_light.png");
+                var appearancePanel = VisualDescendants(window).OfType<AppearancePanel>().Single();
+                Assert.Contains(VisualDescendants(appearancePanel).OfType<TextBox>(), box => box.Text == "#307B62");
+                vm.IsBackstageOpen = false;
+                CaptureVisual(window, 1440, 900, "win_material_normal_light.png");
+                vm.SetChromeAppearance(new ChromeAppearance());
+
                 // 8. Backstage Shortcuts
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
@@ -144,7 +153,7 @@ public class UiRenderTests
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
                 var sectionPane = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("SectionPane"));
-                var pagePane = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("PagePane"));
+                Assert.Null(window.FindName("PagePane"));
                 var canvasActions = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("CanvasActions"));
                 var enterFullPage = Assert.IsType<Button>(window.FindName("EnterFullPageButton"));
                 var exitFullPage = Assert.IsType<Button>(window.FindName("ExitFullPageButton"));
@@ -153,7 +162,6 @@ public class UiRenderTests
 
                 Assert.Equal(0, workspaceLayout.ColumnDefinitions[0].ActualWidth);
                 Assert.False(sectionPane.IsVisible);
-                Assert.False(pagePane.IsVisible);
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(canvasActions));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addSection));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addPage));
@@ -161,16 +169,18 @@ public class UiRenderTests
                 Assert.Equal(new Thickness(6), exitFullPage.Padding);
                 Assert.Equal(34, exitFullPage.ActualWidth);
                 AssertRenderedIconIsCentered(exitFullPage);
-                AssertCaptionButtons(window);
-                var minimizeCaption = Assert.IsType<Button>(window.FindName("MinimizeCaptionButton"));
-                var root = (FrameworkElement)window.Content;
-                Assert.True(canvasActions.TranslatePoint(new Point(canvasActions.ActualWidth, 0), root).X <= minimizeCaption.TranslatePoint(new Point(0, 0), root).X);
+                var captionButtons = Assert.IsType<StackPanel>(window.FindName("CaptionButtons"));
+                Assert.False(captionButtons.IsVisible);
+                Assert.Equal(new Thickness(0, 6, 7, 0), canvasActions.Margin);
+                var floatingToolbar = Assert.IsType<Border>(window.FindName("FloatingToolbar"));
+                Assert.True(floatingToolbar.ActualHeight <= 40);
+                Assert.True(floatingToolbar.TranslatePoint(new Point(floatingToolbar.ActualWidth, 0), window).X
+                    < canvasActions.TranslatePoint(new Point(0, 0), window).X);
 
                 vm.ToggleSectionPaneCommand.Execute(null);
-                vm.TogglePagePaneCommand.Execute(null);
                 CaptureVisual(window, 1440, 900, "win_10_fullpage_panes.png");
                 Assert.Equal(196, sectionPane.ActualWidth);
-                Assert.Equal(196, pagePane.ActualWidth);
+                Assert.Equal(0, workspaceLayout.ColumnDefinitions[1].ActualWidth);
                 var eraserSlider = Assert.IsType<Slider>(window.FindName("EraserSlider"));
                 Assert.Equal(ToolPreset.MinimumEraserRadiusMm, eraserSlider.Minimum);
                 Assert.Equal(ToolPreset.MaximumEraserRadiusMm, eraserSlider.Maximum);
@@ -195,7 +205,7 @@ public class UiRenderTests
                 Assert.True(rightClick.Handled);
                 var notebookMenu = Assert.IsType<ContextMenu>(notebookBorder.ContextMenu);
                 Assert.True(notebookMenu.IsOpen);
-                Assert.Equal(new[] { "重命名", "删除", "新建分区" }, notebookMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
+                Assert.Equal(new[] { "重命名", "删除", "新建子文件夹" }, notebookMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
                 Assert.Equal(activeId, vm.ActiveWorkspace.Id);
                 CaptureVisual(notebookMenu, 244, 114, "win_11_notebook_menu.png");
                 notebookMenu.IsOpen = false;

@@ -751,7 +751,8 @@ public sealed class WorkspaceStore
                     try { diskContent = PageFileFormat.ReadContent(disk); diskHead = PageFileFormat.ReadHead(path).Page; }
                     catch (Exception error) when (error is JsonException or InvalidDataException) { diskHead = null; }
                 var known = snapshot.DiskStamp != null && _versionHashes.TryGetValue(path, out var baseVersions) ? baseVersions.GetValueOrDefault(snapshot.DiskStamp) : null;
-                if (known != ContentHash(diskContent.Span))
+                // A blank page (the library writes one for a new page before its first stroke) has nothing to lose.
+                if (known != ContentHash(diskContent.Span) && !IsBlankContent(diskContent.Span))
                 {
                     EditorConflicts.Preserve(RelativePath(path), path);
                     _conflictPending = true;
@@ -775,6 +776,23 @@ public sealed class WorkspaceStore
             Observe(path);
         }
         RaisePendingConflicts();
+    }
+
+    private static bool IsBlankContent(ReadOnlySpan<byte> content)
+    {
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(content) is not JsonObject json) return false;
+            // Only identity fields and empty strokes/objects; anything else (text, images, unknown fields) is content.
+            foreach (var (key, value) in json)
+            {
+                var identity = key is "version" or "notebookId" or "pageId" or "revision" or "updatedAt";
+                var emptyArray = key is "strokes" or "objects" && value is JsonArray { Count: 0 };
+                if (!identity && !emptyArray) return false;
+            }
+            return true;
+        }
+        catch (JsonException) { return false; }
     }
 
     internal static void WriteRecoverySnapshot(string path, PageDocument snapshot) =>

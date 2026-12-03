@@ -1,6 +1,6 @@
 # Android 页面加载与视图恢复
 
-Last verified: 2026-11-22
+Last verified: 2026-12-03
 
 ## Save and mutation safety (2026-10-28)
 
@@ -61,7 +61,7 @@ native sync cannot publish an intermediate index/assets snapshot.
 - 加载开始即拦住内容、Ribbon、键盘和滚轮操作（`PageLoadingFeedback.active`），保留笔记本/页面
   列表可点，防止在目标页标题下修改尚未卸载的旧页。失败显示错误并优先回到仍有效的旧页，不创建可编辑空页。
 - 加载反馈（2026-11-21）：拦截与显示分开。覆盖层透明，纸张及页面底色保持可见，不再用导航色整块遮挡；
-  读取超过 `REVEAL_DELAY_MS`（250 ms）才在纸张顶边淡入 3 dp 强调色（`ACCENT_PURPLE`）不定进度条，
+  读取超过 `REVEAL_DELAY_MS`（250 ms）才在画布中央淡入 48 dp 官方 Material 3 Expressive `LoadingIndicator`，使用应用主题色，
   无文字；完成后淡出（140 ms）再移除。快速切页全程不出现任何指示，连续切页沿用首个请求的延迟，不重置。
   读取失败且无旧页可回时立即显示居中“页面暂时无法读取 / 请重新选择页面”卡片并继续拦截编辑，
   再次选页时先收起卡片。Windows/macOS 在 UI 线程同步读取并一次性换页，无中间加载层，不需同样处理。

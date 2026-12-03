@@ -344,6 +344,42 @@ class PageContentRepositoryTest {
     }
 
     @Test
+    fun newPageOpenedBeforeItsFileExistsSavesAfterTheLibraryWritesIt() {
+        // Tablet 0.8.1: a new page was opened before its first stroke, the library then wrote the blank page file,
+        // and every later save was refused with "Load the page before modifying it".
+        val parent = java.io.File(System.getProperty("java.io.tmpdir"), ".agents").apply { mkdirs() }
+        val root = Files.createTempDirectory(parent.toPath(), "mojian-new-page-save").toFile()
+        try {
+            FolderLibrary(root).apply(org.json.JSONObject("""{"version":2,"notebooks":[{"id":"book","title":"本","sections":[
+                {"id":"section","title":"作业","children":[],"pages":[]}]}]}"""))
+            val repository = PageContentRepository(root)
+            val library = repository.loadLibrary()
+            val notebook = library.activeNotebook()
+            notebook.selectSection("section")
+            val page = notebook.addPage("作业 7")
+            val opened = repository.load("book", page.id)
+            val unloaded = PageInsertDocument("book", page.id)
+            assertTrue(repository.saveLibrary(library))
+            val file = repository.pageFile("book", page.id)
+            assertTrue(file.isFile)
+
+            opened.objects += InsertObject.NoteLink("ink", 1f, 2f, 300f, 32f, "b", "s", "p", "ink")
+            repository.save(opened)
+            assertTrue(file.readText().contains("\"ink\""))
+            opened.objects += InsertObject.NoteLink("more", 1f, 2f, 300f, 32f, "b", "s", "p", "more")
+            repository.save(opened)
+            assertTrue(file.readText().contains("\"more\""))
+            assertTrue(repository.editorConflicts.records().isEmpty())
+
+            // A document this store never loaded is never refused either; real content it would replace goes to review.
+            unloaded.objects += InsertObject.NoteLink("other", 1f, 2f, 300f, 32f, "b", "s", "p", "other")
+            repository.save(unloaded)
+            assertTrue(file.readText().contains("\"other\""))
+            assertEquals(1, repository.editorConflicts.records().size)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun externalRewriteOfUnchangedContentSavesWithoutConflict() {
         val root = Files.createTempDirectory("mojian-volatile-external").toFile()
         try {

@@ -294,7 +294,7 @@ public sealed class NotebookWorkspace
     public bool ToggleExpanded(string id)
     {
         var section = FindSection(id);
-        if (section == null || section.Children.Count == 0) return false;
+        if (section == null || section.Children.Count == 0 && section.Pages.Count == 0) return false;
         section.Expanded = !section.Expanded;
         return true;
     }

@@ -20,8 +20,8 @@ android {
         applicationId = "com.meta.inklab"
         minSdk = 29
         targetSdk = 36
-        versionCode = 51
-        versionName = "0.8.1"
+        versionCode = 53
+        versionName = "0.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -54,6 +54,7 @@ android {
 
 dependencies {
     val inkVersion = "1.0.0"
+    implementation("com.google.android.material:material:1.14.0")
 
     implementation("androidx.ink:ink-nativeloader:$inkVersion")
     implementation("androidx.ink:ink-geometry:$inkVersion")

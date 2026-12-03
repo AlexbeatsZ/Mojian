@@ -1,11 +1,27 @@
 # Workspace Navigation and Drawing UI
 
-Last verified: 2026-10-08
+Last verified: 2026-12-03
 
 Read this document before changing notebook/section/page navigation, drawing-tool configuration, or
 the dark workspace chrome.
 
 Android explicit folder opening/creation and first-run selection follow `android-folder-selection.md`.
+
+## Current navigation and appearance (2026-12-03)
+
+The accepted `material-expressive.md` requirements supersede the historical two-pane visual
+contract below. Both native clients show one 196 px/dp file tree with folders and their pages
+inline; notebook/section names are internal compatibility types, not separate visible concepts.
+The regular category row/ribbon stay at 34/50 px/dp, commands use icons and functional values,
+and full-page mode hides the regular chrome in favor of the canvas, content-sized floating
+tools and small restore/search/exit controls. A transient full-page tree overlays the canvas.
+The old page-pane mode remains readable in preferences but has no separate visible pane or
+mode selector. Existing context operations, manual ordering, save/load barriers, first-click
+tool selection, second-click parameters and input behavior remain in force.
+
+The existing v3 storage restriction on pages directly inside top-level folders is retained;
+removing it is a separate product/storage decision, asked of the user. Theme source and
+light/dark mode are independent device-local settings and never recolor stored document data.
 
 Native-sync status is a compact canvas bottom-right overlay on both clients, rather than a
 left-corner badge or a full-width Android row. Windows save errors stack above it. Browsing

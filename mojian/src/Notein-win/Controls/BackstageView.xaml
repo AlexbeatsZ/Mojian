@@ -4,20 +4,39 @@
              xmlns:models="clr-namespace:Notein_win.Models"
              xmlns:controls="clr-namespace:Notein_win.Controls"
              xmlns:vm="clr-namespace:Notein_win.ViewModels"
-             Background="{StaticResource WindowBackground}">
+             Background="{DynamicResource WindowBackground}">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
         <vm:FluentIconConverter x:Key="FluentIcon" />
         <Style x:Key="BackstageNav" TargetType="RadioButton" BasedOn="{StaticResource RibbonTabButtonStyle}">
+            <Setter Property="Width" Value="Auto" />
+            <Setter Property="Height" Value="44" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Margin" Value="8,2" />
             <Setter Property="Padding" Value="14,9" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="surface" Background="Transparent" CornerRadius="22" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="surface" Property="Background" Value="{DynamicResource HoverOverlay}" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="surface" Property="Background" Value="{DynamicResource SelectedOverlay}" />
+                                <Setter Property="Foreground" Value="{DynamicResource MaterialOnSelected}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
-        <Style x:Key="ActionCard" TargetType="Button">
-            <Setter Property="Background" Value="#232323" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+        <Style x:Key="ActionCard" TargetType="Button" BasedOn="{StaticResource MaterialSurfaceButtonStyle}">
+            <Setter Property="Background" Value="{DynamicResource ToolbarBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHairline}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="14,10" />
             <Setter Property="Margin" Value="0,4" />
@@ -28,21 +47,22 @@
 
     <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition x:Name="BackstageNavigationColumn" Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Background="{StaticResource TitleBarBackground}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="0,0,1,0">
+        <Border Grid.Column="0" Background="{DynamicResource TitleBarBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0">
             <DockPanel Margin="0,14">
                 <Button DockPanel.Dock="Top" Command="{Binding CloseBackstageCommand}" Style="{StaticResource RibbonIconButtonStyle}" HorizontalAlignment="Left" Margin="8,0,0,8" Width="136" Height="42" ToolTip="返回">
-                    <Path Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" Fill="{StaticResource TextPrimary}" Width="18" Height="18" />
+                    <Path Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" />
                 </Button>
                 <StackPanel>
                     <RadioButton Content="信息" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageInfo, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Info" />
                     <RadioButton Content="新建" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageNew, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="New" />
                     <RadioButton Content="打开" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageOpenPage, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Open" />
-                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="12,8" />
+                    <Border Height="1" Background="{DynamicResource BorderHairline}" Margin="12,8" />
                     <RadioButton Content="保存副本" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageSaveCopy, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="SaveCopy" />
                     <RadioButton Content="打印" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstagePrint, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Print" />
                     <RadioButton Content="共享" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageShare, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Share" />
                     <RadioButton Content="导出" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageExport, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Export" />
                     <RadioButton Content="帐户" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageAccount, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Account" Margin="8,28,8,2" />
+                    <RadioButton Content="外观" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageAppearance, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Appearance" />
                     <RadioButton Content="快捷键" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageShortcuts, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Shortcuts" />
                     <RadioButton Content="选项" Style="{StaticResource BackstageNav}" IsChecked="{Binding IsBackstageOptions, Mode=OneWay}" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Options" />
                 </StackPanel>
@@ -51,26 +71,27 @@
 
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="36,26">
             <Grid MaxWidth="920" HorizontalAlignment="Left">
+                <controls:AppearancePanel Visibility="{Binding IsBackstageAppearance, Converter={StaticResource BoolToVisibility}}" />
                 <StackPanel Visibility="{Binding IsBackstageInfo, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="工作区信息" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <Border Background="#232323" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="3" Padding="20">
+                    <TextBlock Text="工作区信息" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <Border Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="16" Padding="20">
                         <StackPanel>
-                            <TextBlock Text="{Binding ActiveNotebookTitle}" Foreground="{StaticResource TextPrimary}" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding BreadcrumbText}" Foreground="{StaticResource TextSecondary}" Margin="0,7,0,18" />
-                            <TextBlock Text="本地工作区" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock Text="{Binding WorkspaceRoot}" Foreground="{StaticResource TextPrimary}" FontFamily="Cascadia Mono" TextWrapping="Wrap" Margin="0,4,0,12" />
+                            <TextBlock Text="{Binding ActiveNotebookTitle}" Foreground="{DynamicResource TextPrimary}" FontSize="20" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding BreadcrumbText}" Foreground="{DynamicResource TextSecondary}" Margin="0,7,0,18" />
+                            <TextBlock Text="本地工作区" Foreground="{DynamicResource TextMuted}" FontSize="11" />
+                            <TextBlock Text="{Binding WorkspaceRoot}" Foreground="{DynamicResource TextPrimary}" FontFamily="Cascadia Mono" TextWrapping="Wrap" Margin="0,4,0,12" />
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="打开文件夹" Style="{StaticResource ActionCard}" Width="140" Click="OnOpenWorkspaceClick" />
                                 <Button Content="切换工作区" Style="{StaticResource ActionCard}" Width="140" Margin="8,4,0,4" Click="OnSwitchWorkspaceClick" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="笔记本" Foreground="{StaticResource TextPrimary}" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8" />
+                    <TextBlock Text="文件夹" Foreground="{DynamicResource TextPrimary}" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8" />
                     <ItemsControl ItemsSource="{Binding Library.Notebooks}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Button Style="{StaticResource ActionCard}" Command="{Binding DataContext.SelectNotebookCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}">
-                                    <DockPanel><TextBlock DockPanel.Dock="Right" Text="打开" Foreground="{StaticResource AccentPurple}" /><TextBlock Text="{Binding Title}" FontWeight="SemiBold" /></DockPanel>
+                                    <DockPanel><TextBlock DockPanel.Dock="Right" Text="打开" Foreground="{DynamicResource AccentPurple}" /><TextBlock Text="{Binding Title}" FontWeight="SemiBold" /></DockPanel>
                                 </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -78,62 +99,62 @@
                 </StackPanel>
 
                 <StackPanel Visibility="{Binding IsBackstageNew, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="新建" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <TextBlock Text="新建" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
                     <Button Style="{StaticResource ActionCard}" Click="OnNewNotebookClick">
-                        <StackPanel><TextBlock Text="新建笔记本" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="创建一个带“未归档”分区和空白页面的本地笔记本" Foreground="{StaticResource TextSecondary}" Margin="0,5,0,0" /></StackPanel>
+                        <StackPanel><TextBlock Text="新建根文件夹" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="创建一个带“未归档”文件夹和空白页面的本地文件夹" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel>
                     </Button>
                 </StackPanel>
 
                 <StackPanel Visibility="{Binding IsBackstageOpenPage, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="打开" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <Button Style="{StaticResource ActionCard}" Click="OnSwitchWorkspaceClick"><StackPanel><TextBlock Text="打开本地工作区" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="选择一个墨笺工作区文件夹" Foreground="{StaticResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
+                    <TextBlock Text="打开" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <Button Style="{StaticResource ActionCard}" Click="OnSwitchWorkspaceClick"><StackPanel><TextBlock Text="打开本地工作区" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="选择一个墨笺工作区文件夹" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
                 </StackPanel>
 
                 <StackPanel Visibility="{Binding IsBackstageSaveCopy, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="保存副本" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <Button Style="{StaticResource ActionCard}" Click="OnExportPackageClick"><StackPanel><TextBlock Text="保存笔记本副本 (.mjn)" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="包含可编辑页面、原始附件和页面资产" Foreground="{StaticResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
+                    <TextBlock Text="保存副本" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <Button Style="{StaticResource ActionCard}" Click="OnExportPackageClick"><StackPanel><TextBlock Text="保存文件夹副本 (.mjn)" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="包含可编辑页面、原始附件和页面资产" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
                 </StackPanel>
 
                 <controls:ExportPanel x:Name="PrintSettings" Visibility="{Binding IsBackstagePrint, Converter={StaticResource BoolToVisibility}}" />
 
                 <StackPanel Visibility="{Binding IsBackstageShare, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="共享" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <Button Style="{StaticResource ActionCard}" Click="OnExportPackageClick"><StackPanel><TextBlock Text="导出可共享副本" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="先保存本地 .mjn，再使用 Windows 的共享方式发送" Foreground="{StaticResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
+                    <TextBlock Text="共享" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <Button Style="{StaticResource ActionCard}" Click="OnExportPackageClick"><StackPanel><TextBlock Text="导出可共享副本" FontSize="17" FontWeight="SemiBold" /><TextBlock Text="先保存本地 .mjn，再使用 Windows 的共享方式发送" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" /></StackPanel></Button>
                 </StackPanel>
 
                 <controls:ExportPanel x:Name="ExportSettings" Visibility="{Binding IsBackstageExport, Converter={StaticResource BoolToVisibility}}" />
 
                 <StackPanel Visibility="{Binding IsBackstageToolbar, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="全页快捷工具栏" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <TextBlock Text="点击“添加”会把按钮放到快捷栏末尾；点击“移除”会立即从整页视图隐藏。" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" MaxWidth="680" Margin="0,0,0,16" />
-                    <TextBlock Text="当前按钮" Foreground="{StaticResource TextPrimary}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8" />
-                    <ItemsControl ItemsSource="{Binding FullPageToolbarItems}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="#2B2B2B" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" Margin="0,2" Padding="10,5"><DockPanel><Button DockPanel.Dock="Right" Content="移除" Style="{StaticResource RibbonIconButtonStyle}" Command="{Binding DataContext.ToggleFullPageToolCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" /><Path DockPanel.Dock="Left" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Fill="{Binding TintHex}" Width="22" Height="22" Margin="0,0,12,0" /><TextBlock Text="{Binding Label}" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" /></DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                    <TextBlock Text="可添加按钮" Foreground="{StaticResource TextPrimary}" FontSize="16" FontWeight="SemiBold" Margin="0,20,0,8" />
-                    <ItemsControl ItemsSource="{Binding FullPageToolbarAvailableItems}"><ItemsControl.ItemTemplate><DataTemplate><Border BorderBrush="{StaticResource BorderHairline}" BorderThickness="0,0,0,1" Padding="10,5"><DockPanel><Button DockPanel.Dock="Right" Content="添加" Foreground="{StaticResource AccentPurple}" Style="{StaticResource RibbonIconButtonStyle}" Command="{Binding DataContext.ToggleFullPageToolCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" /><Path DockPanel.Dock="Left" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Fill="{Binding TintHex}" Width="22" Height="22" Margin="0,0,12,0" /><TextBlock Text="{Binding Label}" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" /></DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    <TextBlock Text="全页快捷工具栏" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <TextBlock Text="点击“添加”会把按钮放到快捷栏末尾；点击“移除”会立即从整页视图隐藏。" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" MaxWidth="680" Margin="0,0,0,16" />
+                    <TextBlock Text="当前按钮" Foreground="{DynamicResource TextPrimary}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <ItemsControl ItemsSource="{Binding FullPageToolbarItems}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" Margin="0,2" Padding="10,5"><DockPanel><Button DockPanel.Dock="Right" Content="移除" Style="{StaticResource RibbonIconButtonStyle}" Command="{Binding DataContext.ToggleFullPageToolCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" /><Path DockPanel.Dock="Left" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Fill="{Binding TintHex}" Width="22" Height="22" Margin="0,0,12,0" /><TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" /></DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    <TextBlock Text="可添加按钮" Foreground="{DynamicResource TextPrimary}" FontSize="16" FontWeight="SemiBold" Margin="0,20,0,8" />
+                    <ItemsControl ItemsSource="{Binding FullPageToolbarAvailableItems}"><ItemsControl.ItemTemplate><DataTemplate><Border BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,0,1" Padding="10,5"><DockPanel><Button DockPanel.Dock="Right" Content="添加" Foreground="{DynamicResource AccentPurple}" Style="{StaticResource RibbonIconButtonStyle}" Command="{Binding DataContext.ToggleFullPageToolCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" /><Path DockPanel.Dock="Left" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Fill="{Binding TintHex}" Width="22" Height="22" Margin="0,0,12,0" /><TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" /></DockPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                 </StackPanel>
 
                 <StackPanel Visibility="{Binding IsBackstageAccount, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="帐户" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
-                    <TextBlock Text="墨笺当前使用本地工作区，不需要登录帐户。" Foreground="{StaticResource TextSecondary}" />
+                    <TextBlock Text="帐户" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                    <TextBlock Text="墨笺当前使用本地工作区，不需要登录帐户。" Foreground="{DynamicResource TextSecondary}" />
                 </StackPanel>
 
                 <StackPanel Visibility="{Binding IsBackstageShortcuts, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="快捷键" Foreground="{StaticResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,8" />
-                    <TextBlock Text="按照顶部功能区分类。这里只列出按下后可立即执行的操作；设置重复按键时，旧映射会自动清除。" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" MaxWidth="720" Margin="0,0,0,18" />
-                    <TextBlock Text="鼠标/笔预设：按住中键移动画布；同时按 Ctrl 后向右下放大、向左上缩小；按住右键拖动临时套索。" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" MaxWidth="720" Margin="0,0,0,18" />
+                    <TextBlock Text="快捷键" Foreground="{DynamicResource TextPrimary}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBlock Text="按照顶部功能区分类。这里只列出按下后可立即执行的操作；设置重复按键时，旧映射会自动清除。" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" MaxWidth="720" Margin="0,0,0,18" />
+                    <TextBlock Text="鼠标/笔预设：按住中键移动画布；同时按 Ctrl 后向右下放大、向左上缩小；按住右键拖动临时套索。" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" MaxWidth="720" Margin="0,0,0,18" />
                     <ItemsControl ItemsSource="{Binding ShortcutGroups}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Margin="0,0,0,22">
-                                    <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextPrimary}" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextPrimary}" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,6" />
                                     <ItemsControl ItemsSource="{Binding Actions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border BorderBrush="{StaticResource BorderHairline}" BorderThickness="0,0,0,1" Padding="8,7">
+                                                <Border BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,0,1" Padding="8,7">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="150" /><ColumnDefinition Width="64" /><ColumnDefinition Width="64" /></Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding GestureText}" Foreground="{StaticResource AccentPurple}" VerticalAlignment="Center" FontFamily="Cascadia Mono" />
+                                                        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding GestureText}" Foreground="{DynamicResource AccentPurple}" VerticalAlignment="Center" FontFamily="Cascadia Mono" />
                                                         <Button Grid.Column="2" Content="设置" Style="{StaticResource RibbonIconButtonStyle}" Tag="{Binding}" Click="OnConfigureShortcutClick" />
                                                         <Button Grid.Column="3" Content="清除" Style="{StaticResource RibbonIconButtonStyle}" Tag="{Binding}" Click="OnClearShortcutClick" />
                                                     </Grid>
@@ -150,19 +171,20 @@
                 <StackPanel Visibility="{Binding IsBackstageOptions, Converter={StaticResource BoolToVisibility}}" MaxWidth="820">
                     <Button Content="原生同步设置（独立副本）" Style="{StaticResource ActionCard}" Click="OnNativeSyncClick" />
                     <TextBlock Text="{Binding NativeSyncStatus}" TextWrapping="Wrap" Margin="0,6,0,12" />
-                    <TextBlock Text="墨笺选项" Foreground="{StaticResource TextPrimary}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,24" />
-                    
+
+                    <TextBlock Text="墨笺选项" Foreground="{DynamicResource TextPrimary}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,24" />
+
                     <!-- Section 1: 绘图与页面 -->
-                    <TextBlock Text="绘图与页面" Foreground="{StaticResource TextPrimary}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
-                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,12" />
+                    <TextBlock Text="绘图与页面" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <Border Height="1" Background="{DynamicResource BorderHairline}" Margin="0,0,0,12" />
 
                     <Border x:Name="DefaultPageBackgroundRow" MinHeight="64" Padding="0,8">
                         <DockPanel LastChildFill="True">
                             <Button x:Name="DefaultPageBackgroundPicker" DockPanel.Dock="Right" Content="{Binding DefaultPageBackgroundLabel}" Click="OnDefaultPageBackgroundClick"
                                     Style="{StaticResource ActionCard}" Width="180" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="默认页面背景" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="用于以后新建的页面；页面中的背景菜单只修改当前页。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="默认页面背景" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="用于以后新建的页面；页面中的背景菜单只修改当前页。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -171,8 +193,8 @@
                             <Button DockPanel.Dock="Right" Content="{Binding PageThemeButtonText}" Command="{Binding TogglePageThemeCommand}" Style="{StaticResource ActionCard}"
                                     Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="暗色模式" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="应用于所有页面，并在下次打开时保留。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" />
+                                <TextBlock Text="暗色模式" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="应用于所有页面，并在下次打开时保留。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -183,8 +205,8 @@
                             <Button DockPanel.Dock="Right" Content="{Binding PredictionButtonText}" Command="{Binding TogglePredictionCommand}"
                                     Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="笔迹预测" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="使用预测触点降低快速书写时的视觉延迟。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="笔迹预测" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="使用预测触点降低快速书写时的视觉延迟。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -195,8 +217,8 @@
                             <Button DockPanel.Dock="Right" Content="{Binding UndoDoubleTapRedoButtonText}" Command="{Binding ToggleUndoDoubleTapRedoCommand}"
                                     Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="双击撤销重做" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="在下方时间内连按两次撤销快捷键（默认 Ctrl+Z，数位板撤销键）执行重做；开启后单按撤销会等这段时间再执行，按住仍连续撤销。界面上的撤销按钮不受影响。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="双击撤销重做" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="在下方时间内连按两次撤销快捷键（默认 Ctrl+Z，数位板撤销键）执行重做；开启后单按撤销会等这段时间再执行，按住仍连续撤销。界面上的撤销按钮不受影响。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -209,24 +231,12 @@
                                         Minimum="150" Maximum="800"
                                         SmallChange="10" LargeChange="50" TickFrequency="10" IsSnapToTickEnabled="True"
                                         Value="{Binding UndoDoubleTapIntervalMillis, Mode=TwoWay}" />
-                                <TextBlock Width="64" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" FontSize="14"
+                                <TextBlock Width="64" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" FontSize="14"
                                            Text="{Binding UndoDoubleTapIntervalMillis, StringFormat={}{0} ms}" />
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="双击判定时间" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="两次按下撤销的最长间隔。按得慢就调大；调小则单次撤销等待更短。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <!-- Row 2: 页面栏显示范围 -->
-                    <Border MinHeight="56" Padding="0,8">
-                        <DockPanel LastChildFill="True">
-                            <Button DockPanel.Dock="Right" Content="{Binding PagePaneModeButtonText}" Command="{Binding TogglePagePaneModeCommand}"
-                                    Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="页面栏显示范围" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="本层只显示当前分区页面；递归还显示所有子分区及其页面。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="双击判定时间" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="两次按下撤销的最长间隔。按得慢就调大；调小则单次撤销等待更短。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -237,8 +247,8 @@
                             <Button DockPanel.Dock="Right" Content="{Binding ImageDisplayModeButtonText}" Command="{Binding CycleImageDisplayModeCommand}"
                                     Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="暗色模式图片导入" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="默认自动反色，不询问；可改为询问或保持原图。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="暗色模式图片导入" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="默认自动反色，不询问；可改为询问或保持原图。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -249,15 +259,15 @@
                             <Button DockPanel.Dock="Right" Content="{Binding PdfDisplayModeButtonText}" Command="{Binding CyclePdfDisplayModeCommand}"
                                     Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="暗色模式 PDF 显示" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="导入 PDF 和插入打印样式时的显示方式；保留原始 PDF 文件。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="暗色模式 PDF 显示" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="导入 PDF 和插入打印样式时的显示方式；保留原始 PDF 文件。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
 
                     <!-- Section 2: 整页视图 -->
-                    <TextBlock Text="整页视图" Foreground="{StaticResource TextPrimary}" FontSize="14" FontWeight="SemiBold" Margin="0,24,0,6" />
-                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,12" />
+                    <TextBlock Text="整页视图" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold" Margin="0,24,0,6" />
+                    <Border Height="1" Background="{DynamicResource BorderHairline}" Margin="0,0,0,12" />
 
                     <!-- Row 1: 快捷工具栏 -->
                     <Border MinHeight="56" Padding="0,8">
@@ -265,8 +275,8 @@
                             <Button DockPanel.Dock="Right" Content="配置" Command="{Binding SelectBackstageTabCommand}" CommandParameter="Toolbar"
                                     Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="快捷工具栏" Foreground="{StaticResource TextPrimary}" FontSize="14" />
-                                <TextBlock Text="添加或移除任意开始、绘图按钮；整页视图中可横向滑动使用。" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="快捷工具栏" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="添加或移除任意开始、绘图按钮；整页视图中可横向滑动使用。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
                     </Border>

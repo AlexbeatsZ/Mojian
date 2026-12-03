@@ -38,6 +38,16 @@ class MojianCommandMenu private constructor(
         val action: (() -> Unit)? = null,
     )
 
+    private val palette by lazy { ChromePalette.create(context, ChromeAppearance.load(context)) }
+    private val MENU_BACKGROUND get() = palette.high
+    private val MENU_BORDER get() = palette.line
+    private val PRESSED_BACKGROUND get() = palette.highest
+    private val DIVIDER get() = palette.line
+    private val TEXT_PRIMARY get() = palette.text
+    private val TEXT_SECONDARY get() = palette.muted
+    private val ICON_COLOR get() = palette.muted
+    private val ACCENT get() = palette.primary
+
     private var rootPopup: PopupWindow? = null
     private var childPopup: PopupWindow? = null
     private var hostAnchor: View? = null
@@ -85,7 +95,7 @@ class MojianCommandMenu private constructor(
         return PopupWindow(content, width, menuHeight(menuItems), true).apply {
             isOutsideTouchable = true
             elevation = dp(12).toFloat()
-            setBackgroundDrawable(rounded(MENU_BACKGROUND, dp(5).toFloat(), MENU_BORDER))
+            setBackgroundDrawable(rounded(MENU_BACKGROUND, dp(16).toFloat(), MENU_BORDER))
             if (isRoot) {
                 // The submenu is a separate window above the root. A tap inside it reaches the root
                 // as ACTION_OUTSIDE; letting that dismiss the root would also remove the submenu
@@ -108,7 +118,7 @@ class MojianCommandMenu private constructor(
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(5), dp(6), dp(5), dp(6))
-            background = rounded(MENU_BACKGROUND, dp(5).toFloat(), MENU_BORDER)
+            background = rounded(MENU_BACKGROUND, dp(16).toFloat(), MENU_BORDER)
             setOnGenericMotionListener { _, event -> forwardPointerButton(event) }
             setOnTouchListener { _, event -> forwardPointerButton(event) }
             menuItems.forEach { item ->
@@ -227,8 +237,10 @@ class MojianCommandMenu private constructor(
         popup.showAtLocation(host, Gravity.TOP or Gravity.START, x, y)
     }
 
-    private fun icon(name: String) =
-        ContextCompat.getDrawable(
+    private fun icon(name: String): android.graphics.drawable.Drawable? {
+        val material = context.resources.getIdentifier("ic_material_$name", "drawable", context.packageName)
+        if (material != 0) return ContextCompat.getDrawable(context, material)
+        return ContextCompat.getDrawable(
             context,
             when (name) {
                 "add" -> R.drawable.ic_fluent_add_24_regular
@@ -262,6 +274,7 @@ class MojianCommandMenu private constructor(
                 else -> R.drawable.ic_fluent_document_page_24_regular
             },
         )
+    }
 
     private fun selectableBackground(): StateListDrawable =
         StateListDrawable().apply {
@@ -284,14 +297,6 @@ class MojianCommandMenu private constructor(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), context.resources.displayMetrics).toInt()
 
     companion object {
-        private val MENU_BACKGROUND = Color.rgb(39, 39, 39)
-        private val MENU_BORDER = Color.rgb(112, 112, 112)
-        private val PRESSED_BACKGROUND = Color.rgb(61, 61, 61)
-        private val DIVIDER = Color.rgb(79, 79, 79)
-        private val TEXT_PRIMARY = Color.rgb(242, 242, 242)
-        private val TEXT_SECONDARY = Color.rgb(174, 174, 174)
-        private val ICON_COLOR = Color.rgb(214, 214, 214)
-        private val ACCENT = Color.rgb(218, 178, 233)
         private val DESTRUCTIVE = Color.rgb(238, 92, 92)
 
         private var activeMenu: WeakReference<MojianCommandMenu>? = null

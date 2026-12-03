@@ -9,11 +9,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Mojian</AssemblyName>
     <Product>Mojian</Product>
-    <Version>0.8.1</Version>
+    <Version>0.9.0</Version>
     <ApplicationIcon>Assets\mojian.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Bdziam.DynamicColor" Version="0.0.11" />
+    <EmbeddedResource Include="../../../shared/material/loading-indicator.gif" LogicalName="Mojian.MaterialLoading.gif" />
     <Resource Include="Assets\mojian.png" />
     <EmbeddedResource Include="../../../shared/fountain-v2.json" LogicalName="Mojian.FountainV2.json" />
     <EmbeddedResource Include="../../../shared/page-backgrounds.json" LogicalName="Mojian.PageBackgrounds.json" />
