@@ -14,10 +14,14 @@
   icon commands, full-page canvas/floating tools, official morphing loader, and independent
   system/custom/default source plus light/dark/system mode. Android official MDC1.14 indicator;
   Windows TonalSpot C# port and transparent official-frame renderer. Device-local chrome does
-  not recolor documents. JVM354 (0 failures/1 skipped), both lint variants/Release/test APK,
-  emulator real-page navigation/theme/motion pass. Windows full340:339 pass, only known HandPan
-  mean1.870/shifted4.546 fails; final UI/Material8 pass. Current EXE/APK refreshed; integration and
-  release receipts are in December log. Physical pen/system-color device acceptance remains open.
+  not recolor documents. Every folder level, including top folders, directly holds pages;
+  hidden model adapters do not create physical folders. Android JVM355 (0 failures/1 skipped),
+  both lint variants/Release/test APK and emulator real creation/navigation/theme/motion pass.
+  Windows full342:341 pass, only known HandPan mean1.870/shifted4.546 fails. Swift core30/macOS38
+  pass; Mac receive-only 0.3.1/code7 reads top-folder pages. Changes are merged/pushed to master;
+  v0.9.0 EXE/APK and macos-v0.3.1 ZIP are published prereleases with uploaded assets. Current
+  outputs and December log hold delivery receipts. CI47100339526 passes all three platforms.
+  Physical pen/system-color acceptance remains open.
 
 - 2026-11-29 Android 0.8.2/code52 已装到平板：修复 v3 重构引入的“新建页面首笔前笔记库写出空白文件后每次保存被拒（Load the page before modifying it）”。保存路径已无拒绝分支；空白页（仅标识字段+空 strokes/objects）不进冲突审阅。Windows 同步改动，0.8.2 尚未部署到 OMEN/ROG/K70，未发 release。
 
@@ -109,24 +113,22 @@
 
 # Active Work
 
-- v3 上线遗留：OMEN/ROG 0.8.1 尚未打开实测；K70 首次接收未确认；Mac 检查点校验修复缺自动化回归测试；编辑器冲突审阅未在真机上触发验证；别的设备改了文件夹结构时笔记库结构编辑仍要求重新加载；Shale 有同类保存锁死问题（审查报告在共享笔记 `shale-save-conflict-audit.md`），未修。Windows 全量 333 项仅基线 HandPan 失败。
+- v3 上线遗留：OMEN/ROG 0.8.1 尚未打开实测；K70 首次接收未确认；Mac 检查点校验修复缺自动化回归测试；编辑器冲突审阅未在真机上触发验证；别的设备改了文件夹结构时笔记库结构编辑仍要求重新加载；Shale 有同类保存锁死问题（审查报告在共享笔记 `shale-save-conflict-audit.md`），未修。
 
-- Material 0.9.0 is integrated into master. User answered the pending question on 2026-12-03:
-  every folder level must allow pages directly. Branch `codex/folder-root-pages` implements
-  top-folder read/write/new-page/navigation and Mac receive-only compatibility. Android355
-  (0 failures/1 skipped), both lint/Release, emulator real creation pass; Windows342:341 pass
-  with only known HandPan failure; Swift core30/macOS38 pass. Mac0.3.1/code7 is fixed-signed.
-  Integration/release finalization is active. No release has been published: GitHub upload timed out and the incomplete draft was removed by gh. Keep the
-  final 0.9.0 deliverables aligned with the completed root-page work before retrying publication. Read `docs/design/material-expressive.md`.
+- Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
+  real-device wallpaper/accent changes remain separate acceptance work. Mac0.3.1 stays receive-only;
+  the published packages have not been installed onto the user's live devices in this task.
+  Read `docs/design/material-expressive.md` before changing the accepted editor constraints.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
 - Windows pen/stability and Android stability/hold-width acceptance remain open; 0.7.20 tablet feel was accepted.
-- Windows physical writing/erasing acceptance remains pending. Current SSH full suite: 328/329,
+- Windows physical writing/erasing acceptance remains pending. Current SSH full suite: 341/342,
   existing Hand-pan pixel failure mean 1.870 / shifted 4.546. Preserve the original threshold.
-  Windows native sync 33 scenarios and sync integration 11/11 pass. Android: 341 passed/1 opt-in
-  skipped, APK/test APK/lint pass. Shared Swift 23/23 and macOS 20/20 pass.
+  Windows native sync 33 scenarios and sync integration 11/11 pass. Android: 355 total/0 failures/1 opt-in
+  skipped, APK/test APK/lint pass. Shared Swift 30/30 and macOS 38/38 pass.
 - Android folder-picker/permission/save-recovery/export/print, physical eraser-after-contact
-  and direct-selection acceptance remain separate. Native instrumentation is compile-only.
+  and direct-selection acceptance remain separate. Those device-specific checks are compile-only;
+  Material UI instrumentation passed on the disposable emulator.
 - Sync prevention: 0.7.40 merges JSON conflicts automatically; unmergeable conflicts and their dependencies await
   per-file review. Android/Windows review UI is included in 0.7.43. Recovery evidence is in native-sync.md/November log.
 - Not done from the review: splitting MainActivity/NoteCanvas/MainViewModel further, a WPF-free core
