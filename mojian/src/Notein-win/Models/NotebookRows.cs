@@ -10,8 +10,8 @@ public sealed class SectionRow : INotebookTreeRow
 
     public SectionNode Section { get; }
     public int Depth { get; }
-    public Thickness Indent => new(14 + Depth * 15, 0, 7, 0);
-    public bool HasChildren => Section.Children.Count > 0;
+    public Thickness Indent => new(5 + (Depth + 1) * 12, 0, 6, 0);
+    public bool HasChildren => Section.Children.Count > 0 || Section.Pages.Count > 0;
     public bool IsExpanded => HasChildren && Section.Expanded;
     public bool IsSelected { get; }
     public string SectionColorHex => SectionColors[Math.Abs(Depth + 1) % SectionColors.Length];
@@ -49,8 +49,9 @@ public sealed class NotebookPaneRow : INotebookTreeRow
     }
 }
 
-public sealed class PagePaneRow
+public sealed class PagePaneRow : INotebookTreeRow
 {
+    public string NotebookId { get; init; } = string.Empty;
     private static readonly string[] SectionColors = ["#7719AA", "#185ABD", "#C239B3", "#CA5010"];
 
     public bool IsHeader { get; init; }
@@ -59,9 +60,7 @@ public sealed class PagePaneRow
     public string SectionId { get; init; } = string.Empty;
     public NotePage? Page { get; init; }
     public int Depth { get; init; }
-    public Thickness Indent => IsHeader
-        ? new Thickness(9 + Depth * 13, 0, 8, 0)
-        : new Thickness(13 + Depth * 13, 7, 10, 6);
+    public Thickness Indent => new(25 + Depth * 12, 0, 6, 0);
     public Thickness Margin => IsHeader ? new Thickness(6, 5, 6, 0) : new Thickness(6, 1, 6, 1);
     public bool IsSelected { get; init; }
     public bool IsPdf => Page?.IsPdfPage == true;

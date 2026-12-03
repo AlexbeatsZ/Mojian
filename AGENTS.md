@@ -9,6 +9,16 @@
 
 # Current State
 
+- **2026-12-03 Material native 0.9.0/code53**: accepted preview implemented on Android/Windows
+  from the folder-v3/0.8.2 save-fix baseline. One 196 px/dp folder/page tree, 34/50 editor chrome,
+  icon commands, full-page canvas/floating tools, official morphing loader, and independent
+  system/custom/default source plus light/dark/system mode. Android official MDC1.14 indicator;
+  Windows TonalSpot C# port and transparent official-frame renderer. Device-local chrome does
+  not recolor documents. JVM354 (0 failures/1 skipped), both lint variants/Release/test APK,
+  emulator real-page navigation/theme/motion pass. Windows full340:339 pass, only known HandPan
+  mean1.870/shifted4.546 fails; final UI/Material8 pass. Current EXE/APK refreshed; integration and
+  release receipts are in December log. Physical pen/system-color device acceptance remains open.
+
 - 2026-11-29 Android 0.8.2/code52 已装到平板：修复 v3 重构引入的“新建页面首笔前笔记库写出空白文件后每次保存被拒（Load the page before modifying it）”。保存路径已无拒绝分支；空白页（仅标识字段+空 strokes/objects）不进冲突审阅。Windows 同步改动，0.8.2 尚未部署到 OMEN/ROG/K70，未发 release。
 
 - 2026-11-28 文件夹库 v3 已上线：服务器 rev2076 为 v3（无活跃 v2 路径，迁移前 DR 快照 rev2075）。Windows/Android 0.8.1/code51、macOS 0.3.0 已发布并装到 OMEN/ROG/平板/K70；平板与 Mac 已完成首次接收并显示文件夹层级。0.8.1 起保存永不拒绝：磁盘内容与编辑器基础版本不同时保存编辑器版本，另一版本进冲突审阅（`.mojian-sync/editor-conflicts/`，见 folder-library.md "Editor save conflicts"）。OMEN 未上传页作为冲突副本在 `Chemistry/未归档页面`。读 `docs/design/folder-library.md`。
@@ -101,20 +111,9 @@
 
 - v3 上线遗留：OMEN/ROG 0.8.1 尚未打开实测；K70 首次接收未确认；Mac 检查点校验修复缺自动化回归测试；编辑器冲突审阅未在真机上触发验证；别的设备改了文件夹结构时笔记库结构编辑仍要求重新加载；Shale 有同类保存锁死问题（审查报告在共享笔记 `shale-save-conflict-audit.md`），未修。Windows 全量 333 项仅基线 HandPan 失败。
 
-- 0.7.45/code49 同步兼容有限历史：旧合并祖先404保留冲突并继续其他页面；本次构建使用提交源码隔离归档，不携带 Material UI 工作树。预览 Android code49 日后发布前需要递增。
-
-- **Material preview revised 2026-12-03**: `codex/material-3-expressive` keeps a compact editor
-  (34/50 px top rows, one ~196 px folder/page tree), icon-first Home/Insert/Draw/View ribbons,
-  and full-page canvas + content-sized floating tools with normal chrome hidden. UI uses folders,
-  not notebook/section types. Only independent files/settings/sync pages may use spacious Material
-  layouts; discuss new editor interaction changes first. Required: official morphing/rotating
-  Google Loading Indicator, system dynamic colors + custom seed + default, separate light/dark.
-  Preview embeds official icon assets without network fonts and renders the official loading
-  frames transparently in the theme color; verify offline iframe rendering, not just a browser
-  with cached fonts. It uses official color utilities and clearly labeled example OS palettes;
-  document colors do not follow seed colors. Read `docs/design/material-expressive.md`. Preview-first review remains
-  active: no native builds/releases/deployment. Earlier native experiment was archived in branch
-  history, predates production folder-library/save fixes and must not be shipped as this proposal.
+- Material 0.9.0 integration/release finalization is active. Top-level folders still cannot
+  directly contain pages under the v3 storage adapter; removing that restriction is a separate
+  product decision, already asked of the user. Read `docs/design/material-expressive.md`.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
 - Windows pen/stability and Android stability/hold-width acceptance remain open; 0.7.20 tablet feel was accepted.

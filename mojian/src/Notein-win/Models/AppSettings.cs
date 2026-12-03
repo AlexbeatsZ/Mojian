@@ -74,6 +74,7 @@ public sealed class NotebookNavigation
 
 public sealed class AppPreferences
 {
+    public ChromeAppearance ChromeAppearance { get; set; } = new();
     public int Version { get; set; } = 1;
     public string WorkspaceRoot { get; set; } = string.Empty;
     public double WindowWidth { get; set; } = 1280;

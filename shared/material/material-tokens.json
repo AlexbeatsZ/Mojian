@@ -38,12 +38,10 @@
     "surface_dim": "#141218"
   },
   "layout": {
-    "rail": 80,
-    "sectionPane": 248,
-    "pagePane": 240,
+    "fileTree": 196,
     "touchTarget": 48,
-    "appBar": 64,
-    "toolbar": 64
+    "appBar": 34,
+    "toolbar": 50
   },
   "shape": {
     "small": 8,
@@ -115,6 +113,15 @@
     "text_underline": "format_underlined",
     "weather_moon": "dark_mode",
     "zoom_in": "zoom_in",
-    "zoom_out": "zoom_out"
+    "zoom_out": "zoom_out",
+    "folder": "folder",
+    "folder_open": "folder_open",
+    "new_folder": "create_new_folder",
+    "new_page": "note_add",
+    "collapse": "unfold_less",
+    "appearance": "palette",
+    "sync": "sync",
+    "close": "close",
+    "back": "arrow_back"
   }
 }

@@ -19,6 +19,7 @@ ANDROID = ROOT / "android/app/src/main"
 WINDOWS = ROOT / "mojian/src/Notein-win"
 MATERIAL = "https://raw.githubusercontent.com/material-components/material-components-android/1.14.0/"
 ICONS = {
+    "folder": "folder", "folder_open": "folder_open", "new_folder": "create_new_folder", "new_page": "note_add", "collapse": "unfold_less", "appearance": "palette", "sync": "sync", "close": "close", "back": "arrow_back",
     "add": "add", "arrow_undo": "undo", "arrow_redo": "redo", "attach": "attach_file",
     "book_open": "menu_book", "caret_down": "arrow_drop_down", "chevron_right": "chevron_right",
     "clipboard_paste": "content_paste", "copy": "content_copy", "crop": "crop", "cursor": "arrow_selector_tool",
@@ -58,7 +59,7 @@ def refresh() -> None:
     colors = {k.removeprefix("m3_sys_color_dark_"): resolve(k) for k in values if k.startswith("m3_sys_color_dark_")}
     snapshot = {"source": MATERIAL + "lib/java/com/google/android/material/color/res/values/tokens.xml",
                 "scheme": "Google Material baseline dark", "colors": colors,
-                "layout": {"rail": 80, "sectionPane": 248, "pagePane": 240, "touchTarget": 48, "appBar": 64, "toolbar": 64},
+                "layout": {"fileTree": 196, "touchTarget": 48, "appBar": 34, "toolbar": 50},
                 "shape": {"small": 8, "medium": 12, "large": 16, "extraLarge": 28, "full": 999},
                 "icons": ICONS}
     (SHARED / "material-tokens.json").write_text(json.dumps(snapshot, indent=2) + "\n")
@@ -75,6 +76,28 @@ def refresh() -> None:
     for weight in ["Regular", "Medium"]:
         (fonts / f"Roboto-{weight}.ttf").write_bytes(fetch(f"https://raw.githubusercontent.com/googlefonts/roboto/main/src/hinted/Roboto-{weight}.ttf"))
     (fonts / "LICENSE.txt").write_bytes(fetch("https://raw.githubusercontent.com/googlefonts/roboto/main/LICENSE"))
+
+
+def write_resource_dictionary(path: Path, generated: str, preserve: set[str] = frozenset()) -> None:
+    """Keep unrelated/document resources while replacing the generated chrome keys."""
+    namespace = "http://schemas.microsoft.com/winfx/2006/xaml"
+    key_attr = "{" + namespace + "}Key"
+    output = ET.fromstring(generated)
+    if path.exists():
+        existing = ET.fromstring(path.read_text())
+        generated_keys = {element.attrib.get(key_attr) for element in output}
+        for element in existing:
+            key = element.attrib.get(key_attr)
+            if key in preserve:
+                for duplicate in list(output):
+                    if duplicate.attrib.get(key_attr) == key:
+                        output.remove(duplicate)
+                output.append(element)
+            elif key and key not in generated_keys:
+                output.append(element)
+    ET.register_namespace("", "http://schemas.microsoft.com/winfx/2006/xaml/presentation")
+    ET.register_namespace("x", namespace)
+    path.write_text(ET.tostring(output, encoding="unicode").rstrip() + "\n")
 
 
 def generate() -> None:
@@ -109,7 +132,7 @@ def generate() -> None:
         xaml += [f'    <Color x:Key="{key}Color">{colors[role]}</Color>', f'    <SolidColorBrush x:Key="{key}" Color="{colors[role]}" />']
     xaml += ['    <SolidColorBrush x:Key="HoverOverlay" Color="#14E6E0E9" />',
              '    <FontFamily x:Key="MaterialFont">pack://application:,,,/Mojian;component/Assets/Fonts/#Roboto, Microsoft YaHei UI</FontFamily>', '</ResourceDictionary>']
-    (WINDOWS / "Themes/DarkColors.xaml").write_text("\n".join(xaml) + "\n")
+    write_resource_dictionary(WINDOWS / "Themes/DarkColors.xaml", "\n".join(xaml), {"PaperBackground", "PaperBackgroundColor", "GridLineBrush", "GridLineColor"})
 
     geometries = [header, '    <!-- Google Material Symbols Rounded, Apache-2.0. Legacy Fluent keys are compatibility adapters. -->']
     for key, name in tokens["icons"].items():
@@ -126,7 +149,7 @@ def generate() -> None:
                   '    </group>', '</vector>']
         (ANDROID / f"res/drawable/ic_material_{key}.xml").write_text("\n".join(vector) + "\n")
     geometries.append('</ResourceDictionary>')
-    (WINDOWS / "Themes/IconResources.xaml").write_text("\n".join(geometries) + "\n")
+    write_resource_dictionary(WINDOWS / "Themes/IconResources.xaml", "\n".join(geometries))
 
 
 if __name__ == "__main__":

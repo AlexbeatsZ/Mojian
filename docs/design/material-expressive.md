@@ -1,8 +1,10 @@
 # Material 3 Expressive experiment
 
 Last verified: 2026-12-03. Branch: `codex/material-3-expressive`.
-Status: revised interactive proposal awaiting user review. Preview first; no native build,
-release or deployment is authorized by this design review.
+Status: preview accepted by the user on 2026-12-03. The user explicitly chose to finish
+Android/Windows native implementation and verification before merging into master.
+Native Android/Windows implementation and runtime verification are complete; 0.9.0 packaging
+and the requested master integration are being finalized.
 
 ## User requirements and design boundary
 
@@ -103,19 +105,49 @@ Desktop dimensions remain 34/50/196; full-page hides all three regular chrome ar
 390 px phone view and 320 px container have no horizontal app overflow. Browser inspection is distinct from
 acceptance of the final conversation embed and the native implementation.
 
+## Native implementation and current verification
+
+- Implementation starts from `feature/folder-library` including 0.8.2 save fixes, merged into
+  the design branch. The earlier unaccepted native experiment was replaced with that baseline.
+- Android uses MDC 1.14.0, native Material Symbols, one 196 dp folder/page tree, 34/50 dp rows,
+  compact overlay navigation and a content-sized full-page toolbar. `LoadingIndicator` replaces
+  the delayed thin line, retaining the existing `PageLoadingFeedback` lock/reveal/failure lifecycle.
+  The first-receive screen also uses the same component. Animator-scale zero uses Google's
+  reduced-motion fallback; normal motion must be checked with animator scale 1 on the test clone.
+- Device-local `material-appearance` preferences hold source/seed/mode. Chrome rebuilds without
+  rebuilding canvas/ink state. The pinned MDC color-utilities library-group API is used only in
+  `ChromePalette.create` with a local documented lint suppression; global lint is not disabled.
+- Windows uses the pinned C# port `Bdziam.DynamicColor` 0.0.11 for Google's TonalSpot algorithm,
+  `UISettings` accent/appearance observation and per-device `AppPreferences.ChromeAppearance`.
+  Theme brushes are dynamic resources; paper and stored ink remain independent. The unified tree
+  retains existing navigation/context operations, resolving inactive-page actions by their owner
+  without switching the editor. Both clients focus the owning folder before selecting a page. Full-page transient tree overlays the canvas.
+- `MaterialLoadingIndicator` renders the official reference's transparent frames, with original
+  timing and theme primary color. WPF checks verify all 140 frames, 4670 ms and transparent corners.
+  Windows page reads remain synchronous as before; this UI change does not add artificial loading.
+- Android JVM: 354 total, zero failures, one opt-in skipped; Release/APK-test packaging and lint
+  passed during implementation. Native emulator instrumentation covers real page selection/loading in MainActivity, 34/50 layout,
+  tree labels, full-page controls, custom palette and independent light/dark system palette,
+  official indicator and distinct motion frames. Both debug/release lint variants pass.
+- Windows: final functional suite 340 total, 339 passed. Material/layout/navigation, inactive-page
+  management and original-loader decoding checks pass; the only failure is the known HandPan
+  pixel comparison. Final standalone-page style/Material checks pass (8 tests); self-contained packaging passes. The baseline
+  HandPan pixel test retains its original failure/threshold. One fixture failure was isolated to
+  Windows tar decoding UTF-8 Chinese names as CP936; correcting only the temporary test copy made
+  all four ink-codec tests pass, without changing product or test assertions.
+- Windows OMEN's existing dirty checkout is untouched. Verification uses only
+  `%LOCALAPPDATA%/Temp/.agents/mojian-material/source`; remove this duplicate when delivered.
+  Android runtime tests use a read-only emulator clone and fictional notes, not the physical K70.
+- Open product question: current v3 storage disallows pages directly under top-level folders.
+  Asked whether this redesign should remove that restriction. No answer was received; the stated
+  implementation assumption retains that rule and does not introduce a storage migration.
+
 ## Continuation boundary
 
-This branch contains the earlier native Material experiment archived in its history, which
-predates the production folder-library work. Those native changes do not match this revised
-proposal and must not be shipped or merged as accepted editor behavior. The initial native
-Android build had 14 lint errors; Windows tests were stopped at the user's preview-first request.
-This revision changes the proposal only and does not build/install any client.
-
-After review, reconcile native changes against the current production folder-library source,
-preserve all later save/sync fixes and use a new Android version code. Re-read the relevant
-workspace/input/storage design documents instead of copying another project's implementation
-or assuming the old branch is current. Build, render and verify the accepted native design only
-after the review direction is settled.
+Keep both current deliverables aligned with the completed native implementation. The Android
+Release retains the production signer/identity and both clients retain the production save/sync fixes. Re-read relevant
+workspace/input/storage design documents instead of copying another project's implementation.
+Native physical pen and actual system-palette acceptance remain separate from compilation.
 
 ## Official references
 

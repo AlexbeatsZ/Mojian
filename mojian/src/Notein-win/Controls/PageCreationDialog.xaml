@@ -4,7 +4,7 @@
         xmlns:models="clr-namespace:Notein_win.Models"
         Title="新建页面" Width="460" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
-        WindowStyle="None" AllowsTransparency="False" Background="{StaticResource ToolbarBackground}"
+        WindowStyle="None" AllowsTransparency="False" Background="{DynamicResource ToolbarBackground}"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI">
@@ -13,7 +13,7 @@
         
         <Style x:Key="DialogTabButton" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Height" Value="36" />
@@ -25,16 +25,16 @@
                         <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
                             <Grid>
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Border x:Name="Indicator" Height="2" Background="{StaticResource AccentPurple}" VerticalAlignment="Bottom" Visibility="Collapsed" />
+                                <Border x:Name="Indicator" Height="2" Background="{DynamicResource AccentPurple}" VerticalAlignment="Bottom" Visibility="Collapsed" />
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter Property="Foreground" Value="{StaticResource AccentPurple}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentPurple}" />
                                 <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -43,9 +43,9 @@
         </Style>
 
         <Style x:Key="TemplateCardButton" TargetType="RadioButton">
-            <Setter Property="Background" Value="#232323" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}" />
+            <Setter Property="Background" Value="{DynamicResource ToolbarBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -53,17 +53,17 @@
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="cardBorder" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="2">
+                                CornerRadius="10">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="cardBorder" Property="Background" Value="{StaticResource HoverOverlay}" />
+                                <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource HoverOverlay}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="cardBorder" Property="Background" Value="{StaticResource SelectedOverlay}" />
-                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="{StaticResource AccentPurple}" />
-                                <Setter Property="Foreground" Value="{StaticResource AccentPurple}" />
+                                <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource SelectedOverlay}" />
+                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource AccentPurple}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentPurple}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -72,9 +72,9 @@
         </Style>
 
         <Style x:Key="DialogCancelButton" TargetType="Button">
-            <Setter Property="Background" Value="#2A2A2A" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+            <Setter Property="Background" Value="{DynamicResource ToolbarBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHairline}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Width" Value="72" />
             <Setter Property="Height" Value="36" />
@@ -84,7 +84,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="btnBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2">
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -98,7 +98,7 @@
         </Style>
 
         <Style x:Key="DialogPrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="{StaticResource AccentPurple}" />
+            <Setter Property="Background" Value="{DynamicResource AccentPurple}" />
             <Setter Property="Foreground" Value="#141414" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -109,7 +109,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="btnBorder" Background="{TemplateBinding Background}" CornerRadius="2">
+                        <Border x:Name="btnBorder" Background="{TemplateBinding Background}" CornerRadius="10">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -122,9 +122,9 @@
             </Setter>
         </Style>
         <ControlTemplate x:Key="DarkComboBoxToggleButton" TargetType="ToggleButton">
-            <Border x:Name="templateRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2">
+            <Border x:Name="templateRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
                 <Border x:Name="splitBorder" Width="24" HorizontalAlignment="Right" Background="Transparent">
-                    <Path x:Name="arrow" Data="{StaticResource Fluent_caret_down}" Fill="{StaticResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="9" Height="5" Stretch="Uniform" />
+                    <Path x:Name="arrow" Data="{StaticResource Fluent_caret_down}" Fill="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="9" Height="5" Stretch="Uniform" />
                 </Border>
             </Border>
             <ControlTemplate.Triggers>
@@ -135,9 +135,9 @@
         </ControlTemplate>
 
         <Style x:Key="DarkComboBoxStyle" TargetType="ComboBox">
-            <Setter Property="Background" Value="#2A2A2A" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}" />
+            <Setter Property="Background" Value="{DynamicResource ToolbarBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Height" Value="42" />
             <Setter Property="Padding" Value="12,0" />
@@ -153,8 +153,8 @@
                                               HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
                             <Popup x:Name="PART_Popup" AllowsTransparency="True" IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
                                    Placement="Bottom" PopupAnimation="Slide">
-                                <Border x:Name="dropDownBorder" Background="#232323" BorderBrush="{StaticResource BorderStrong}" BorderThickness="1"
-                                        CornerRadius="2" MinWidth="{Binding ActualWidth, ElementName=templateRoot}" MaxHeight="240">
+                                <Border x:Name="dropDownBorder" Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderStrong}" BorderThickness="1"
+                                        CornerRadius="10" MinWidth="{Binding ActualWidth, ElementName=templateRoot}" MaxHeight="240">
                                     <ScrollViewer x:Name="DropDownScrollViewer">
                                         <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
@@ -168,7 +168,7 @@
 
         <Style TargetType="ComboBoxItem">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -178,10 +178,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="itemBorder" Property="Background" Value="{StaticResource SelectedOverlay}" />
+                                <Setter TargetName="itemBorder" Property="Background" Value="{DynamicResource SelectedOverlay}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="itemBorder" Property="Background" Value="{StaticResource SelectedOverlay}" />
+                                <Setter TargetName="itemBorder" Property="Background" Value="{DynamicResource SelectedOverlay}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -190,11 +190,11 @@
         </Style>
     </Window.Resources>
 
-    <Border Background="{StaticResource ToolbarBackground}" BorderBrush="{StaticResource BorderStrong}"
+    <Border Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderStrong}"
             BorderThickness="1" CornerRadius="4" Padding="18,14">
         <StackPanel>
             <!-- Title -->
-            <TextBlock Text="新建页面" Foreground="{StaticResource TextPrimary}" FontSize="14"
+            <TextBlock Text="新建页面" Foreground="{DynamicResource TextPrimary}" FontSize="14"
                        FontWeight="SemiBold" Height="34" VerticalAlignment="Center" Margin="0,0,0,4" />
 
             <!-- Tabs: 页 | PDF -->
@@ -241,9 +241,9 @@
                     <ComboBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Path Data="{StaticResource Fluent_rule_lines}" Fill="{StaticResource TextSecondary}"
+                                <Path Data="{StaticResource Fluent_rule_lines}" Fill="{DynamicResource TextSecondary}"
                                       Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0" />
-                                <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource TextPrimary}" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource TextPrimary}" FontSize="11" VerticalAlignment="Center" />
                             </StackPanel>
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
@@ -251,7 +251,7 @@
 
                 <!-- Color Swatches Row -->
                 <StackPanel Orientation="Horizontal" Height="46" Margin="0,4,0,0" VerticalAlignment="Center">
-                    <Path Data="{StaticResource Fluent_paint_brush}" Fill="{StaticResource TextSecondary}"
+                    <Path Data="{StaticResource Fluent_paint_brush}" Fill="{DynamicResource TextSecondary}"
                           Width="24" Height="24" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Center" />
                     
                     <StackPanel x:Name="ColorSwatchesHost" Orientation="Horizontal" VerticalAlignment="Center" />
@@ -275,8 +275,8 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="PdfPathInput" Grid.Column="0" Height="36" IsReadOnly="True"
-                             Background="#2A2A2A" Foreground="{StaticResource TextPrimary}"
-                             BorderBrush="{StaticResource BorderStrong}" Padding="9,6"
+                             Background="{DynamicResource ToolbarBackground}" Foreground="{DynamicResource TextPrimary}"
+                             BorderBrush="{DynamicResource BorderStrong}" Padding="9,6"
                              VerticalContentAlignment="Center" Text="请选择 PDF 文件..." />
                     <Button Grid.Column="1" Content="浏览..." Style="{StaticResource DialogCancelButton}"
                             Margin="8,0,0,0" Width="64" Height="36" Click="OnBrowsePdf" />

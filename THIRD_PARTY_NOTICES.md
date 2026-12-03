@@ -57,3 +57,14 @@ It does not read native system colors or user wallpaper from the conversation pr
 
 `tools/folder-library/fractional-index.mjs` and the client ports of the same algorithm are derived from
 https://github.com/rocicorp/fractional-indexing, released under CC0-1.0 (public domain dedication).
+
+## Native Material theme and motion
+
+Android uses Material Components for Android 1.14.0 (Google LLC, Apache-2.0), including
+LoadingIndicator and the bundled material-color-utilities. Native Google Material Symbols
+source assets and generated vector resources use the same Apache-2.0 license.
+
+Windows uses Bdziam.DynamicColor 0.0.11, a C# port of Google's Material Color Utilities
+(Apache-2.0): https://github.com/pmikstacki/Bdziam.DynamicColor
+The Windows loading renderer derives transparent coverage masks from the Google reference
+GIF described above and retains its frame timing; it is not an official Google WPF component.
