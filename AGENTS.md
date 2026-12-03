@@ -97,14 +97,16 @@
 
 - 0.7.45/code49 同步兼容有限历史：旧合并祖先404保留冲突并继续其他页面；本次构建使用提交源码隔离归档，不携带 Material UI 工作树。预览 Android code49 日后发布前需要递增。
 
-- **Material 3 Expressive experiment**: branch `codex/material-3-expressive`; user requested
-  preview before further builds on 2026-11-26. Interactive proposal is
-  `docs/previews/mojian-material-expressive.html` (desktop/tablet/phone, dark/light, pen settings).
-  Native Android/Windows edits are committed on this branch only (2026-11-27, unaccepted); do not
-  merge/release/deploy them before design review. Initial Android compilation passed but lint reported 14 errors
-  (13 existing indentation sites exposed by the new dependency, plus PassiveStatusView
-  AppCompat inheritance); final native checks remain pending. Windows task-specific tests
-  were stopped at the user's request. Read `docs/design/material-expressive.md`.
+- **Material preview revised 2026-12-02**: `codex/material-3-expressive` keeps a compact editor
+  (34/50 px top rows, one ~196 px folder/page tree), icon-first Home/Insert/Draw/View ribbons,
+  and full-page canvas + content-sized floating tools with normal chrome hidden. UI uses folders,
+  not notebook/section types. Only independent files/settings/sync pages may use spacious Material
+  layouts; discuss new editor interaction changes first. Required: official morphing/rotating
+  Google Loading Indicator, system dynamic colors + custom seed + default, separate light/dark.
+  Preview uses official color utilities and clearly labeled example OS palettes; document colors
+  do not follow seed colors. Read `docs/design/material-expressive.md`. Preview-first review remains
+  active: no native builds/releases/deployment. Earlier native experiment was archived in branch
+  history, predates production folder-library/save fixes and must not be shipped as this proposal.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
 - Windows pen/stability and Android stability/hold-width acceptance remain open; 0.7.20 tablet feel was accepted.

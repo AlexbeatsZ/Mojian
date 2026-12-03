@@ -37,3 +37,11 @@ https://github.com/material-components/material-components-android/blob/1.14.0/d
 Copyright Google LLC / The Android Open Source Project. Licensed under the Apache License 2.0;
 see `shared/material/LICENSE-MATERIAL.txt`. The preview requests Roboto and Material Symbols
 Rounded from Google Fonts; no proprietary Google product artwork is included.
+
+The revised preview also embeds `@material/material-color-utilities` version 0.3.0
+(Google LLC, Apache License 2.0), obtained as a dependency-free bundle from esm.sh.
+The embedded bundle retains its original license notices. Source:
+https://github.com/material-foundation/material-color-utilities
+
+This utility generates complete tonal palettes from custom/example system seed colors.
+It does not read native system colors or user wallpaper from the conversation preview.
