@@ -469,7 +469,7 @@ public class MainViewModelTests
     }
 
     [Fact]
-    public void DefaultBackground_SurvivesOneOffPagesNotebookAndWorkspaceSwitchAndRestart()
+    public void LastSuccessfulTemplateSurvivesPageEditsNotebookAndWorkspaceSwitchAndRestart()
     {
         using var temp = new TemporaryDirectory();
         var root = Path.Combine(temp.Path, "workspace");
@@ -479,15 +479,15 @@ public class MainViewModelTests
         var page = vm.AddPage("one-off", new PageAppearance { Background = CanvasBackgroundFormat.DotsWide })!;
         vm.SetBackgroundFormat(CanvasBackgroundFormat.Blank);
         Assert.Equal(CanvasBackgroundFormat.Blank, page.Appearance.Background);
-        Assert.Equal(CanvasBackgroundFormat.RuledTwoColumnNarrow, vm.LastPageAppearance.Background);
+        Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.LastPageAppearance.Background);
         vm.AddNotebook("another");
-        Assert.Equal(CanvasBackgroundFormat.RuledTwoColumnNarrow, vm.ActivePageAppearance.Background);
+        Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.ActivePageAppearance.Background);
         vm.SwitchWorkspace(Path.Combine(temp.Path, "other"));
-        Assert.Equal(CanvasBackgroundFormat.RuledTwoColumnNarrow, vm.LastPageAppearance.Background);
+        Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.LastPageAppearance.Background);
         vm.SaveAll();
         var restored = new MainViewModel(root, preferences);
         restored.AddPageCommand.Execute(null);
-        Assert.Equal(CanvasBackgroundFormat.RuledTwoColumnNarrow, restored.ActivePageAppearance.Background);
+        Assert.Equal(CanvasBackgroundFormat.DotsWide, restored.ActivePageAppearance.Background);
         Assert.Equal(CanvasBackgroundFormat.Blank, restored.Library.Notebooks[0].FindPage(page.Id, out _)!.Appearance.Background);
         restored.SaveAll();
     }
@@ -562,7 +562,7 @@ public class MainViewModelTests
         Assert.Equal(ExportScope.Notebook, restored.Scope);
         Assert.Equal(ExportPaper.A3, restored.Paper);
         Assert.True(restored.Landscape);
-        Assert.Equal(12, restored.MarginMm);
+        Assert.Equal(0, restored.MarginMm);
         Assert.False(restored.TrimTrailingBlank);
         Assert.Equal("2-3", restored.PageRange);
         Assert.True(restored.HideBackgroundFormat);

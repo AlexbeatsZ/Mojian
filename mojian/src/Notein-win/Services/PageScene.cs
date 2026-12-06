@@ -61,7 +61,7 @@ public static class PageScene
             {
                 StrokeRecord stroke => stroke.Bounds.IntersectsWith(bounds),
                 PageObject item => new Rect(item.X,item.Y,item.Width,item.Height).IntersectsWith(bounds),
-                TextItem text => new Rect(text.X,text.Y,text.Width,text.Height).IntersectsWith(bounds),
+                TextItem text => new Rect(text.X,text.Y,text.Width,text.DisplayHeight).IntersectsWith(bounds),
                 _ => true,
             }))
             .OrderBy(entry => entry.Layer).ThenBy(entry => entry.Order).ThenBy(entry => entry.Index)

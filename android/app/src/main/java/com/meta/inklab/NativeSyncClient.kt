@@ -105,6 +105,7 @@ class NativeSyncClient(
     }
 
     fun recoverIncoming(applyOnIdle: (() -> Unit) -> Boolean = { action -> action(); true }, cancelled: () -> Boolean = { false }): Boolean {
+        if (!hasPendingIncoming && deferredFile.exists()) resumeIncoming()
         if (!hasPendingIncoming) return true
         if (!running.compareAndSet(false, true)) return false
         try {
@@ -137,7 +138,10 @@ class NativeSyncClient(
             loadState()
             if (!stateFile.exists()) persistState()
             checkCancelled(cancelled)
-            if (incomingFile.exists() && !replayIncoming(applyOnIdle, cancelled)) return
+            // Deferred journals have not changed the open library (or hold isolated conflict groups).
+            // Retry them every pass, but a busy editor must not starve unrelated outgoing pages.
+            if (!incomingFile.exists() && deferredFile.exists()) resumeIncoming()
+            if (incomingFile.exists() && !replayIncoming(applyOnIdle, cancelled, allowIdleDeferral = true)) return
             val activeConflicts = conflictMarker()?.second.orEmpty().toSet()
             val heldPaths = activeConflicts + if (deferredFile.isFile)
                 NativeSyncFiles.read(deferredFile).getJSONObject("files").keys().asSequence().toSet() else emptySet()
@@ -227,12 +231,14 @@ class NativeSyncClient(
                     }
                 }
                 check(localMutations.publishIfUnchanged(scanEpoch) { NativeSyncFiles.atomicJson(incomingFile, journal) }) { "本地笔记在接收准备期间发生变化，下一轮重试" }
-                if (!replayIncoming(applyOnIdle, cancelled)) return
+                if (!replayIncoming(applyOnIdle, cancelled, allowIdleDeferral = true)) return
             }
             persistState()
             val unresolved = conflictMarker()?.second.orEmpty()
             if (unresolved.isNotEmpty() || deferredFile.exists() || incomingFile.exists()) {
-                setStatus("同步冲突 ${unresolved.size} 项，独立笔记已检查")
+                setStatus(if (unresolved.isEmpty() && deferredFile.exists() &&
+                    NativeSyncFiles.read(deferredFile).optBoolean("waitingForIdle"))
+                    "其他内容已同步，接收更新等待当前编辑结束" else "同步冲突 ${unresolved.size} 项，独立笔记已检查")
                 return
             }
             val epoch = localMutations.capture() ?: run { setStatus("本地写入中，等待下一轮同步"); return }
@@ -428,7 +434,7 @@ class NativeSyncClient(
         check(outboxFile.delete()) { "无法清理已提交发件箱" }
     }
 
-    private fun replayIncoming(applyOnIdle: (() -> Unit) -> Boolean, cancelled: () -> Boolean): Boolean {
+    private fun replayIncoming(applyOnIdle: (() -> Unit) -> Boolean, cancelled: () -> Boolean, allowIdleDeferral: Boolean = false): Boolean {
         val replayEpoch = localMutations.capture() ?: error("本地写入中，等待恢复重试")
         val journal = NativeSyncFiles.read(incomingFile)
         check(journal.getString("workspaceId") == workspaceId) { "接收日志身份不匹配" }
@@ -566,7 +572,17 @@ class NativeSyncClient(
                 executed = true
             }
             check(applied == executed) { "空闲接收回调必须同步执行操作或返回 false" }
-            if (!applied) setStatus("收到的更新等待当前编辑保存")
+            if (!applied) {
+                // Only a wholly unpublished batch can release the recovery barrier. A partially
+                // published/crashed batch keeps incoming.json and must finish offline recovery.
+                if (allowIdleDeferral && rollback.isEmpty() && prepared.all { it.actual == it.expected }) {
+                    NativeSyncFiles.atomicJson(incomingFile, journal.put("waitingForIdle", true))
+                    movePrepared(incomingFile, deferredFile)
+                    setStatus("接收更新等待当前编辑结束，其他页面可继续同步")
+                    return true
+                }
+                setStatus("收到的更新等待当前编辑保存")
+            }
             else if (remaining.isNotEmpty()) setStatus("已接收独立组，冲突组仍待审阅")
             return applied
         } finally {

@@ -36,7 +36,7 @@ public partial class ExportPanel : UserControl
     public ExportOptions Options => new((ExportScope)Math.Max(0, ScopeList.SelectedIndex),
         Printing ? ExportFormat.Pdf : (ExportFormat)Math.Max(0, FormatList.SelectedIndex),
         (ExportPaper)Math.Max(0, PaperList.SelectedIndex), OrientationList.SelectedIndex == 1,
-        new[] { 0d, 6, 12, 20 }[Math.Max(0, MarginList.SelectedIndex)], TrimCheck.IsChecked == true, RangeText.Text, Printing,
+        Printing ? 0 : new[] { 0d, 6, 12, 20 }[Math.Max(0, MarginList.SelectedIndex)], TrimCheck.IsChecked == true, RangeText.Text, Printing,
         _images.Where(i => _imageSelection.GetValueOrDefault(i.Id, i.DisplayInverted)).Select(i => i.Id).ToHashSet(), HideFormatCheck.IsChecked == true);
     public void RestoreOptions(ExportOptions options)
     {
@@ -62,6 +62,7 @@ public partial class ExportPanel : UserControl
         Heading.Text = Printing ? "打印" : "导出";
         ActionButton.Content = Printing ? "打印…" : "导出…";
         FormatPanel.Visibility = Printing ? Visibility.Collapsed : Visibility.Visible;
+        MarginHeading.Visibility = MarginList.Visibility = Printing ? Visibility.Collapsed : Visibility.Visible;
         LayoutHeading.Text = Printing ? "2. 分页设置" : "3. 分页设置";
         var package = Options.Format == ExportFormat.Package;
         LayoutPanel.Visibility = package ? Visibility.Collapsed : Visibility.Visible;

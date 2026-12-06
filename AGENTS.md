@@ -9,64 +9,35 @@
 
 # Current State
 
-- **2026-12-03 Material native 0.9.0/code53**: accepted preview implemented on Android/Windows
-  from the folder-v3/0.8.2 save-fix baseline. One 196 px/dp folder/page tree, 34/50 editor chrome,
-  icon commands, full-page canvas/floating tools, official morphing loader, and independent
-  system/custom/default source plus light/dark/system mode. Android official MDC1.14 indicator;
-  Windows TonalSpot C# port and transparent official-frame renderer. Device-local chrome does
-  not recolor documents. Every folder level, including top folders, directly holds pages;
-  hidden model adapters do not create physical folders. Android JVM355 (0 failures/1 skipped),
-  both lint variants/Release/test APK and emulator real creation/navigation/theme/motion pass.
-  Windows full342:341 pass, only known HandPan mean1.870/shifted4.546 fails. Swift core30/macOS38
-  pass; Mac receive-only 0.3.1/code7 reads top-folder pages. Changes are merged/pushed to master;
-  v0.9.0 EXE/APK and macos-v0.3.1 ZIP are published prereleases with uploaded assets. Current
-  outputs and December log hold delivery receipts. CI47100339526 passes all three platforms.
-  Physical pen/system-color acceptance remains open.
+- **2026-12-06 editor 0.9.1/code54**: Android/Windows remember the complete last successful page
+  template, inline title rename, additive25-point zoom and a transient canvas zoom/lock strip, zero-margin
+  printing, and offline Markdown/KaTeX+mhchem/Mermaid text previews (native source while focused).
+  Busy-editor incoming batches that have published nothing defer independently; other saved pages
+  keep uploading. Partial publication still requires complete recovery. Android creation saves the old
+  page off-main and publishes its folder entry before binding. Device preferences remain local.
+  Android356 JVM/0fail/1skip, lint/Release/testAPK and emulator6 native checks pass. Windows343
+  non-HandPan tests and final7 targeted pass; sync43 native scenarios pass. Receipts:December log. Tablet liuqin upgraded in place from0.8.2 to0.9.1 with signer, first-install record,
+  workspace/selection/template prefs preserved; process starts. Tablet bedtime doze prevents physical
+  input/foreground-sync acceptance; do not disable its sleep settings. OMEN/K70 live installs unchanged.
+  Read native-sync.md, settings-memory.md, document-history.md and insert-and-export.md before edits.
 
-- 2026-11-29 Android 0.8.2/code52 已装到平板：修复 v3 重构引入的“新建页面首笔前笔记库写出空白文件后每次保存被拒（Load the page before modifying it）”。保存路径已无拒绝分支；空白页（仅标识字段+空 strokes/objects）不进冲突审阅。Windows 同步改动，0.8.2 尚未部署到 OMEN/ROG/K70，未发 release。
+- Material0.9.0 baseline is integrated on master: compact34/50/196 editor, official Android
+  loading indicator, Windows official-frame renderer, device-local dynamic/custom/default chrome.
+  Top folders directly hold pages via hidden in-memory adapters. Mac0.3.1/code7 remains receive-only.
+  Earlier release/CI/platform receipts are in December log; physical pen/system-color checks remain open.
 
-- 2026-11-28 文件夹库 v3 已上线：服务器 rev2076 为 v3（无活跃 v2 路径，迁移前 DR 快照 rev2075）。Windows/Android 0.8.1/code51、macOS 0.3.0 已发布并装到 OMEN/ROG/平板/K70；平板与 Mac 已完成首次接收并显示文件夹层级。0.8.1 起保存永不拒绝：磁盘内容与编辑器基础版本不同时保存编辑器版本，另一版本进冲突审阅（`.mojian-sync/editor-conflicts/`，见 folder-library.md "Editor save conflicts"）。OMEN 未上传页作为冲突副本在 `Chemistry/未归档页面`。读 `docs/design/folder-library.md`。
-
-- 2026-11-26 生命周期服务器0.3.1/core0.3.4已上线，真实DR恢复revision1676/1923项通过；普通升级不复制笔记。客户端0.7.45/code49支持祖先过期保留冲突，Windows37同步、Android348项(0失败/2跳过)、release/lint通过；已发版，部署与离线平板边界见当月日志。
-
-- **macOS 0.2.4 receive-only sync**: user requested current notes while keeping Mac read-only on
-  2026-11-26. GET-only HTTPS receiver, ordered pinned routes, streaming verified downloads, retained
-  recovery, offline journal replay before model load and foreground refresh are implemented.
-  `Documents/Mojian` uses separate `.mojian-sync/macos-readonly` state and private Application Support
-  credentials; never upload/adopt this copy as writable or copy another device's checkpoint.
-  Read `docs/design/macos-readonly-sync.md`. Shared core25 + desktop36 tests pass, including an
-  actual isolated server and offline replay with a fresh receiver. Installed `/Applications/Mojian.app` and
-  published `macos-v0.2.4` (ZIP929262B); production rev1676/1804 live files, settled changed0. See November log.
-- **0.7.44 (Windows/Android code48)**: the two native clients isolate conflicted page/PDF dependency groups,
-  retain reviewed choices across offline restart, and negotiate paged discovery and resumable transfers.
-  v0.7.44 prerelease is published with uploaded EXE166187988B and APK17313968B; tag points to ff1630b.
-  `deferred-incoming.json` retains consistent groups awaiting review. A partial or unverifiable
-  publication keeps `incoming.json` and the startup edit lock. OMEN and ROG Windows executables and
-  K70/Pad Android are upgraded. OMEN shipped EXE passed isolated two-way sync and preserved real
-  checkpoint 1146/incoming 1348. K70 production LAN sync was observed in the app. Mac 0.2.3
-  opened its copied library read-only. See November log and native-sync.md for the recovery boundary.
-- **0.7.43 (Windows/Android code47)**: merged all outstanding Claude conflict-review
-  and delayed page-loading branches, retaining branch ancestry and the current save barriers.
-  Android/Windows conflict review has M/A/D navigation, per-file choices and red/green/yellow ink
-  previews; page edits (including unified undo and appearance) are locked during review. Status is
-  passive. Current test totals are under Active Work. K70/liuqin installed in place with original signer/prefs/time;
-  cold launch359/350ms, processes stayed running. K70 dexopt calls a missing dex2oat32; app has no crash.
-  Windows EXE deployed to OMEN repo and ROG Programs/Mojian with no running product at replacement.
-  v0.7.43 prerelease published with EXE/APK; Mac/OMEN current outputs refreshed. Physical input acceptance stays open.
+- Folder-library v3 is live; no pre-v3 clients or rejected90 pages. Mac0.3.1 remains GET-only
+  receive-only with its own checkpoint/credentials, never writable. Read folder-library.md and
+  macos-readonly-sync.md. Earlier migration/deployment receipts are in November/December logs.
 - User authorized Mojian deployment and future routine updates on 2026-11-25 without repeated
   approval. Preserve notes/settings/signers/sync. The 2026-11-26 request separately authorizes the Mac
   read-only sync update; retired iOS stays outside scope.
 
-- **0.7.42 editor fixes**: one chronological per-page history covers all ink/objects/text/appearance,
-  one entry per gesture; undo retains viewport and canonical assets/metadata. Zoom multiply/divide1.05;
-  presets unchanged. See document-history.md; test and release receipts are in docs/log/2026-11.md.
-
-- Android tile recovery since 0.7.41 checks RenderNode.hasDisplayList and window visibility;
-  liuqin native lifecycle regression passed. Read android-page-navigation.md before rendering changes.
-- liuqin PixelOS17 reports xdpi≈30.9 (real≈309); Vector module com.meta.liuqin.dpifix corrects
-  Mojian/Notein thin ink. User confirmed case magnets caused pen dropout below application routing;
-  authorized KPM liuqin-pen-charge-bypass is active, normal-boot autoload unverified. Keep palm/two-finger
-  routing unchanged. Recovery task ~/.agents/liuqin--stylus-input/AGENTS.md; source ~/Developer/liuqin-pen-charge-bypass.
+- One chronological per-page history covers ink/objects/text/appearance, one entry per gesture;
+  undo retains viewport/assets/unknown metadata. Read document-history.md before changing it.
+- liuqin PixelOS17 needs the existing app-scoped physical-DPI correction; case magnets caused pen
+  dropout below app routing. Preserve palm/two-finger behavior and native pen recovery setup.
+  Device recovery: ~/.agents/liuqin--stylus-input/AGENTS.md; source ~/Developer/liuqin-pen-charge-bypass.
 - Windows physical undo shortcut double-press timing is 150–800ms/default300; toolbar undo is
   immediate. Android keeps its existing button policy. Read workspace-ui.md before undo-input changes.
 - Never deploy clients older than Windows/Android0.7.36/code41 or macOS0.2.3 against this library:
@@ -74,24 +45,13 @@
   streaming reads and original unknown fields. Read ink-storage-format.md/handwriting-engine.md.
 - Android product is non-debuggable Release with legacy package com.meta.inklab.debug and OMEN's
   original signer. Never uninstall/clear data; the suffix does not imply a debug product.
-- Navigation/settings are device-local; canonical schemas, fixtures and fountain constants live in
-  shared/. Physical Windows pen/stability, Android hold-width and native PDF output acceptance remain
-  open. Details of 0.7.20–0.7.41 behavior, fixes and deployment receipts are in docs/log/2026-11.md.
-- Independent sync-server **0.2.0** pins `@alexbeatsz/file-sync-core@0.2.0`; its `sync-server-v*`
-  tags/releases never replace product latest. ROG `MojianNativeSync` runs `Programs/MojianSyncServer`
-  using `%LOCALAPPDATA%/MojianServices/.local/native-sync/server.json` and its data. Preserve config/data,
-  gateway module paths, and service state. ROG is live on 0.2.0; loopback and direct LAN/Tailnet
-  TLS passed 1,923 items, pages, delta and Range. The Sakura gateway still serves v1 manifest and
-  Range, while pages require direct TLS. Its live startup wrapper is missing from disk; retain
-  the process until the gateway restart path is verified. See `sync-server/README.md` and `native-sync.md`.
-- **2026-11-23 native-only libraries**: OMEN, K70 and liuqin retain only `Documents/Mojian`;
-  former Syncthing libraries were removed, Mojian-native renamed with preferences/private credentials.
-  Native identities/checkpoints/journals/conflicts remain; K70/liuqin then matched revision1348/1923 entries.
-  OMEN retains an existing conflict and incoming journal; see native-sync.md. Mac already uses
-  `Documents/Mojian` as a read-only copied library, without native HTTPS support. ROG is backend-only.
-  Never register these native libraries with Syncthing. Routes are
-  tried in strict configured order; private certificate pins do not alter global trust. Preserve
-  `.local/native-sync/connection.json` and never publish it or its access values.
+- ROG backend is `MojianNativeSync` in Programs/MojianSyncServer, private data/config under
+  `%LOCALAPPDATA%/MojianServices/.local/native-sync`. Preserve gateway paths/processes/config/data.
+  Product and server release tags are separate. Actual server version receipts are in November log;
+  package0.4.0 supports folder entries. Verify live version before changing the backend.
+- Native libraries are Documents/Mojian on OMEN/K70/liuqin, Mac receive-only, ROG backend-only.
+  Never register them with Syncthing. Preserve identities/checkpoints/journals/conflicts and private
+  connection.json. Routes stay in configured order; pins never change global trust. Read native-sync.md.
 - ROG sync uses loopback 18742 and HTTPS 18743, composed Dayweave gateway 18781; subscription 18782,
   Dayweave 49732. Do not restart SakuraFrpService or overwrite the original gateway module.
 - User selected restored/tablet659 and declined 90 old editable pages and the phone's divergent
@@ -100,37 +60,25 @@
 - Windows selected root is `C:\Users\Meta\Documents\Mojian`; Android clients select
   `/storage/emulated/0/Documents/Mojian`. Missing remembered libraries must be refused,
   never silently recreated. Old migration-path recovery and historical counts are in monthly logs.
-- Windows deletion recovery lives in `.mojian-deletions.previous`; corrupt JSON copies live outside
-  `notebooks/` in `.mojian-corrupt.previous`. Incoming partial sync locks editing until journal
-  replay AND repository reload finish. Unmergeable conflicts require per-file manual review; 0.7.43 adds the UI.
-- Global theme/new-page background/print choices are device-local (`settings-memory.md`). Imported
-  Notein/OneNote presentation is display-only; preserve source coordinates, outlines and assets.
-- Native macOS history: chat `01a18ccf-8616-7ff1-aa48-9654cd0930ae`; Mac receive-only sync/update
-  was requested on 2026-11-26. Feather branding remains in shared/branding.
-- Current output paths: `mojian/artifacts/release/Mojian.exe`,
-  `android/artifacts/current/Mojian.apk`. Historical iOS artifacts are not maintained.
-  Historical version/deployment details have moved to `docs/log/2026-10.md` and `2026-11.md`.
+- Incoming partial sync locks editing until journal replay AND repository reload complete.
+  Preserve recovery/conflict files and source PDFs; never clear a journal to silence an error.
+- Device theme/default template/print settings are local; imported presentation never rewrites source.
 
 # Active Work
 
-- v3 上线遗留：OMEN/ROG 0.8.1 尚未打开实测；K70 首次接收未确认；Mac 检查点校验修复缺自动化回归测试；编辑器冲突审阅未在真机上触发验证；别的设备改了文件夹结构时笔记库结构编辑仍要求重新加载；Shale 有同类保存锁死问题（审查报告在共享笔记 `shale-save-conflict-audit.md`），未修。
+- v3遗留：K70首次接收、Windows真机导航、真机编辑器冲突审阅、Mac检查点自动回归仍待验证。
+  外部设备改结构后目录编辑仍需重载。Shale同类保存锁审查是另一项目未完成工作。
 
 - Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
   real-device wallpaper/accent changes remain separate acceptance work. Mac0.3.1 stays receive-only;
-  the published packages have not been installed onto the user's live devices in this task.
+  tablet now has0.9.1; other live client installation receipts remain historical.
   Read `docs/design/material-expressive.md` before changing the accepted editor constraints.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
-- Windows pen/stability and Android stability/hold-width acceptance remain open; 0.7.20 tablet feel was accepted.
-- Windows physical writing/erasing acceptance remains pending. Current SSH full suite: 341/342,
-  existing Hand-pan pixel failure mean 1.870 / shifted 4.546. Preserve the original threshold.
-  Windows native sync 33 scenarios and sync integration 11/11 pass. Android: 355 total/0 failures/1 opt-in
-  skipped, APK/test APK/lint pass. Shared Swift 30/30 and macOS 38/38 pass.
-- Android folder-picker/permission/save-recovery/export/print, physical eraser-after-contact
-  and direct-selection acceptance remain separate. Those device-specific checks are compile-only;
-  Material UI instrumentation passed on the disposable emulator.
-- Sync prevention: 0.7.40 merges JSON conflicts automatically; unmergeable conflicts and their dependencies await
-  per-file review. Android/Windows review UI is included in 0.7.43. Recovery evidence is in native-sync.md/November log.
+- Real-device acceptance remains separate: Windows physical pen/eraser, Android physical pen,
+  folder-picker/export/print and wallpaper/system-accent changes. Emulator tests do not prove these.
+- Known Windows HandPan pixel baseline still fails mean1.870/shifted4.546; preserve the threshold.
+  2026-12-06 verification:343 other WPF tests pass; Android356/0fail/1skip and emulator6 native checks.
 - Not done from the review: splitting MainActivity/NoteCanvas/MainViewModel further, a WPF-free core
   assembly, unified sync state layout, recovery/conflict directory retention policy.
 
@@ -233,38 +181,23 @@
 
 # Docs Index
 
-- `docs/design/material-expressive.md`: experimental Google Material 3 Expressive proposal and review boundary.
+Read the owning design document before changing its module. Full completed history: docs/log/2026-10.md,
+docs/log/2026-11.md and docs/log/2026-12.md.
 
-- `docs/design/document-history.md`: page edit history, transaction boundaries, metadata/assets, fine zoom.
-- `docs/design/ink-storage-format.md`: stroke/point/outline storage size, Notein (AndroidX Ink) and OneNote (ISF) encodings.
-- `docs/design/pen-style-presets.md`: JSON import, functions, controls, snapshots, built-in Notein/OneNote evidence.
-- `docs/design/app-branding.md`: supplied artwork, platform icon packaging and regeneration.
-- `docs/design/imported-page-presentation.md`: negative-coordinate legacy paper and coordinated image/ink contrast.
-
-- `docs/design/native-sync.md`: dedicated clones, foreground lifecycle, recovery/deployment boundaries.
-- `docs/design/android-folder-selection.md`: explicit system picker, new library and legacy-private entry.
-- `sync-server/PROTOCOL.md`: exact shared wire/CAS/idempotency and mutation-epoch contract.
-- `docs/design/android-page-navigation.md`: save barriers, asynchronous binding and viewport memory.
-- `docs/design/live-note-sync.md`: deployed canonical storage and Syncthing acceptance.
-- `docs/design/export-and-print.md`: scope, pagination, bounded preparation and output limitations.
-- `docs/design/insert-and-export.md`: assets, clipboard, vector output and image policy.
-- `docs/design/page-backgrounds.md`: shared background geometry and original desktop reference.
-- `docs/design/settings-memory.md`: global theme, default background, last print choices and migration.
-- `docs/design/windows-desktop.md`: native desktop storage/navigation/chrome and release contract.
-- `docs/design/writing-performance-and-durability.md`: WPF rendering, save queue and recovery.
-- `docs/design/cross-platform-parity.md`: two-client completion gate.
-- `docs/design/workspace-ui.md`: notebook/section/page lifecycle, tools and settings.
-- `docs/design/input-gestures.md`: per-device input, selection and pressure erasing.
-- `docs/design/boundless-canvas.md`: monotonic growth and content crop.
-- `docs/design/stored-ink-appearance.md`: source colors, alpha and legacy ink.
-- `docs/design/shapes-and-straightening.md`: editable primitives and hold recognition.
-- `docs/design/handwriting-engine.md`: clean-room pressure ink and reference evidence.
-- `docs/design/data-migration.md`: Notein/OneNote backup conversion and native imported assets.
-- `docs/design/sync-architecture.md`: original interoperability/storage investigation.
-- `docs/design/macos-client.md`: AppKit client, canonical store, local-only write boundary.
-- `docs/design/macos-readonly-sync.md`: GET-only Mac receiver, configuration, recovery and foreground lifecycle.
-- `docs/design/ios-client.md`: historical only (iOS retired 2026-11-13).
-- `docs/log/2026-10.md`: completed work, validation and historical entry-state archive.
-- `docs/log/2026-11.md`: November completed work.
-
-- 服务器数据生命周期：`docs/design/server-data-lifecycle.md`；正式数据、历史、DR 与升级回滚独立，普通升级不复制数据。新服务器版本的部署结果以当月日志为准。
+- Layout/themes: docs/design/material-expressive.md, workspace-ui.md, windows-desktop.md.
+- Cross-client completion: docs/design/cross-platform-parity.md.
+- Template/theme/print prefs: docs/design/settings-memory.md.
+- Undo/zoom: docs/design/document-history.md; input: docs/design/input-gestures.md.
+- Folder/storage/editor conflicts: docs/design/folder-library.md.
+- Native sync/recovery: docs/design/native-sync.md and sync-server/PROTOCOL.md.
+- Android picker/navigation: docs/design/android-folder-selection.md, android-page-navigation.md.
+- Mac receive-only: docs/design/macos-readonly-sync.md; AppKit: docs/design/macos-client.md.
+- Export/print/text rendering: docs/design/export-and-print.md, insert-and-export.md.
+- Rendering/performance: docs/design/writing-performance-and-durability.md, handwriting-engine.md.
+- Ink/schema/appearance: docs/design/ink-storage-format.md, stored-ink-appearance.md,
+  imported-page-presentation.md.
+- Pen presets: docs/design/pen-style-presets.md; shapes: docs/design/shapes-and-straightening.md.
+- Paper: docs/design/page-backgrounds.md, boundless-canvas.md.
+- Branding: docs/design/app-branding.md; migration: docs/design/data-migration.md.
+- Backend lifecycle: docs/design/server-data-lifecycle.md; normal upgrades never duplicate note data.
+- Historical: docs/design/sync-architecture.md, live-note-sync.md, ios-client.md (retired).

@@ -152,6 +152,6 @@ internal sealed record NativeSyncIncomingFile(string? ExpectedHash, SyncEntry Ta
     public string? WantedHash => KeepLocal ? ExpectedHash : Content ?? Target.Hash;
 }
 internal sealed record NativeSyncIncoming(string WorkspaceId, long Revision, Dictionary<string, NativeSyncIncomingFile> Files,
-    string[]? ReviewPaths = null);
+    string[]? ReviewPaths = null, bool WaitingForIdle = false);
 
 internal sealed record NativeSyncConflictRecord(string[] Paths, SyncManifest Remote);

@@ -55,7 +55,9 @@ public partial class MainWindow
 
     private async Task RunNativeSync()
     {
-        if (_nativeSyncRunning || !IsActive || (!ViewModel.NativeSyncRecoveryRequired && !NativeSyncIdle)) return;
+        // Uploading stable disk snapshots does not require an idle editor. Only incoming
+        // publication uses NativeSyncIdle; typing must not starve new-page uploads.
+        if (_nativeSyncRunning || !IsActive) return;
         var store = ViewModel.Store;
         _nativeSyncRunning = true;
         using var foreground = CancellationTokenSource.CreateLinkedTokenSource(_nativeSyncLifetime.Token);

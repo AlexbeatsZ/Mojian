@@ -13,3 +13,5 @@ captures/
 .local/
 shared/swift/.build/
 shared/swift/.swiftpm/
+
+**/node_modules/

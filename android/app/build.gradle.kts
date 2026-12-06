@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "com.meta.inklab"
+    sourceSets.getByName("main").assets.srcDir("../../shared/text-renderer")
     sourceSets.getByName("main").resources.apply {
         srcDir("../../shared")
         include("page-backgrounds.json", "pen-style-presets.json", "pen-style-legacy-migration.json", "fountain-v2.json")
@@ -20,8 +21,8 @@ android {
         applicationId = "com.meta.inklab"
         minSdk = 29
         targetSdk = 36
-        versionCode = 53
-        versionName = "0.9.0"
+        versionCode = 54
+        versionName = "0.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

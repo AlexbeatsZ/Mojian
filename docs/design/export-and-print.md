@@ -138,8 +138,8 @@ desktop screen width. Both pattern palettes currently use the original uniform d
   page range (`1-3,5`, blank = all) use physical output pages after combining the chosen scope.
   `.mjn` preserves editable logical pages, assets and original geometry; it does not cut drawings
   into physical paper. A single-page package uses the existing one-section package schema.
-- Paper choices are Automatic, A4, A3 and Letter; orientation is portrait/landscape and margins are
-  0/6/12/20 mm. Automatic means A4 for ordinary notes and the original MediaBox for imported PDF.
+- Paper choices are Automatic, A4, A3 and Letter; orientation is portrait/landscape. Ordinary export margins are
+  0/6/12/20 mm; printing always uses 0 mm and omits the margin chooser (2026-12-06). Automatic means A4 for ordinary notes and the original MediaBox for imported PDF.
   Explicit paper uses uniform scaling, never independent X/Y stretch.
 - A4 continuous notes export each source sheet separately. Content-driven or historical spare sheets
   are omitted by default using the current content bottom; disabling that option includes them.
@@ -213,3 +213,12 @@ checkbox defaults/changes without page mutation, both theme visibility rules, an
 homework's two native-vector pages. Android passes 147/147 unit tests plus APK, lint (0 errors,
 116 warnings) and separate native-test APK compilation. Both current artifacts were refreshed;
 Android device output interaction remains unverified while its live session is preserved.
+
+## Markdown text output (2026-12-06)
+
+Text source stays in canonical text fields. Both clients prepare the same bundled offline renderer before output;
+Markdown/TeX/chemistry/Mermaid previews are transparent PNGs, retaining native ink and ordinary text routes.
+Rendered text is rasterized (up to 2x / 16 million pixels), so it is not searchable vector text. Printing prepares
+light previews for dark paper, and layout includes rendered height. A render failure stops output with a message;
+it must not silently print formula source. Android WebView stays on main while the output worker awaits it;
+Windows prepares asynchronously before capturing the native scene. No live editor is rebound to export another page.

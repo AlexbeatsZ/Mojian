@@ -9,12 +9,15 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Mojian</AssemblyName>
     <Product>Mojian</Product>
-    <Version>0.9.0</Version>
+    <Version>0.9.1</Version>
     <ApplicationIcon>Assets\mojian.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Bdziam.DynamicColor" Version="0.0.11" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+    <EmbeddedResource Include="../../../shared/text-renderer/renderer.html" LogicalName="Mojian.TextRenderer.html" />
+    <EmbeddedResource Include="../../../shared/text-renderer/third-party-notices.txt" LogicalName="Mojian.TextRenderer.Notices" />
     <EmbeddedResource Include="../../../shared/material/loading-indicator.gif" LogicalName="Mojian.MaterialLoading.gif" />
     <Resource Include="Assets\mojian.png" />
     <EmbeddedResource Include="../../../shared/fountain-v2.json" LogicalName="Mojian.FountainV2.json" />

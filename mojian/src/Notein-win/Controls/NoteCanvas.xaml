@@ -10,6 +10,11 @@
         <local:CanvasWetInkOverlay x:Name="WetInkOverlay" IsHitTestVisible="False" />
         <local:CanvasConflictOverlay x:Name="ConflictOverlay" IsHitTestVisible="False" />
         <Canvas x:Name="EditorLayer" Background="Transparent" />
+        <Canvas x:Name="TitleEditorLayer" Background="{x:Null}">
+            <Border x:Name="TitleHit" Background="Transparent" Cursor="IBeam" Width="340" Height="36" MouseLeftButtonDown="OnTitleHit">
+                <TextBox x:Name="TitleEditor" Visibility="Collapsed" FontSize="22" BorderThickness="0" Padding="0" Foreground="{DynamicResource TextPrimary}" Background="{DynamicResource ToolbarBackground}" KeyDown="OnTitleKeyDown" LostKeyboardFocus="OnTitleLostFocus" />
+            </Border>
+        </Canvas>
         <local:CanvasPointerOverlay x:Name="PointerOverlay" IsHitTestVisible="False" />
     </Grid>
 </UserControl>

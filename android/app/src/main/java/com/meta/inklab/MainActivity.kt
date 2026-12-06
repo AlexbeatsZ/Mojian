@@ -392,6 +392,18 @@ class MainActivity : Activity() {
     private var darkCanvasActive = true
     private var legacyBackgroundFormat = CanvasBackgroundFormat.GRID_STANDARD
     private var zoomLocked = false
+    private val hideFloatingZoom = Runnable { floatingZoomBar?.visibility = View.GONE }
+    private var floatingZoomBar: View? = null
+    private fun revealFloatingZoom() {
+        floatingZoomBar?.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(hideFloatingZoom)
+        mainHandler.postDelayed(hideFloatingZoom, 3500)
+    }
+    private var floatingZoomLabel: TextView? = null
+    private var floatingZoomLock: TextView? = null
+    private var titleEditor: EditText? = null
+    private var titleEditorPageId: String? = null
+    private var titlePointerClaimed = false
     private var lastPageTemplateSettings = PageViewSettings()
     private var appearancePreferences = AppearancePreferences()
     @Volatile private var splitAppearanceRevision = 0
@@ -2017,6 +2029,8 @@ class MainActivity : Activity() {
                     backgroundValue.setOnClickListener { anchor ->
                         showBackgroundFormatChooser(anchor, appearancePreferences.defaultBackground, false) { format ->
                             appearancePreferences = appearancePreferences.copy(defaultBackground = format)
+                            lastPageTemplateSettings.backgroundFormat = format
+                            persistLastPageTemplate()
                             persistAppearancePreferences()
                             backgroundValue.text = format.label
                         }
@@ -3686,14 +3700,7 @@ class MainActivity : Activity() {
                             boundlessDocumentWidth = BoundlessPageLayout.initialWidth,
                             boundlessDocumentHeight = BoundlessPageLayout.initialHeight,
                         )
-                        val page = workspace.addPage(viewSettings = settings)
-                        ensureA4Capacity(page)
-                        lastPageTemplateSettings = settings.copy(a4PageCount = 1)
-                        persistLastPageTemplate()
-                        persistPageViewSettings()
-                        dialog.dismiss()
-                        renderPages()
-                        persistWorkspacePreferences()
+                        createPageFromTemplate(settings) { dialog.dismiss() }
                     }
                 },
                 LinearLayout.LayoutParams(dp(72), dp(36)),
@@ -4068,11 +4075,30 @@ class MainActivity : Activity() {
             renderToolDetails()
         }
         textInputLayer.onEditingChanged = { updateSelectionInteraction() }
+        textInputLayer.onPreviewChanged = { sceneContentRevision++; dryInkView.invalidate(); selectionOverlay.invalidate() }
         textInputLayer.onContentChanged = { expandPageIfNeeded(); pageEdited(HistoryPart.TEXT) }
         tagLayer.onContentChanged = { pageEdited(HistoryPart.TAGS) }
         dryInkView.onContentChanged = { expandPageIfNeeded(); pageEdited(HistoryPart.INK) }
         textInputLayer.onPageGesture = ::handleFingerGesture
-        paperContainer.onPointerEventObserved = ::observeCanvasPointerEvent
+        paperContainer.onPointerEventObserved = { event ->
+            if (titlePointerClaimed) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) titlePointerClaimed = false
+                true
+            } else {
+            val point = viewport.viewToDocument(event.x, event.y)
+            if (titleEditor == null && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
+                pageSurfaceForeground.titleContains(point.x, point.y)) {
+                titlePointerClaimed = true
+                beginTitleEditing()
+                true
+            } else {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN && titleEditor?.hasFocus() == true &&
+                    titleEditor?.let { event.x >= it.x && event.x <= it.x + it.width * it.scaleX &&
+                        event.y >= it.y && event.y <= it.y + it.height * it.scaleY } != true) finishTitleEditing()
+                observeCanvasPointerEvent(event)
+            }
+            }
+        }
         dryInkView.setViewport(viewport.documentToViewMatrix())
         paperContainer.addView(pageSurfaceBackground, FrameLayout.LayoutParams(MATCH, MATCH))
         paperContainer.addView(canvasBackgroundLayer, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -4113,7 +4139,68 @@ class MainActivity : Activity() {
                 rightMargin = dp(7)
             },
         )
+        val zoom = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            elevation = dp(7).toFloat()
+            background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
+            addView(titleIconButton("zoom_out", "缩小 25%") { zoomByStep(-1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
+            floatingZoomLabel = zoomValueButton().also { addView(it, LinearLayout.LayoutParams(dp(64), dp(36))) }
+            addView(titleIconButton("zoom_in", "放大 25%") { zoomByStep(1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
+            floatingZoomLock = TextView(this@MainActivity).apply {
+                gravity = Gravity.CENTER; textSize = 11f; setTextColor(TEXT_PRIMARY)
+                setOnClickListener { revealFloatingZoom(); zoomLocked = !zoomLocked; persistWorkspacePreferences(saveLibrary = false); refreshViewRibbonState() }
+            }.also { addView(it, LinearLayout.LayoutParams(dp(52), dp(36))) }
+        }
+        floatingZoomBar = zoom
+        revealFloatingZoom()
+        paperContainer.addView(zoom, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) })
+        refreshViewRibbonState()
         return paperContainer
+    }
+
+    private fun beginTitleEditing() {
+        val page = workspace.selectedPage() ?: return
+        if (pageLoads.isLoading || selectedPageConflict() != null) return
+        textInputLayer.endEditing()
+        titleEditor?.let { paperContainer.removeView(it) }
+        titleEditorPageId = page.id
+        titleEditor = EditText(this).apply {
+            setSingleLine(true); setText(page.title); setTextColor(TEXT_PRIMARY)
+            textSize = 5.2f * DOCUMENT_UNITS_PER_MM / resources.displayMetrics.scaledDensity
+            setPadding(0, 0, 0, 0); setBackgroundColor(chromePalette.high)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, _, _ -> finishTitleEditing(); true }
+            setOnFocusChangeListener { _, focused -> if (!focused) finishTitleEditing() }
+        }.also {
+            paperContainer.addView(it, FrameLayout.LayoutParams(dp(320), dp(40)))
+            positionTitleEditor(); it.requestFocus(); it.selectAll()
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(it, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun positionTitleEditor() {
+        titleEditor?.let {
+            it.pivotX = 0f; it.pivotY = 0f; it.scaleX = viewport.scale; it.scaleY = viewport.scale
+            it.x = viewport.translationX + 18f * DOCUMENT_UNITS_PER_MM * viewport.scale
+            it.y = viewport.translationY + 16f * DOCUMENT_UNITS_PER_MM * viewport.scale
+        }
+    }
+
+    private fun finishTitleEditing() {
+        val editor = titleEditor ?: return
+        titleEditor = null
+        val pageId = titleEditorPageId
+        titleEditorPageId = null
+        val name = editor.text.toString().trim()
+        editor.onFocusChangeListener = null
+        editor.clearFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(editor.windowToken, 0)
+        paperContainer.removeView(editor)
+        val page = workspace.selectedPage()?.takeIf { it.id == pageId } ?: return
+        if (name.isNotEmpty() && name != page.title) runNavigationMutation {
+            workspace.renamePage(workspace.selectedPageSectionId, page.id, FolderNames.storable(name))
+        }
     }
 
     private fun toggleSplitView() {
@@ -4993,8 +5080,43 @@ class MainActivity : Activity() {
 
     private var navigationMutation: NavigationMutation? = null
 
-    private fun runNavigationMutation(action: () -> Unit) {
-        if (!saveBoundPageSession()) return
+    private var pageCreationPending = false
+
+    private fun createPageFromTemplate(settings: PageViewSettings, created: () -> Unit) {
+        if (pageCreationPending || pageLoads.isLoading) return
+        textInputLayer.endEditing()
+        if (!saveBoundPageSession(flush = false)) return
+        pageCreationPending = true
+        val library = notebookLibrary
+        val location = library.captureLocation()
+        val repository = pageContentRepository
+        ioExecutor.execute {
+            val saved = runCatching { pageWrites.flush() }
+            mainHandler.post {
+                pageCreationPending = false
+                if (isDestroyed || repository !== pageContentRepository) return@post
+                if (saved.isFailure) {
+                    Toast.makeText(this, "当前页面未保存，未创建新页：${saved.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                // The user can keep navigating while a dense old page finishes saving.
+                // A creation request belongs to its original folder, never a later selection.
+                if (notebookLibrary.captureLocation() != location) {
+                    Toast.makeText(this, "位置已切换，请在目标文件夹重新新建页面", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (runNavigationMutation { ensureA4Capacity(workspace.addPage(viewSettings = settings)) }) {
+                    lastPageTemplateSettings = settings.copy(a4PageCount = 1)
+                    persistLastPageTemplate()
+                    created()
+                }
+            }
+        }
+    }
+
+    private fun runNavigationMutation(action: () -> Unit): Boolean {
+        if (!saveBoundPageSession()) return false
+        var success = false
         LocalMutationEpoch.forWorkspace(pageContentRepository.root).begin().use {
             val before = notebookLibrary.toJsonString()
             val clipboardBefore = pageNavigationClipboard
@@ -5008,6 +5130,7 @@ class MainActivity : Activity() {
                     else check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
                         .putString(KEY_NOTEBOOK_LIBRARY, notebookLibrary.toJsonString()).commit()) { "无法保存笔记目录" }
                     published = true
+                    success = true
                 }
             } catch (error: Exception) {
                 if (!published) {
@@ -5023,6 +5146,8 @@ class MainActivity : Activity() {
             clearContentSelection()
             renderWorkspace()
         }
+        if (success) nativeSyncController.localSaved()
+        return success
     }
 
     private fun finishNavigationMutation() {
@@ -5047,6 +5172,7 @@ class MainActivity : Activity() {
         Uri.parse(sectionLink(notebookId, sectionId)).buildUpon().appendPath("page").appendPath(pageId).build().toString()
 
     private fun bindSelectedPageContent() {
+        if (titleEditorPageId != workspace.selectedPageId) finishTitleEditing()
         val pageId = workspace.selectedPageId.takeIf(String::isNotEmpty)
         val nextKey = pageId?.let { PageSessionKey(workspace.id, it) }
         if (pageLoads.isLoading && pageLoads.loadingKey == nextKey) return
@@ -6183,6 +6309,7 @@ class MainActivity : Activity() {
 
     private fun handleFingerGesture(event: MotionEvent): Boolean {
         if (hasStylusPointer(event) || activeStrokes.isNotEmpty()) return false
+        if (event.pointerCount >= 2) revealFloatingZoom()
         val fingerIndices = (0 until event.pointerCount).filter { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
         if (fingerIndices.size < 2 && !transformGestureActive) return false
 
@@ -6509,7 +6636,7 @@ class MainActivity : Activity() {
         if (handleXiaomiSecondaryStylusEvent(event)) return true
         val mouseIndex = (0 until event.pointerCount).firstOrNull { event.getToolType(it) == MotionEvent.TOOL_TYPE_MOUSE }
         if (mouseIndex != null && handleCanvasMousePointerEvent(event, event.getX(mouseIndex), event.getY(mouseIndex))) return true
-        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && listOf(floatingToolbox, fullPagePaneButtons, fullPageToggle.parent as View).any { control ->
+        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && listOfNotNull(floatingToolbox, fullPagePaneButtons, fullPageToggle.parent as View, floatingZoomBar, titleEditor).any { control ->
             if (!control.isShown) false else {
                 val rect = android.graphics.Rect(); control.getGlobalVisibleRect(rect)
                 rect.contains(event.rawX.toInt(), event.rawY.toInt())
@@ -6727,12 +6854,14 @@ class MainActivity : Activity() {
     }
 
     private fun applyViewportToLayers() {
+        revealFloatingZoom()
         dryInkView.setViewport(viewport.documentToViewMatrix())
         if (::conflictPreview.isInitialized) conflictPreview.setViewport(viewport.documentToViewMatrix())
         pageSurfaceBackground.invalidate()
         pageSurfaceForeground.invalidate()
         insertContentLayer.invalidate()
         textInputLayer.applyViewport()
+        positionTitleEditor()
         tagLayer.invalidate()
         selectionOverlay.invalidate()
         // Gesture samples only change zoom; rebuilding every ribbon drawable per sample forces layout.
@@ -6742,6 +6871,8 @@ class MainActivity : Activity() {
     private fun refreshZoomLabel() {
         val label = "${(viewport.scale * 100f).roundToInt()}%"
         zoomPercentButton?.takeIf { it.text.toString() != label }?.text = label
+        floatingZoomLabel?.takeIf { it.text.toString() != label }?.text = label
+        floatingZoomLock?.apply { text = if (zoomLocked) "已锁定" else "未锁定"; contentDescription = if (zoomLocked) "解锁缩放" else "锁定缩放" }
     }
 
     private fun beginTransformGesture(event: MotionEvent, fingerIndices: List<Int>) {

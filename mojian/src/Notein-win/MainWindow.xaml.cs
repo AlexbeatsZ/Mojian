@@ -45,7 +45,7 @@ public partial class MainWindow : Window
         ApplyMaterialTheme();
         viewModel.ChromeAppearanceChanged += ApplyMaterialTheme;
         _materialThemeWatcher = new MaterialThemeWatcher(this, () => viewModel.ChromeAppearance, ApplyMaterialTheme);
-        Closed += (_, _) => { viewModel.ChromeAppearanceChanged -= ApplyMaterialTheme; _materialThemeWatcher.Dispose(); };
+        Closed += (_, _) => { MarkdownTextRenderer.Close(); viewModel.ChromeAppearanceChanged -= ApplyMaterialTheme; _materialThemeWatcher.Dispose(); };
         InitializeSyncConflictReview();
         viewModel.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(MainViewModel.SelectedTool)) RefreshPenStyleControls(); };
         RefreshPenStyleControls();
@@ -188,6 +188,8 @@ public partial class MainWindow : Window
         };
         syncTimer.Start();
         Closed += (_, _) => syncTimer.Stop();
+        _floatingZoomTimer.Tick += (_, _) => { FloatingZoomBar.Visibility = Visibility.Collapsed; _floatingZoomTimer.Stop(); };
+        Closed += (_, _) => _floatingZoomTimer.Stop();
         ConfigureCanvas(LeftCanvas);
         ConfigureCanvas(RightCanvas);
         ViewModel.RequestUndo += () => FocusedCanvas.Undo();
@@ -225,6 +227,8 @@ public partial class MainWindow : Window
             var other = canvas == LeftCanvas ? RightCanvas : LeftCanvas;
             if (ReferenceEquals(other.Document, canvas.Document)) other.InvalidateVisual();
         };
+        canvas.ViewportInteraction += (_, _) => RevealFloatingZoom();
+        canvas.TitleEdited += (document, title) => ViewModel.RenameDocumentTitle(document, title);
         canvas.ViewportChanged += (_, _) =>
         {
             ViewModel.RememberViewport(canvas.Document);
@@ -1388,7 +1392,20 @@ public partial class MainWindow : Window
     private void OnZoomOutClick(object sender, RoutedEventArgs e) => FocusedCanvas.SetZoom(FocusedCanvas.Viewport.SteppedScale(-1));
     private void OnZoomInClick(object sender, RoutedEventArgs e) => FocusedCanvas.SetZoom(FocusedCanvas.Viewport.SteppedScale(1));
     private void OnResetZoomClick(object sender, RoutedEventArgs e) => FocusedCanvas.SetZoom(1f);
-    private void UpdateZoomStatus() => ZoomStatus.Text = $"{MathF.Round(FocusedCanvas.Viewport.Scale * 100f)}%";
+    private readonly System.Windows.Threading.DispatcherTimer _floatingZoomTimer = new() { Interval = TimeSpan.FromMilliseconds(3500) };
+    private void OnFloatingZoomInteraction(object sender, MouseButtonEventArgs e) => RevealFloatingZoom();
+    private void RevealFloatingZoom()
+    {
+        FloatingZoomBar.Visibility = Visibility.Visible;
+        _floatingZoomTimer.Stop(); _floatingZoomTimer.Start();
+    }
+    private void UpdateZoomStatus()
+    {
+        RevealFloatingZoom();
+        var label = $"{MathF.Round(FocusedCanvas.Viewport.Scale * 100f)}%";
+        ZoomStatus.Text = label;
+        FloatingZoomStatus.Text = label;
+    }
     private void OnLeftCanvasFocus(object sender, MouseButtonEventArgs e) { ViewModel.FocusCanvas(CanvasSlot.Left); UpdateZoomStatus(); }
     private void OnRightCanvasFocus(object sender, MouseButtonEventArgs e) { ViewModel.FocusCanvas(CanvasSlot.Right); UpdateZoomStatus(); }
 

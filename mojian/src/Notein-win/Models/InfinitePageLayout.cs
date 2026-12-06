@@ -27,7 +27,7 @@ public static class InfinitePageLayout
             yield return new(tag.DocumentX - halfSize, tag.DocumentY - halfSize, halfSize * 2, halfSize * 2);
         }
         foreach (var text in document.TextItems)
-            if (!string.IsNullOrWhiteSpace(text.Text)) yield return new(text.X, text.Y, Math.Max(1, text.Width), Math.Max(1, text.Height));
+            if (!string.IsNullOrWhiteSpace(text.Text)) yield return new(text.X, text.Y, Math.Max(1, text.Width), Math.Max(1, text.DisplayHeight));
         foreach (var item in document.Objects) yield return new(item.X, item.Y, Math.Max(1, item.Width), Math.Max(1, item.Height));
     }
 

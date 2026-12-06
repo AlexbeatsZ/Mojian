@@ -91,8 +91,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         get
         {
-            var appearance = DisplayAppearance(_settings.LastPageAppearance);
-            appearance.Background = DefaultPageBackground;
+            var appearance = DisplayAppearance(_preferences.LastPageTemplate ?? _settings.LastPageAppearance);
+            appearance.SheetCount = 1;
             return appearance;
         }
     }
@@ -105,6 +105,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!Enum.IsDefined(value) || DefaultPageBackground == value) return;
             _preferences.DefaultPageBackground = value;
+            _settings.LastPageAppearance.Background = value;
+            (_preferences.LastPageTemplate ??= _settings.LastPageAppearance.Clone()).Background = value;
+            SaveSettings();
             _preferencesStore.Save(_preferences);
             OnPropertyChanged();
             OnPropertyChanged(nameof(DefaultPageBackgroundLabel));
@@ -669,6 +672,7 @@ public sealed partial class MainViewModel : ObservableObject
             _preferences.PageTheme = _library.ActiveNotebook.SelectedPage()?.Appearance.Theme ?? PageTheme.Dark;
         if (_preferences.DefaultPageBackground is not { } background || !Enum.IsDefined(background))
             _preferences.DefaultPageBackground = _settings.LastPageAppearance.Background;
+        _preferences.LastPageTemplate ??= _settings.LastPageAppearance.Clone();
         _settings.ShortcutBindings ??= ShortcutActionCatalog.DefaultBindings();
         _toolShelf = ToolShelf.FromJson(_settings.ToolShelfJson) ?? new ToolShelf();
         var settingsMigrated = MigrateWorkspaceSettings();
@@ -772,13 +776,16 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!CanAddPage) return null;
         SaveFocusedDocument();
+        using var mutation = NativeSyncMutationEpoch.ForRoot(_store.RootDirectory).BeginMutation();
         appearance = DisplayAppearance(appearance);
         var page = ActiveWorkspace.AddPage(title, appearance);
-        _settings.LastPageAppearance = appearance.Clone();
         var document = new PageDocument(ActiveWorkspace.Id, page.Id);
         _store.SavePage(document);
         AssignFocusedDocument(document);
         SaveLibrary();
+        _settings.LastPageAppearance = appearance.Clone();
+        _preferences.LastPageTemplate = appearance.Clone();
+        _preferencesStore.Save(_preferences);
         SaveSettings();
         RefreshNavigation();
         return page;
@@ -920,6 +927,13 @@ public sealed partial class MainViewModel : ObservableObject
         SaveFocusedDocument();
         notebook.AddSection(title, parentSectionId);
         FinishNavigationMutation(notebook);
+    }
+
+    public bool RenameDocumentTitle(PageDocument document, string title)
+    {
+        var notebook = _library.Notebooks.FirstOrDefault(value => value.Id == document.NotebookId);
+        var section = notebook?.FlattenAllSections().FirstOrDefault(value => value.Pages.Any(page => page.Id == document.PageId));
+        return section != null && RenamePage(section.Id, document.PageId, FolderNames.Storable(title));
     }
 
     public bool RenamePage(string sectionId, string pageId, string title)

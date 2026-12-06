@@ -21,7 +21,8 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
     private val onOptionsChanged: (ExportOptions) -> Unit = {}) {
     @Volatile private var refreshGeneration = 0
     @Volatile private var dismissed = false
-    private var options = initialOptions.copy(printing=printing, format=if(printing) ExportFormat.PDF else initialOptions.format, invertedImageIds=null)
+    private var options = initialOptions.copy(printing=printing, marginMm=if(printing) 0f else initialOptions.marginMm,
+        format=if(printing) ExportFormat.PDF else initialOptions.format, invertedImageIds=null)
     private lateinit var summary: TextView
     private lateinit var layout: LinearLayout
     private lateinit var preview: TextView
@@ -126,9 +127,11 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
         choices(layout,ExportPaper.entries.map { it.label },{ options.paper.ordinal },{ options=options.copy(paper=ExportPaper.entries[it]) })
         layout.addView(text("方向"))
         choices(layout,listOf("纵向","横向"),{ if(options.landscape) 1 else 0 },{ options=options.copy(landscape=it==1) },true)
-        layout.addView(text("边距"))
-        val margins=listOf(0f,6f,12f,20f)
-        choices(layout,margins.map { "${it.toInt()} mm" },{ margins.indexOf(options.marginMm) },{ options=options.copy(marginMm=margins[it]) },true)
+        if (!printing) {
+            layout.addView(text("边距"))
+            val margins=listOf(0f,6f,12f,20f)
+            choices(layout,margins.map { "${it.toInt()} mm" },{ margins.indexOf(options.marginMm) },{ options=options.copy(marginMm=margins[it]) },true)
+        }
         layout.addView(CheckBox(context).apply { text="省略 A4 末尾空白页"; isChecked=options.trimTrailingBlank; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(trimTrailingBlank=checked); refresh() } })
         if(printing) layout.addView(CheckBox(context).apply { text="隐藏背景格式（横线、网格、点阵）"; isChecked=options.hideBackgroundFormat; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(hideBackgroundFormat=checked); refresh() } })
         layout.addView(text("输出页码（留空为全部，例如 1-3,5）",12f))

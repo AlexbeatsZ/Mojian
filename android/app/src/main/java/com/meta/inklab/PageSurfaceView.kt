@@ -51,6 +51,10 @@ class PageSurfaceView(
         invalidate()
     }
 
+    fun titleContains(x: Float, y: Float): Boolean = settings.pageTitleVisible && pageTitle.isNotBlank() &&
+        x >= TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM && x <= (TITLE_LEFT_MM + 90f) * DOCUMENT_UNITS_PER_MM &&
+        y >= (TITLE_BASELINE_MM - 7f) * DOCUMENT_UNITS_PER_MM && y <= (TITLE_BASELINE_MM + 3f) * DOCUMENT_UNITS_PER_MM
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return

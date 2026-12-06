@@ -81,6 +81,27 @@ class NativeSyncClientTest {
     private fun client(root: File, server: Server) = NativeSyncClient(root, "https://example.test/mojian-sync/v1", "test-token", transport = server)
     private val idle: (() -> Unit) -> Boolean = { action -> action(); true }
 
+    @Test fun busyIncomingNeverStarvesNewPagesAndRetriesWhenIdle() = isolated { _, root, server ->
+        root.put(INDEX, "base")
+        val old = "测试本/old.mojian"
+        val added = "测试本/added.mojian"
+        root.put(old, text("old", "base"))
+        val engine = client(root, server)
+        engine.sync(idle)
+        server.update(old, text("old", "remote"))
+        engine.sync({ false })
+        assertFalse(engine.hasPendingIncoming)
+        assertTrue(File(root, ".mojian-sync/deferred-incoming.json").exists())
+        root.put(added, text("added", "new page"))
+        engine.sync({ false })
+        assertEquals(NativeSyncFiles.hash(File(root, added)), server.remote.files.getValue(added).hash)
+        assertTrue(File(root, old).readText().contains("base"))
+        engine.sync(idle)
+        assertTrue(File(root, old).readText().contains("remote"))
+        assertFalse(File(root, ".mojian-sync/deferred-incoming.json").exists())
+        assertFalse(engine.hasPendingIncoming)
+    }
+
     @Test fun accidentallyMissingLocalLibraryNeverUploadsDeletion() = isolated { _, root, server ->
         root.put(INDEX, "base")
         root.put("测试本/page.mojian", text("page", "base"))
@@ -276,7 +297,7 @@ class NativeSyncClientTest {
         server.update(INDEX, "remote")
         client(root, server).sync({ false })
         assertEquals("base", File(root, INDEX).readText())
-        assertTrue(File(root, ".mojian-sync/incoming.json").isFile)
+        assertTrue(File(root, ".mojian-sync/deferred-incoming.json").isFile)
         client(root, server).sync(idle)
         assertEquals("remote", File(root, INDEX).readText())
         assertFalse(File(root, ".mojian-sync/incoming.json").exists())
@@ -292,7 +313,7 @@ class NativeSyncClientTest {
         val before = NativeSyncFiles.read(File(root, ".mojian-sync/state.json")).getJSONObject("files").toString()
         server.offline = true
         val engine = client(root, server)
-        assertTrue(engine.hasPendingIncoming)
+        assertFalse(engine.hasPendingIncoming)
         assertFalse(engine.recoverIncoming({ false }))
         assertEquals(before, NativeSyncFiles.read(File(root, ".mojian-sync/state.json")).getJSONObject("files").toString())
         assertTrue(engine.recoverIncoming(idle))
@@ -550,7 +571,7 @@ class NativeSyncClientTest {
         server.update(page, "page")
         server.update(INDEX, "index")
         client(root, server).sync({ false })
-        val journal = NativeSyncFiles.read(File(root, ".mojian-sync/incoming.json"))
+        val journal = NativeSyncFiles.read(File(root, ".mojian-sync/deferred-incoming.json"))
         val entry = journal.getJSONObject("files").getJSONObject(page).getJSONObject("entry")
         val hash = entry.getString("hash")
         NativeSyncFiles.copyVerified(File(root, ".mojian-sync/transfer/$hash"), NativeSyncFiles.safeFile(root, page), hash)

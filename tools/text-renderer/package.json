@@ -1,0 +1,17 @@
+{
+  "name": "mojian-text-renderer",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "test": "node --test renderer.test.mjs" },
+  "dependencies": {
+    "dompurify": "3.3.0",
+    "highlight.js": "11.11.1",
+    "html2canvas": "1.4.1",
+    "katex": "0.16.25",
+    "markdown-it": "14.1.0",
+    "markdown-it-footnote": "4.0.0",
+    "markdown-it-texmath": "1.0.0",
+    "mermaid": "11.12.2"
+  },
+  "devDependencies": { "esbuild": "0.25.12", "@playwright/test": "1.57.0" }
+}

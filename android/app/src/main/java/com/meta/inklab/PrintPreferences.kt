@@ -6,18 +6,18 @@ import org.json.JSONObject
 object PrintPreferences {
     fun save(options: ExportOptions): String = JSONObject().apply {
         put("scope", options.scope.name); put("paper", options.paper.name)
-        put("landscape", options.landscape); put("marginMm", options.marginMm.toDouble())
+        put("landscape", options.landscape); put("marginMm", 0)
         put("trimTrailingBlank", options.trimTrailingBlank); put("pageRange", options.pageRange)
         put("hideBackgroundFormat", options.hideBackgroundFormat)
     }.toString()
 
     fun restore(json: String?): ExportOptions {
-        val saved = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return ExportOptions(printing = true)
+        val saved = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return ExportOptions(printing = true, marginMm = 0f)
         return ExportOptions(
             scope = runCatching { ExportScope.valueOf(saved.optString("scope")) }.getOrDefault(ExportScope.PAGE),
             paper = runCatching { ExportPaper.valueOf(saved.optString("paper")) }.getOrDefault(ExportPaper.AUTO),
             landscape = saved.optBoolean("landscape", false),
-            marginMm = saved.optDouble("marginMm", 6.0).toFloat().takeIf { it in listOf(0f, 6f, 12f, 20f) } ?: 6f,
+            marginMm = 0f,
             trimTrailingBlank = saved.optBoolean("trimTrailingBlank", true),
             pageRange = saved.optString("pageRange", ""), printing = true,
             hideBackgroundFormat = saved.optBoolean("hideBackgroundFormat", false))

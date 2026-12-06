@@ -85,10 +85,10 @@ public class DocumentHistoryTests
     });
 
     [Fact]
-    public void FineZoomStepsReverseAndRespectLimits()
+    public void TwentyFivePercentagePointZoomStepsReverseAndRespectLimits()
     {
         var viewport = new ViewportState();
-        Assert.Equal(1.05f, viewport.SteppedScale(1), 5);
+        Assert.Equal(1.25f, viewport.SteppedScale(1), 5);
         viewport.SetScale(1.37f, 300, 180);
         var anchor = viewport.ViewToDocument(300, 180);
         viewport.SetScale(viewport.SteppedScale(1), 300, 180);

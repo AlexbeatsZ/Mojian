@@ -157,6 +157,8 @@ public class PreferenceMemoryUiTests
                 Assert.Equal(expected, PrintPreferences.From(panel.Options));
                 Assert.Equal(CanvasBackgroundFormat.RuledTwoColumnNarrow, model.LastPageAppearance.Background);
                 Assert.True(panel.Options.Printing);
+                Assert.Equal(0, panel.Options.MarginMm);
+                Assert.Equal(Visibility.Collapsed, ((ListBox)panel.FindName("MarginList")).Visibility);
                 Assert.False(((ExportPanel)backstage.FindName("ExportSettings")).Options.HideBackgroundFormat);
                 Capture(window, "restored-print.png");
             }

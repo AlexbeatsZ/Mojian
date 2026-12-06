@@ -1,0 +1,25 @@
+@import 'katex/dist/katex.min.css';
+@import 'highlight.js/styles/github.css';
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; }
+body { font: 16px/1.4 sans-serif; color: #202020; }
+main { padding: 2px; overflow-wrap: anywhere; }
+main > :first-child { margin-top: 0; }
+main > :last-child { margin-bottom: 0; }
+p { margin: 0 0 .55em; }
+h1,h2,h3,h4,h5,h6 { margin: .6em 0 .3em; line-height: 1.2; }
+h1 {font-size: 1.8em} h2 {font-size:1.5em} h3 {font-size:1.25em}
+ul,ol { padding-left: 1.5em; margin: .3em 0; }
+pre { white-space: pre-wrap; border-radius: 5px; padding: .6em; background: rgba(128,128,128,.12); }
+code { font-family: monospace; font-size: .9em; }
+table { border-collapse: collapse; margin: .4em 0; width: 100%; }
+th,td { border: 1px solid #888; padding: .3em .5em; }
+blockquote { margin: .4em 0; padding-left: .75em; border-left: 3px solid #888; }
+.callout { border-radius: 5px; padding: .5em .75em; background: rgba(128,128,128,.12); border-left: 3px solid #888; }
+.katex-display { margin: .5em 0; overflow: visible; }
+.katex { font-size: 1.1em; }
+.diagram svg { max-width:100%; height:auto; }
+.error { color: #c44; white-space: pre-wrap; }
+a { color: inherit; text-decoration: underline; }
+hr { border: 0; border-top: 1px solid #888; }
+body.dark .hljs { background:transparent; color:inherit; }

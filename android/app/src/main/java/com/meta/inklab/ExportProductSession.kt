@@ -78,6 +78,7 @@ class ExportProductSession(private val context: Context, private val repository:
         if (snapshots.isNotEmpty()) bounds += worker.call {
             checkActive()
             val text = textLayer(identity.settings, snapshots)
+            text.prepareOutputPreviews()
             try { text.contentBounds().toList() } finally { text.replaceEditors(emptyList()) }
         }
         val display = ImportedPagePresentation.display(identity.settings, identity.id, bounds.asSequence())
@@ -172,6 +173,7 @@ class ExportProductSession(private val context: Context, private val repository:
                         setDarkBackground(identity.settings.darkBackground)
                         replaceEditors(snapshots)
                         configurePage(identity.settings)
+                        prepareOutputPreviews()
                         val density=context.resources.displayMetrics.density
                         measure(View.MeasureSpec.makeMeasureSpec((900*density).toInt(),View.MeasureSpec.EXACTLY),
                             View.MeasureSpec.makeMeasureSpec((1200*density).toInt(),View.MeasureSpec.EXACTLY))

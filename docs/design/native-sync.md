@@ -301,3 +301,21 @@ deferred file's applied checkpoint.
 ## Expired server merge ancestors (0.7.45)
 
 Server history is bounded independently of current path versions and DR. Android and Windows treat an HTTP404 only for the optional old merge ancestor as an unavailable automatic merge: preserve current local/remote bytes as an explicit conflict and continue unrelated dependency groups. An unavailable current remote target, authentication/transport failure or corrupt local recovery still fails its ordinary protected path. Android uses a dedicated blob-missing exception so ordered address fallback does not consume all routes on a confirmed missing historical digest. Do not treat arbitrary I/O errors as permission to merge without a base.
+
+## Busy editor must not starve outgoing new pages (2026-12-06)
+
+Previously a received batch refused by the idle callback stayed in `incoming.json`; each subsequent pass retried
+that batch first and returned, starving all later uploads (including a newly added page). Windows additionally
+refused to begin any synchronization while a TextBox had focus. A periodic tick cannot solve this dependency cycle.
+
+A wholly unpublished batch whose disk identities still equal every expected identity may be moved to
+`deferred-incoming.json` with `waitingForIdle=true`. Its exact paths remain held; unrelated saved pages continue
+uploading. Every later pass retries it before scanning, and offline startup recovery can explicitly promote it.
+Conflict groups still retain their review/dependency isolation. Once any file is published, or a publication/reload
+throws, the recovery journal stays in `incoming.json`; editing must not open against a partial batch. The boolean
+callback must execute the action synchronously or return false. Recovery-only calls never defer an idle refusal.
+
+Android saves carry a monotonically increasing request generation: a save arriving during an active pass schedules
+another pass after completion. Windows permits outgoing work while typing and retains the idle gate only around
+incoming publication. Regression coverage on both clients holds reception busy, adds/uploads another page, then
+releases reception and verifies the remote page. Existing partial-publication/restart/offline/conflict tests remain.

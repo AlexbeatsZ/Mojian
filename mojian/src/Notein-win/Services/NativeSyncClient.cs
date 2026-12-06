@@ -305,6 +305,7 @@ public sealed class NativeSyncClient : IDisposable
         try
         {
             RequireDedicatedWorkspace(_root);
+            if (!HasPendingIncoming && File.Exists(DeferredPath)) ResumeIncoming();
             if (!HasPendingIncoming) return true;
             return await ApplyIncoming(applyOnIdle, cancellation).ConfigureAwait(false);
         }
@@ -362,7 +363,8 @@ public sealed class NativeSyncClient : IDisposable
         try
         {
             RequireDedicatedWorkspace(_root);
-            if (HasPendingIncoming && !await ApplyIncoming(applyOnIdle, cancellation).ConfigureAwait(false)) return false;
+            if (!HasPendingIncoming && File.Exists(DeferredPath)) ResumeIncoming();
+            if (HasPendingIncoming && !await ApplyIncoming(applyOnIdle, cancellation, allowIdleDeferral: true).ConfigureAwait(false)) return false;
             var activeConflicts = ActiveConflictPaths();
             var heldPaths = new HashSet<string>(activeConflicts, StringComparer.Ordinal);
             if (File.Exists(DeferredPath))
@@ -446,7 +448,7 @@ public sealed class NativeSyncClient : IDisposable
                 if (retained != null)
                     foreach (var pair in retained.Files) incoming.Add(pair.Key, pair.Value);
                 NativeSyncStorage.Save(IncomingPath, new NativeSyncIncoming(remote.WorkspaceId, Math.Max(remote.Revision, retained?.Revision ?? 0), incoming, retained?.ReviewPaths));
-                if (!await ApplyIncoming(applyOnIdle, cancellation).ConfigureAwait(false)) return false;
+                if (!await ApplyIncoming(applyOnIdle, cancellation, allowIdleDeferral: true).ConfigureAwait(false)) return false;
             }
             _state.Revision = Math.Max(_state.Revision, remote.Revision);
             PersistState();
@@ -454,7 +456,9 @@ public sealed class NativeSyncClient : IDisposable
             var unresolved = ActiveConflictPaths().Count;
             if (unresolved > 0 || HasPendingIncoming || File.Exists(DeferredPath))
             {
-                SetStatus(NativeSyncPhase.Conflict, $"同步冲突 {unresolved} 项，独立笔记已检查", unresolved);
+                if (unresolved == 0 && File.Exists(DeferredPath) && NativeSyncStorage.Read<NativeSyncIncoming>(DeferredPath).WaitingForIdle)
+                    SetStatus(NativeSyncPhase.WaitingForIdle, "其他内容已同步，接收更新等待当前编辑结束");
+                else SetStatus(NativeSyncPhase.Conflict, $"同步冲突 {unresolved} 项，独立笔记已检查", unresolved);
                 return false;
             }
             var remaining = await Task.Run(ScanStable, cancellation).ConfigureAwait(false);
@@ -591,10 +595,10 @@ public sealed class NativeSyncClient : IDisposable
         return new NativeSyncBlobTransfer(_http).DownloadAsync(hash, BlobPath(hash), cancellation);
     }
 
-    private Task<bool> ApplyIncoming(Func<Action, Task<bool>> applyOnIdle, CancellationToken cancellation) =>
-        Task.Run(() => ApplyIncomingCore(applyOnIdle, cancellation), cancellation);
+    private Task<bool> ApplyIncoming(Func<Action, Task<bool>> applyOnIdle, CancellationToken cancellation, bool allowIdleDeferral = false) =>
+        Task.Run(() => ApplyIncomingCore(applyOnIdle, cancellation, allowIdleDeferral), cancellation);
 
-    private async Task<bool> ApplyIncomingCore(Func<Action, Task<bool>> applyOnIdle, CancellationToken cancellation)
+    private async Task<bool> ApplyIncomingCore(Func<Action, Task<bool>> applyOnIdle, CancellationToken cancellation, bool allowIdleDeferral)
     {
         var plan = NativeSyncStorage.Read<NativeSyncIncoming>(IncomingPath);
         if (plan.WorkspaceId != _state.WorkspaceId || plan.Revision < 0 || plan.Revision > 9007199254740991L || plan.Files == null || plan.Files.Count == 0 ||
@@ -737,8 +741,20 @@ public sealed class NativeSyncClient : IDisposable
                     executed = true;
                 }
             }).ConfigureAwait(false);
-            if (!applied || !executed)
-            { SetStatus(NativeSyncPhase.WaitingForIdle, "本地已保存，收到更新等待当前编辑结束"); return false; }
+            if (!applied && executed) throw new IOException("接收回调已发布更新却返回 false");
+            if (applied && !executed) { SetStatus(NativeSyncPhase.WaitingForIdle, "接收回调未发布更新"); return false; }
+            if (!applied)
+            {
+                if (allowIdleDeferral && rollback.Count == 0 && prepared.All(item => item.Actual == plan.Files[item.Path].ExpectedHash))
+                {
+                    NativeSyncStorage.Save(IncomingPath, plan with { WaitingForIdle = true });
+                    File.Move(IncomingPath, DeferredPath);
+                    SetStatus(NativeSyncPhase.WaitingForIdle, "接收更新等待当前编辑结束，其他页面可继续同步");
+                    return true;
+                }
+                SetStatus(NativeSyncPhase.WaitingForIdle, "本地已保存，收到更新等待当前编辑结束");
+                return false;
+            }
             if (remaining.Count > 0)
             {
                 SetStatus(NativeSyncPhase.Conflict, "已接收独立组，冲突组仍待审阅", blocked.Length);

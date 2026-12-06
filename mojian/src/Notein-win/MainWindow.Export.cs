@@ -79,11 +79,18 @@ public partial class MainWindow
         return ExportLayout.SelectPages(options.PageRange, result.Count).Select(i => result[i]).ToArray();
     }
 
-    private void RunExport(ExportOptions options, bool printing, bool preview)
+    private async void RunExport(ExportOptions options, bool printing, bool preview)
     {
         try
         {
             ViewModel.SaveAll();
+            if (options.Format != ExportFormat.Package || printing || preview)
+                foreach (var page in ExportPages(options.Scope))
+                    foreach (var item in ExportDocument(page).TextItems) {
+                        var rendered = await MarkdownTextRenderer.Render(item.Text, item.Width, item.FontSize,
+                            !printing && ViewModel.DisplayAppearance(page.Appearance).Theme == PageTheme.Dark);
+                        item.RenderedHeight = (float)(rendered?.Height ?? 0);
+                    }
             var description = DescribeExport(options);
             if (printing || preview)
             {

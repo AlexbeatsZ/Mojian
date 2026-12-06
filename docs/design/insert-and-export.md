@@ -300,3 +300,24 @@ tooltip with a `#3A3A3A` background and white text instead of the platform light
 use the same dark surfaces, 2--3 dp corners, thin borders, and restrained purple accent.
 All object context menus and command drop-downs use the shared app-owned command surface with Fluent
 icons; Android/OEM popup styling is not accepted for these interaction surfaces.
+
+## Offline rendered text boxes (2026-12-06)
+
+The user approved Markdown headings/lists/tables/code, LaTeX math and chemistry, and Mermaid. A focused native text
+box shows the original source; focus loss renders once. The source remains in existing canonical text fields and
+continues through save/undo/copy/sync. Existing rich text and imported metadata are preserved. Shale plugins,
+JavaScript execution, vault lookups and cross-file references are outside scope. Reusing another project's renderer
+requires rereading/reviewing Mojian's design documents rather than copying its plugin or persistence assumptions.
+
+`tools/text-renderer` pins markdown-it, KaTeX+mhchem, Mermaid, highlight.js, DOMPurify and html2canvas; the reproducible
+build emits one self-contained offline HTML asset plus license notices under `shared/text-renderer`. Both clients
+embed that exact asset. Markdown HTML is disabled, diagram SVG is sanitized, external images display their alt text,
+and the renderer cannot access notes or initiate network requests. Native platform views expose only the render
+result callback, with no file or application scripting bridge.
+
+One renderer queue per process bounds WebView costs (Android24MiB, Windows64MiB preview cache). Transparent previews cache only display output; no rendered
+bitmap becomes note content. Android rejects stale source/theme/width callbacks. Limits: source100k characters,
+width2048 CSS px, height8192 CSS px, 16 million output pixels; over-limit output fails visibly. Markdown previews
+are rasterized, including in print/PDF, while handwriting keeps its existing vector path. Native preview failures
+retain readable source. Renderer changes must run browser light/dark/diagram-label/security checks plus native
+source→preview→source and output integration checks on disposable fixtures, never instrumentation over real notes.

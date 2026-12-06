@@ -425,6 +425,15 @@
                                              PanoramaSensitivity="{Binding PanoramaSensitivity}" InsertSpaceModeEnabled="{Binding InsertSpaceModeEnabled}" ReadingViewEnabled="{Binding ReadingViewEnabled}" PendingTagKind="{Binding PendingTagKind, Mode=TwoWay}" ZoomLocked="{Binding ZoomLocked}" PredictionEnabled="{Binding PredictionEnabled}" />
                     </Border>
 
+                    <Border x:Name="FloatingZoomBar" Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" PreviewMouseDown="OnFloatingZoomInteraction" Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="16" Padding="4,2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Width="36" Height="36" Style="{StaticResource RibbonIconButtonStyle}" ToolTip="缩小 25%" Click="OnZoomOutClick"><Path Data="{StaticResource Fluent_zoom_out}" Fill="{DynamicResource TextPrimary}" Width="20" Height="20" /></Button>
+                            <Button Width="64" Height="36" Style="{StaticResource HomeDropdownButtonStyle}" Click="OnZoomPercentClick"><TextBlock x:Name="FloatingZoomStatus" Text="100%" Foreground="{DynamicResource TextPrimary}" FontSize="11" /></Button>
+                            <Button Width="36" Height="36" Style="{StaticResource RibbonIconButtonStyle}" ToolTip="放大 25%" Click="OnZoomInClick"><Path Data="{StaticResource Fluent_zoom_in}" Fill="{DynamicResource TextPrimary}" Width="20" Height="20" /></Button>
+                            <ToggleButton Width="52" Height="36" Style="{StaticResource RibbonToggleButtonStyle}" IsChecked="{Binding ZoomLocked}" ToolTip="锁定或解锁缩放"><TextBlock Foreground="{DynamicResource TextPrimary}" FontSize="11"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="未锁定" /><Style.Triggers><DataTrigger Binding="{Binding ZoomLocked}" Value="True"><Setter Property="Text" Value="已锁定" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></ToggleButton>
+                        </StackPanel>
+                    </Border>
+
                     <StackPanel x:Name="FullPagePaneButtons" Grid.ColumnSpan="3" Orientation="Vertical" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
                                 Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}">

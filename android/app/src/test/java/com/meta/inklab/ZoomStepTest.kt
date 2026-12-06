@@ -4,12 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ZoomStepTest {
-    @Test fun stepIsFineReversibleAndIndependentOfPresets() {
+    @Test fun stepAddsTwentyFivePercentagePointsAndReverses() {
         val viewport = ViewportState()
-        assertEquals(1.05f, viewport.steppedScale(1), .00001f)
+        assertEquals(1.25f, viewport.steppedScale(1), .00001f)
         viewport.restore(ViewportSnapshot(1.37f, 30f, 50f))
         val start = viewport.scale
         viewport.restore(ViewportSnapshot(viewport.steppedScale(1), 30f, 50f))
+        assertEquals(1.62f, viewport.scale, .00001f)
         assertEquals(start, viewport.steppedScale(-1), .00001f)
         assertEquals(viewport.scale, viewport.steppedScale(0), 0f)
     }

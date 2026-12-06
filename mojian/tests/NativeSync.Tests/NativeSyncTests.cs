@@ -39,6 +39,7 @@ await Run("incoming publication only renames worker-prepared files", PreparedInc
 await Run("incoming preparation rejects an edit made before UI publication", IncomingPublicationRace);
 await Run("async offline recovery prepares large incoming files off the calling context", IncomingPreparationThread);
 await Run("failed second replacement retains journal and checkpoint for offline batch recovery", IncomingPublicationFailure);
+await Run("busy incoming never starves new pages and retries when idle", BusyIncomingNewPage);
 await Run("incoming callback refusal and exceptions respect the publication boundary", IncomingCallbackBoundary);
 await Run("cancellation before a queued incoming Action prevents publication", IncomingPublicationCancellation);
 await Run("authentication failure is configuration error, not offline", Authentication);
@@ -272,10 +273,10 @@ async Task IncomingRecovery()
     using (var reader = new NativeSyncClient(second.Root, endpoint, token))
     {
         await reader.SyncAsync(_ => Task.FromResult(false));
-        Check(reader.HasPendingIncoming, "Missing durable incoming journal");
+        Check(!reader.HasPendingIncoming && File.Exists(second.Private("deferred-incoming.json")), "Missing durable deferred journal");
         Check(reader.Snapshot.Phase == NativeSyncPhase.WaitingForIdle, "Busy editor not distinguished");
     }
-    var plan = NativeSyncStorage.Read<NativeSyncIncoming>(second.Private("incoming.json"));
+    var plan = NativeSyncStorage.Read<NativeSyncIncoming>(second.Private("deferred-incoming.json"));
     NativeSyncStorage.CopyDurable(second.Private("blobs", plan.Files[firstPage].Target.Hash!), second.PathFor(firstPage));
     var offline = new TransportFault { Offline = true };
     using var restarted = new NativeSyncClient(second.Root, endpoint, token, offline);
@@ -481,6 +482,26 @@ async Task IncomingPublicationFailure()
     Check(state.Revision == 2 && state.Files.Values.All(entry => entry.Version == 2), "Full replay did not acknowledge the complete batch");
     Check(offline.Requests == 0 && restartedOffline.Requests == 0, "Partial incoming recovery contacted the network");
     AssertIncomingTemporariesRemoved(root);
+}
+
+async Task BusyIncomingNewPage()
+{
+    using var root = new TestWorkspace();
+    using var writerRoot = new TestWorkspace();
+    var old = NewPage(); var added = NewPage();
+    root.Write(old, "base");
+    using var engine = new NativeSyncClient(root.Root, endpoint, token);
+    using var writer = new NativeSyncClient(writerRoot.Root, endpoint, token);
+    await engine.SyncAsync(Idle); await writer.SyncAsync(Idle);
+    writerRoot.Write(old, "remote"); await writer.SyncAsync(Idle);
+    await engine.SyncAsync(_ => Task.FromResult(false));
+    Check(!engine.HasPendingIncoming && File.Exists(root.Private("deferred-incoming.json")), "Unpublished incoming still blocks recovery");
+    root.Write(added, "new page");
+    await engine.SyncAsync(_ => Task.FromResult(false));
+    Check((await Remote()).Files[added].Hash == HashText("new page"), "Busy incoming starved new page upload");
+    Check(root.Read(old) == "base", "Busy callback published unexpectedly");
+    await engine.SyncAsync(Idle);
+    Check(root.Read(old) == "remote" && !File.Exists(root.Private("deferred-incoming.json")), "Idle retry did not settle");
 }
 
 async Task IncomingCallbackBoundary()

@@ -1,2 +1,6 @@
 ios/tools/*.sh text eol=lf
 shared/branding/* -text
+
+# Bundled third-party renderer: preserve upstream template-string/license whitespace.
+shared/text-renderer/* -whitespace
+shared/text-renderer/renderer.html -diff

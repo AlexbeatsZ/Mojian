@@ -78,6 +78,33 @@ class CanvasTextInputLayer(
     private val viewport: ViewportState,
 ) : FrameLayout(context) {
     private var activeEditor: EditText? = null
+    var onPreviewChanged: (() -> Unit)? = null
+    private val printPreviews = java.util.IdentityHashMap<EditText, MarkdownTextRenderer.Preview>()
+    private val previews = java.util.IdentityHashMap<EditText, MarkdownTextRenderer.Preview>()
+    private val previewSources = java.util.IdentityHashMap<EditText, String>()
+
+    private fun preparePreview(editor: EditText) {
+        if (editor === activeEditor || !MarkdownTextRenderer.supports(editor.text)) { previews.remove(editor); return }
+        val source = editor.text.toString()
+        val width = (editor.layoutParams?.width?.takeIf { it > 0 } ?: dp(300))
+        val dark = darkBackground
+        val token = "$dark/$width/${editor.textSize}/$source"
+        previewSources[editor] = token
+        MarkdownTextRenderer.render(context, source, width, editor.textSize, dark) { preview ->
+            if (editor.parent !== this || editor === activeEditor || editor.text.toString() != source || previewSources[editor] != token) return@render
+            if (preview != null) previews[editor] = preview
+            invalidate(); onPreviewChanged?.invoke()
+        }
+    }
+
+    /** Called only on the dedicated output worker, never blocks the editor. */
+    fun prepareOutputPreviews() {
+        forEachEditor { editor ->
+            val width = editor.layoutParams.width.takeIf { it > 0 } ?: dp(300)
+            MarkdownTextRenderer.renderBlocking(context, editor.text, width, editor.textSize, darkBackground)?.let { previews[editor] = it }
+            if (darkBackground) MarkdownTextRenderer.renderBlocking(context, editor.text, width, editor.textSize, false)?.let { printPreviews[editor] = it }
+        }
+    }
     private var pageGestureActive = false
     private var capturedFormat: CapturedTextFormat? = null
     private var darkBackground = true
@@ -118,7 +145,18 @@ class CanvasTextInputLayer(
     var sceneComposed = false
     var contentVisible: (String)->Boolean = { true }
     override fun dispatchDraw(canvas: android.graphics.Canvas) {
-        if(!sceneComposed) { super.dispatchDraw(canvas);return }
+        if(!sceneComposed) {
+            forEachEditor { editor ->
+                val preview = previews[editor]
+                if (editor !== activeEditor && preview != null) {
+                    val st = state(editor)
+                    canvas.save(); canvas.translate(editor.x, editor.y); canvas.scale(editor.scaleX, editor.scaleY)
+                    canvas.drawBitmap(preview.bitmap, null, RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat()), null)
+                    canvas.restore()
+                } else drawChild(canvas, editor, drawingTime)
+            }
+            return
+        }
         forEachEditor { editor -> if(editor==activeEditor) drawChild(canvas,editor,drawingTime) }
     }
 
@@ -194,18 +232,20 @@ class CanvasTextInputLayer(
         editor.isEnabled = false
         hideKeyboard()
         if (discardEmptyTemporary) discardTemporaryIfEmpty(editor)
+        preparePreview(editor)
         onEditingChanged?.invoke(false)
     }
 
     fun setDarkBackground(enabled: Boolean) {
         darkBackground = enabled
-        forEachEditor(::applyDefaultEditorColors)
+        forEachEditor { applyDefaultEditorColors(it); preparePreview(it) }
     }
 
     fun clearAll(notify: Boolean = true) {
         val hadContent = (0 until childCount).any { getChildAt(it) !in temporaryEditors }
         endEditing()
         lastPasteAnchor = null
+        previews.clear(); printPreviews.clear(); previewSources.clear()
         removeAllViews()
         capturedFormat = null
         selectedEditors.clear()
@@ -377,6 +417,14 @@ class CanvasTextInputLayer(
             if(!contentVisible(state(editor).id)) return@forEachEditor
             if (selectedOnly && editor !in selectedEditors) return@forEachEditor
             if (editor.text.isBlank()) return@forEachEditor
+            val preview = (if (output.printsDark(darkBackground)) printPreviews[editor] else previews[editor])?.takeIf { editor !== activeEditor || output.printsDark(darkBackground) }
+            if (preview != null) {
+                val st = state(editor)
+                val extent = RectF(st.documentX, st.documentY, st.documentX + preview.width * st.contentScale,
+                    st.documentY + preview.height * st.contentScale)
+                if (!canvas.rejects(extent)) canvas.drawBitmap(preview.bitmap, null, extent, null)
+                return@forEachEditor
+            }
             val originalLayout = editor.layout ?: return@forEachEditor
             val extent = documentBounds(editor).apply {
                 bottom = maxOf(bottom, top + (originalLayout.height + editor.compoundPaddingTop +
@@ -439,7 +487,7 @@ class CanvasTextInputLayer(
                 LayoutParams(snapshot.width, snapshot.height),
             )
             if (select) selectedEditors += editor
-            editor.post { applyEditorTransform(editor) }
+            editor.post { applyEditorTransform(editor); preparePreview(editor) }
         }
         } finally { restoringEditors=false }
         if(notify && snapshots.isNotEmpty()) onContentChanged?.invoke()
@@ -625,6 +673,7 @@ class CanvasTextInputLayer(
                     activeEditor = null
                     view.isEnabled = false
                     discardTemporaryIfEmpty(view as EditText)
+                    preparePreview(view)
                     onEditingChanged?.invoke(false)
                 }
             }
@@ -748,6 +797,7 @@ class CanvasTextInputLayer(
             previous.isEnabled = false
         }
         activeEditor = editor
+        previews.remove(editor)
         editor.isEnabled = true
         editor.showSoftInputOnFocus = showIme
         editor.requestFocus()
@@ -799,7 +849,7 @@ class CanvasTextInputLayer(
     private fun documentBounds(editor: EditText): RectF {
         val params = editor.layoutParams as? LayoutParams
         val width = editor.width.takeIf { it > 0 } ?: params?.width?.takeIf { it > 0 } ?: dp(300)
-        val height = editor.height.takeIf { it > 0 } ?: params?.height?.takeIf { it > 0 } ?: dp(32)
+        val height = maxOf(editor.height.takeIf { it > 0 } ?: params?.height?.takeIf { it > 0 } ?: dp(32), previews[editor]?.height ?: 0)
         val state = state(editor)
         return RectF(
             state.documentX,

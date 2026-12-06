@@ -20,6 +20,7 @@ internal class WorkspaceSyncController(
     private val generation = AtomicLong()
     private val statusGeneration = AtomicLong()
     private val queued = AtomicBoolean()
+    private val saveGeneration = AtomicLong()
     private var root: File? = null
     private var client: NativeSyncClient? = null
     private var activeConfiguration: NativeSyncConfiguration? = null
@@ -57,6 +58,7 @@ internal class WorkspaceSyncController(
 
     fun localSaved() {
         if (!enabled || closed) return
+        saveGeneration.incrementAndGet()
         handler.post { if (foreground && !closed) stateChanged("本地已保存，待同步", true) }
         request()
     }
@@ -65,6 +67,7 @@ internal class WorkspaceSyncController(
         val workspace = root ?: return
         if (!foreground || closed || !queued.compareAndSet(false, true)) return
         val request = generation.get()
+        val saves = saveGeneration.get()
         worker.execute {
             var sync: NativeSyncClient? = null
             try {
@@ -88,6 +91,7 @@ internal class WorkspaceSyncController(
                 // Editor save conflicts need review even when synchronization is off or failing.
                 if (!closed) runCatching { publishConflicts(workspace, sync) }
                 queued.set(false)
+                if (saveGeneration.get() != saves && foreground && !closed) request()
             }
         }
     }

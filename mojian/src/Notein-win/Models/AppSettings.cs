@@ -82,6 +82,7 @@ public sealed class AppPreferences
     public bool WindowMaximized { get; set; }
     public PageTheme? PageTheme { get; set; }
     public CanvasBackgroundFormat? DefaultPageBackground { get; set; }
+    public PageAppearance? LastPageTemplate { get; set; }
     public PrintPreferences LastPrintOptions { get; set; } = new();
 }
 

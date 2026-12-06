@@ -222,6 +222,8 @@ public sealed class CanvasTag
 
 public sealed class TextItem
 {
+    [JsonIgnore] public float RenderedHeight { get; set; }
+    [JsonIgnore] public float DisplayHeight => Math.Max(Height, RenderedHeight);
     [JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? AdditionalData { get; set; }
     public TextItem CopyForSave() => (TextItem)MemberwiseClone();

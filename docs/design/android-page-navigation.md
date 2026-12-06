@@ -187,3 +187,13 @@ native sync cannot publish an intermediate index/assets snapshot.
 首次检查前后原页 383 strokes / 9,572 points 的笔迹内容逐项相同；后续电脑继续编辑并同步到平板，
 因此不能把整个验收时段的最终文件与起始文件当作静态不变的数据比较。
 未对真实笔迹执行擦除，物理笔接触后的用户验收仍需区分；native-test APK 只构建，未安装执行。
+
+## New-page publication (2026-12-06)
+
+The old creation dialog changed selection and bound the new blank page before publishing its file. Creation now
+ends text editing, submits the outgoing snapshot without blocking main, waits for its write barrier on the I/O
+worker, then publishes the new folder-library entry through NavigationMutation before binding it. A changed
+navigation destination cancels the pending creation with a message. Failure restores the prior library and leaves
+last-successful-template preferences unchanged. A successful structure mutation explicitly notifies native sync.
+The repository mutation epoch spans library publication and cleanup, so outgoing scans cannot publish intermediate
+page/index states. Existing startup recovery and dirty-save failure barriers remain required.

@@ -17,7 +17,7 @@ class PreferenceMemoryTest {
         assertEquals(pages.map { it.pageColor }, pages.map { light.display(it).pageColor })
     }
 
-    @Test fun oneOffBackgroundAndTemplateChangesDoNotChangeTheNewPageDefault() {
+    @Test fun successfulTemplateRetainsBackgroundPaperAndColor() {
         val preferences = AppearancePreferences(false, CanvasBackgroundFormat.RULE_TWO_COLUMN_NARROW)
         val template = PageViewSettings(paperSize=PaperSize.A4, pageColor=PageColor.BLUE,
             backgroundFormat=CanvasBackgroundFormat.DOTS_WIDE, a4PageCount=9)
@@ -25,7 +25,7 @@ class PreferenceMemoryTest {
         draft.backgroundFormat = CanvasBackgroundFormat.BLANK
         val restored = AppearancePreferences.restore(preferences.toJson(), draft, draft)
         val next = restored.newPage(draft)
-        assertEquals(CanvasBackgroundFormat.RULE_TWO_COLUMN_NARROW, next.backgroundFormat)
+        assertEquals(CanvasBackgroundFormat.BLANK, next.backgroundFormat)
         assertEquals(CanvasBackgroundFormat.DOTS_WIDE, template.backgroundFormat)
         assertEquals(PaperSize.A4, next.paperSize)
         assertEquals(PageColor.BLUE, next.pageColor)
@@ -47,10 +47,10 @@ class PreferenceMemoryTest {
             paper=ExportPaper.A3, landscape=true, marginMm=12f, trimTrailingBlank=false,
             pageRange="2-3", printing=true, invertedImageIds=setOf("old-image"), hideBackgroundFormat=true)
         val restored = PrintPreferences.restore(PrintPreferences.save(options))
-        assertEquals(options.copy(format=ExportFormat.PDF, invertedImageIds=null), restored)
-        assertEquals(ExportOptions(printing=true), PrintPreferences.restore(null))
-        assertEquals(ExportOptions(printing=true), PrintPreferences.restore("damaged"))
-        assertEquals(ExportOptions(printing=true), PrintPreferences.restore("{\"paper\":\"FUTURE\",\"scope\":\"FUTURE\",\"marginMm\":-8}"))
+        assertEquals(options.copy(format=ExportFormat.PDF, marginMm=0f, invertedImageIds=null), restored)
+        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore(null))
+        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore("damaged"))
+        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore("{\"paper\":\"FUTURE\",\"scope\":\"FUTURE\",\"marginMm\":-8}"))
         assertFalse(ExportOptions().hideBackgroundFormat)
     }
 }

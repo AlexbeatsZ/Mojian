@@ -117,3 +117,10 @@ every later save was refused and the strokes stayed only in memory; the refusal 
 
 Second failure (2026-11-29, tablet 0.8.1): a new page was opened before its first stroke, the library then wrote the
 blank `作业 7.mojian`, the move was skipped because no staged file existed, and every save was refused.
+
+## Inline page title (2026-12-06)
+
+Clicking the visible page title opens a single-line native text field at the title's document position. Enter or
+leaving the field commits through the same page rename/folder store path as navigation rename; blank input retains
+the previous title. Windows Escape cancels. The file name remains the sole canonical title, assets keep page IDs,
+and conflict-review pages cannot rename. The editor is display-only chrome and does not add a second text object.

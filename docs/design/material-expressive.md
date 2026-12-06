@@ -27,7 +27,8 @@ the older two-pane workspace specification where explicitly changed below.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
-  navigation, permanent tool captions, breadcrumb card or floating zoom card in the editor.
+  navigation, permanent tool captions, breadcrumb card in the editor. The 2026-12-06 user request explicitly adds a compact bottom-center
+  floating zoom strip (minus/value/plus/lock), available in normal and full-page mode.
   Keep file/page names, top-level category tabs and functional values such as font/zoom.
   All Start/Insert/Draw/View command ribbons are icon-first with tooltips/accessibility names.
   Parameter labels belong in the selected tool's second-click flyout.

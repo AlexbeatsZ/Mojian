@@ -238,6 +238,7 @@ public partial class NoteCanvas : UserControl
 
     public event EventHandler? DocumentChanged;
     public event EventHandler? ViewportChanged;
+    public event EventHandler? ViewportInteraction;
     public event EventHandler? PageMetadataChanged;
     public event EventHandler<PageObjectEventArgs>? ObjectContextRequested;
 
@@ -315,6 +316,7 @@ public partial class NoteCanvas : UserControl
         else canvas._viewport.Reset();
         canvas._importedPaperBounds = ImportedPagePresentation.PaperBounds(canvas.Appearance, canvas.Document);
         canvas.RebuildTextEditors();
+        canvas.UpdateTitlePosition();
         canvas.InvalidateVisual();
     }
 
@@ -323,6 +325,7 @@ public partial class NoteCanvas : UserControl
         var canvas = (NoteCanvas)source;
         canvas._importedPaperBounds = ImportedPagePresentation.PaperBounds(canvas.Appearance, canvas.Document);
         canvas.UpdateTextEditorAppearance();
+        canvas.UpdateTitlePosition();
         canvas.InvalidateVisual();
     }
 
@@ -823,6 +826,7 @@ public partial class NoteCanvas : UserControl
         if (editor != null)
         {
             ApplyTextItemStyle(editor, item);
+            PrepareMarkdownPreview(item);
             PositionEditor(editor, item);
         }
         MarkChanged(immediate: true);
@@ -972,6 +976,7 @@ public partial class NoteCanvas : UserControl
     {
         base.OnMouseDown(e);
         if (Document == null) return;
+        if (e.ChangedButton == MouseButton.Left && e.OriginalSource is not TextBox && TryEditTitleAt(e.GetPosition(this))) { e.Handled = true; return; }
         var promotedByStylus = IsPhysicalStylus(e.StylusDevice);
         if (e.ChangedButton == MouseButton.Middle)
         {
@@ -1180,6 +1185,7 @@ public partial class NoteCanvas : UserControl
     private void HandleStylusDown(object sender, StylusDownEventArgs e)
     {
         if (Document == null || e.StylusDevice.TabletDevice.Type == TabletDeviceType.Touch) return;
+        if (TryEditTitleAt(e.GetPosition(this))) { e.Handled = true; return; }
         _stylusInRange = true;
         var points = e.GetStylusPoints(this);
         var point = points.Count > 0 ? points[^1] : default;
@@ -1405,6 +1411,7 @@ public partial class NoteCanvas : UserControl
     protected override void OnManipulationStarting(ManipulationStartingEventArgs e)
     {
         base.OnManipulationStarting(e);
+        ViewportInteraction?.Invoke(this, EventArgs.Empty);
         e.ManipulationContainer = this;
         e.Mode = ManipulationModes.Translate | ManipulationModes.Scale;
         e.Handled = true;
@@ -1422,6 +1429,7 @@ public partial class NoteCanvas : UserControl
         }
         if (_activeTouchDevices.Count != 1) return;
         var touchPoint = e.GetTouchPoint(this).Position;
+        if (e.OriginalSource is not TextBox && TryEditTitleAt(touchPoint)) { e.Handled = true; return; }
         if (NavigationOnly)
         {
             BeginReadingPan(touchPoint, isStylus: false);
@@ -2528,7 +2536,7 @@ public partial class NoteCanvas : UserControl
         if (Document == null || _lasso.Count < 3) { _lasso.Clear(); return; }
         _selectedStrokes.AddRange(Document.Strokes.Where(stroke => PageScene.IsVisible(Document, stroke.LayerId) && (!string.IsNullOrEmpty(stroke.VectorPath) ? SelectionGeometry.PolygonContainsRect(_lasso, stroke.Bounds) : stroke.Points.Count > 0 && stroke.Points.All(point => SelectionGeometry.PointInPolygonOrBoundary(point.ToPoint(), _lasso)))));
         _selectedTags.AddRange(Document.Tags.Where(tag => SelectionGeometry.PolygonContainsRect(_lasso, new Rect(tag.DocumentX - 12, tag.DocumentY - 12, 24, 24))));
-        _selectedTextItems.AddRange(Document.TextItems.Where(text => PageScene.IsVisible(Document, text.LayerId) && SelectionGeometry.PolygonContainsRect(_lasso, new Rect(text.X, text.Y, text.Width, text.Height))));
+        _selectedTextItems.AddRange(Document.TextItems.Where(text => PageScene.IsVisible(Document, text.LayerId) && SelectionGeometry.PolygonContainsRect(_lasso, new Rect(text.X, text.Y, text.Width, text.DisplayHeight))));
         _selectedObjects.AddRange(Document.Objects.Where(item => PageScene.IsVisible(Document, item.LayerId) && !item.IsPageBackground && SelectionGeometry.PolygonContainsRect(_lasso, new Rect(item.X, item.Y, item.Width, item.Height))));
         _lasso.Clear();
         RecomputeSelectionBounds();
@@ -2728,7 +2736,7 @@ public partial class NoteCanvas : UserControl
         foreach (var text in _selectedTextItems)
         {
             if (!SelectionGeometry.HasVisibleText(text.Text)) continue;
-            var rect = new Rect(text.X, text.Y, text.Width, text.Height);
+            var rect = new Rect(text.X, text.Y, text.Width, text.DisplayHeight);
             bounds = bounds.IsEmpty ? rect : Rect.Union(bounds, rect);
         }
         foreach (var item in _selectedObjects)
@@ -2898,6 +2906,7 @@ public partial class NoteCanvas : UserControl
             CaretBrush = Appearance.Theme == PageTheme.Dark ? Brushes.White : Brushes.Black,
         };
         ApplyTextItemStyle(editor, item);
+        PrepareMarkdownPreview(item);
         editor.GotKeyboardFocus += (_, _) => { editor.Opacity = 1; RememberPasteAnchor(editor, item); InvalidateVisual(); };
         editor.SelectionChanged += (_, _) => RememberPasteAnchor(editor, item);
         editor.TextChanged += (_, _) =>
@@ -2912,13 +2921,16 @@ public partial class NoteCanvas : UserControl
                 _temporaryTextCommitted = true;
             }
             item.Text = editor.Text;
+            item.RenderedHeight = 0;
             item.Height = (float)Math.Max(32, editor.ActualHeight);
             if (_selectedTextItems.Contains(item)) RecomputeSelectionBounds();
             MarkChanged();
         };
         editor.LostKeyboardFocus += (_, _) =>
         {
-            if (Document?.Layers.Count > 0) { editor.Opacity = 0; InvalidateVisual(); }
+            PrepareMarkdownPreview(item);
+            if (Document?.Layers.Count > 0 || MarkdownTextRenderer.Supports(item.Text)) editor.Opacity = 0;
+            InvalidateVisual();
             editor.IsHitTestVisible = false;
             if (ReferenceEquals(_temporaryTextItem, item))
             {
@@ -2959,7 +2971,7 @@ public partial class NoteCanvas : UserControl
             editor.IsReadOnly = false;
             editor.IsHitTestVisible = editor.IsKeyboardFocusWithin;
             editor.Cursor = Cursors.IBeam;
-            editor.Opacity = Document?.Layers.Count > 0 && !editor.IsKeyboardFocusWithin && !ReferenceEquals(editor, _temporaryTextEditor) ? 0 : 1;
+            editor.Opacity = (Document?.Layers.Count > 0 || editor.Tag is TextItem value && MarkdownTextRenderer.Supports(value.Text)) && !editor.IsKeyboardFocusWithin && !ReferenceEquals(editor, _temporaryTextEditor) ? 0 : 1;
         }
     }
 
@@ -2971,12 +2983,61 @@ public partial class NoteCanvas : UserControl
             {
                 editor.Foreground = TextItemBrush(item, Appearance.Theme == PageTheme.Dark, false);
                 editor.Background = ParseBrush(item.BackgroundHex, Brushes.Transparent);
+                if (!editor.IsKeyboardFocusWithin) PrepareMarkdownPreview(item);
             }
         }
     }
 
+    public event Action<PageDocument, string>? TitleEdited;
+    private PageDocument? _titleEditingDocument;
+    private bool TryEditTitleAt(Point viewPoint)
+    {
+        if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return false;
+        var point = _viewport.ViewToDocument(viewPoint.X, viewPoint.Y);
+        if (!new Rect(54, 40, 340, 36).Contains(point)) return false;
+        BeginTitleEditing();
+        return true;
+    }
+    private void OnTitleHit(object sender, MouseButtonEventArgs e)
+    {
+        BeginTitleEditing();
+        e.Handled = true;
+    }
+    private void BeginTitleEditing()
+    {
+        if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return;
+        _titleEditingDocument = Document;
+        TitleEditor.Text = PageTitle;
+        TitleEditor.Visibility = Visibility.Visible;
+        TitleEditor.Focus(); TitleEditor.SelectAll();
+    }
+    private void OnTitleKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { _titleEditingDocument = null; TitleEditor.Visibility = Visibility.Collapsed; Focus(); e.Handled = true; }
+        else if (e.Key == Key.Enter) { CommitTitle(); Focus(); e.Handled = true; }
+    }
+    private void OnTitleLostFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitTitle();
+    private void CommitTitle()
+    {
+        var document = _titleEditingDocument;
+        _titleEditingDocument = null;
+        TitleEditor.Visibility = Visibility.Collapsed;
+        var title = TitleEditor.Text.Trim();
+        if (document != null && title.Length > 0 && title != PageTitle) TitleEdited?.Invoke(document, title);
+    }
+    private void UpdateTitlePosition()
+    {
+        if (TitleHit == null) return;
+        var point = _viewport.DocumentToView(54, 40);
+        Canvas.SetLeft(TitleHit, point.X); Canvas.SetTop(TitleHit, point.Y);
+        if (TitleHit.RenderTransform is not ScaleTransform transform || transform.ScaleX != _viewport.Scale || transform.ScaleY != _viewport.Scale)
+            TitleHit.RenderTransform = new ScaleTransform(_viewport.Scale, _viewport.Scale);
+        TitleHit.Visibility = Document != null && Appearance.ShowTitle ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdateTextEditorPositions()
     {
+        UpdateTitlePosition();
         foreach (TextBox editor in EditorLayer.Children)
         {
             if (editor.Tag is TextItem item) PositionEditor(editor, item);
@@ -3064,6 +3125,9 @@ public partial class NoteCanvas : UserControl
                     case CanvasTag tag: SceneLayer.DrawPart(tag, context => DrawTags(context, false, [tag])); break;
                 }
             }
+            if (Document.Layers.Count == 0)
+                foreach (var text in Document.TextItems.Where(item => MarkdownTextRenderer.Supports(item.Text)))
+                    SceneLayer.DrawPart(text, context => DrawTextItems(context, false, [text]));
             if (_moveCopyVisible && _moveOriginalDrawing != null) SceneLayer.DrawPart(_moveSceneKey, _moveOriginalDrawing);
             SceneLayer.EndScene();
         }
@@ -3456,6 +3520,19 @@ public partial class NoteCanvas : UserControl
         }
     }
 
+    private async void PrepareMarkdownPreview(TextItem item)
+    {
+        if (!MarkdownTextRenderer.Supports(item.Text)) return;
+        var source = item.Text;
+        try {
+            var preview = await MarkdownTextRenderer.Render(source, item.Width, item.FontSize, Appearance.Theme == PageTheme.Dark);
+            if (item.Text == source) item.RenderedHeight = (float)(preview?.Height ?? 0);
+            if (Document?.TextItems.Contains(item) == true && item.Text == source) {
+                UpdateTextEditorInteraction(); SceneLayer.InvalidateVisual(); InvalidateVisual();
+            }
+        } catch (Exception error) { Debug.WriteLine($"Markdown preview: {error.Message}"); }
+    }
+
     private void DrawTextItems(DrawingContext dc, bool lightExport, IEnumerable<TextItem>? items = null)
     {
         if (Document == null) return;
@@ -3465,6 +3542,12 @@ public partial class NoteCanvas : UserControl
             if (!lightExport && _outputAppearance == null && EditorLayer.Children.OfType<TextBox>().Any(editor => ReferenceEquals(editor.Tag, item) && editor.IsKeyboardFocusWithin)) continue;
             var background = ParseBrush(item.BackgroundHex, Brushes.Transparent);
             if (background != Brushes.Transparent) dc.DrawRectangle(background, null, new Rect(item.X, item.Y, item.Width, item.Height));
+            var preview = MarkdownTextRenderer.Cached(item.Text ?? string.Empty, item.Width, item.FontSize,
+                !lightExport && _outputAppearance?.Printing != true && Appearance.Theme == PageTheme.Dark);
+            if (preview != null) {
+                dc.DrawImage(preview.Bitmap, new Rect(item.X, item.Y, preview.Width, preview.Height));
+                continue;
+            }
             var formatted = new FormattedText(item.Text ?? string.Empty, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                 new Typeface(new FontFamily(item.FontFamily), item.Italic ? FontStyles.Italic : FontStyles.Normal, item.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal),
                 item.FontSize * (item.Subscript ? 0.8 : 1), TextItemBrush(item, Appearance.Theme == PageTheme.Dark, lightExport), VisualTreeHelper.GetDpi(this).PixelsPerDip)
@@ -3700,14 +3783,14 @@ public partial class NoteCanvas : UserControl
         {
             if (item is StrokeRecord stroke && StrokeHitsCircle(stroke, point, radius)) return stroke;
             if (item is PageObject obj && !obj.IsPageBackground && new Rect(obj.X, obj.Y, obj.Width, obj.Height).Contains(point)) return obj;
-            if (item is TextItem text && new Rect(text.X, text.Y, text.Width, text.Height).Contains(point)) return text;
+            if (item is TextItem text && new Rect(text.X, text.Y, text.Width, text.DisplayHeight).Contains(point)) return text;
         }
         return null;
     }
 
     private TextBox? EditorAt(Point viewPoint) =>
         EditorLayer.Children.OfType<TextBox>().LastOrDefault(editor =>
-            editor.Tag is TextItem item && new Rect(item.X, item.Y, item.Width, item.Height)
+            editor.Tag is TextItem item && new Rect(item.X, item.Y, item.Width, item.DisplayHeight)
                 .Contains(_viewport.ViewToDocument(viewPoint.X, viewPoint.Y)));
 
     private bool HitSelectedContent(Point viewPoint)
@@ -3749,7 +3832,7 @@ public partial class NoteCanvas : UserControl
             : new Rect(0, 0, Appearance.InfiniteWidth, Appearance.InfiniteHeight);
         if (Document == null) return extent;
         foreach (var stroke in Document.Strokes) if (!stroke.Bounds.IsEmpty) extent = Rect.Union(extent, stroke.Bounds);
-        foreach (var text in Document.TextItems) extent = Rect.Union(extent, new Rect(text.X, text.Y, text.Width, text.Height));
+        foreach (var text in Document.TextItems) extent = Rect.Union(extent, new Rect(text.X, text.Y, text.Width, text.DisplayHeight));
         foreach (var item in Document.Objects) extent = Rect.Union(extent, new Rect(item.X, item.Y, item.Width, item.Height));
         extent.Inflate(24, 24);
         return extent;
@@ -3774,7 +3857,7 @@ public partial class NoteCanvas : UserControl
         var bottom = 0d;
         foreach (var stroke in Document.Strokes) if (!stroke.Bounds.IsEmpty) bottom = Math.Max(bottom, stroke.Bounds.Bottom);
         foreach (var tag in Document.Tags) bottom = Math.Max(bottom, tag.DocumentY + 18 * tag.Scale);
-        foreach (var text in Document.TextItems) bottom = Math.Max(bottom, text.Y + text.Height);
+        foreach (var text in Document.TextItems) bottom = Math.Max(bottom, text.Y + text.DisplayHeight);
         foreach (var item in Document.Objects) bottom = Math.Max(bottom, item.Y + item.Height);
         var required = A4PageLayout.RequiredSheetCount(bottom, Appearance.SheetCount, Appearance.Height);
         if (required == Appearance.SheetCount) return false;
