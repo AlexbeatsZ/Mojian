@@ -16,8 +16,9 @@
   keep uploading. Partial publication still requires complete recovery. Android creation saves the old
   page off-main and publishes its folder entry before binding. Device preferences remain local.
   Android356 JVM/0fail/1skip, lint/Release/testAPK and emulator6 native checks pass. Windows343
-  non-HandPan tests and final7 targeted pass; sync43 native scenarios pass. Receipts:December log. Tablet liuqin upgraded in place from0.8.2 to0.9.1 with signer, first-install record,
-  workspace/selection/template prefs preserved; process starts. Tablet bedtime doze prevents physical
+  non-HandPan tests and final7 targeted pass; sync43 native scenarios pass. Final CI47679198095
+  passes all three platforms; v0.9.1 EXE/APK are published. Tablet liuqin upgraded in place from0.8.2
+  to0.9.1 with signer, first-install record and workspace/selection/template prefs preserved; process starts. Tablet bedtime doze prevents physical
   input/foreground-sync acceptance; do not disable its sleep settings. OMEN/K70 live installs unchanged.
   Read native-sync.md, settings-memory.md, document-history.md and insert-and-export.md before edits.
 
