@@ -137,12 +137,14 @@ public class PreferenceMemoryUiTests
                 Capture(window, "default-background.png");
                 model.SelectBackstageTabCommand.Execute("Print");
                 var panel = (ExportPanel)backstage.FindName("PrintSettings");
+                Assert.True(panel.Options.HideBackgroundFormat);
+                Assert.True(((CheckBox)panel.FindName("HideFormatCheck")).IsChecked);
                 ((ListBox)panel.FindName("ScopeList")).SelectedIndex = 2;
                 ((ListBox)panel.FindName("PaperList")).SelectedIndex = 2;
                 ((ListBox)panel.FindName("OrientationList")).SelectedIndex = 1;
                 ((ListBox)panel.FindName("MarginList")).SelectedIndex = 3;
                 ((CheckBox)panel.FindName("TrimCheck")).IsChecked = false;
-                ((CheckBox)panel.FindName("HideFormatCheck")).IsChecked = true;
+                ((CheckBox)panel.FindName("HideFormatCheck")).IsChecked = false;
                 ((TextBox)panel.FindName("RangeText")).Text = "1";
                 var expected = PrintPreferences.From(panel.Options);
                 window.Close();

@@ -26,7 +26,8 @@ class VectorPdfExportIntegrationTest {
             }
             val shown = render(OutputAppearance())
             val patterned = render(OutputAppearance(printing = true))
-            val hidden = render(OutputAppearance(printing = true, hideBackgroundFormat = true))
+            val defaults = PrintPreferences.restore(null)
+            val hidden = render(OutputAppearance(printing = defaults.printing, hideBackgroundFormat = defaults.hideBackgroundFormat))
             val ignored = render(OutputAppearance(hideBackgroundFormat = true))
             try {
                 assertEquals(PageColor.WHITE.darkArgb, shown.getPixel(10, 10))

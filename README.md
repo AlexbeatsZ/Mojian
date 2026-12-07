@@ -57,7 +57,7 @@ Windows/Android 使用同步服务时：**先创建专用本地副本，不能�
 
 请先检查 [GitHub Releases](https://github.com/AlexbeatsZ/Mojian/releases) **实际提供**的平台资产；不同平台发布节奏不同。
 
-- **Windows**：使用发布的 `Mojian.exe`（自包含单文件版本时不需要另装 .NET Runtime）；首次使用按应用向导选择工作区。
+- **Windows**：使用发布的 `Mojian.exe`（自包含单文件版本时不需要另装 .NET Runtime）。用 `powershell -NoProfile -File tools/install-windows.ps1 -SourceExecutable <Mojian.exe路径>` 安装到 `%LOCALAPPDATA%\Programs\Mojian`，开始菜单“程序”中可搜索“墨笺 Mojian”；不创建桌面入口。首次使用按应用向导选择工作区。
 - **Android**：安装相应的 APK；Debug 包与正式包的 application ID 不同。进入应用后通过 Android 系统文件选择器指定本地文件夹；不要卸载已有含私人笔记的包来做测试。
 - **macOS**：当前独立开发分支可从源码生成 `Mojian.app`；现有构建为 ad-hoc 签名、未公证，不应描述为已完成的通用商店发行版。
 - **iOS / iPadOS**：目前通过 Xcode 在模拟器或配置开发者签名的设备运行；模拟器包和未签名 device build **不是可直接安装的 IPA**。

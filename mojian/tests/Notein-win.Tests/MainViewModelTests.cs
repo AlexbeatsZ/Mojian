@@ -570,6 +570,26 @@ public class MainViewModelTests
         Assert.True(restored.Printing);
     }
 
+    [Fact]
+    public void LegacyPrintGuidesMigrateAndExplicitOptInSurvivesRestart()
+    {
+        using var temp = new TemporaryDirectory();
+        var root = Path.Combine(temp.Path, "workspace");
+        var preferences = new PreferencesStore(Path.Combine(temp.Path, "preferences.json"));
+        preferences.Save(new AppPreferences { LastPrintOptions = new PrintPreferences(
+            Scope: ExportScope.Notebook, Paper: ExportPaper.A3, Landscape: true,
+            PageRange: "2-3", HideBackgroundFormat: false) });
+        var model = new MainViewModel(root, preferences);
+        var migrated = model.LastPrintOptions;
+        Assert.True(migrated.HideBackgroundFormat);
+        Assert.Equal(ExportScope.Notebook, migrated.Scope);
+        Assert.Equal(ExportPaper.A3, migrated.Paper);
+        Assert.True(migrated.Landscape);
+        Assert.Equal("2-3", migrated.PageRange);
+        model.RememberPrintOptions(migrated with { HideBackgroundFormat = false });
+        Assert.False(new MainViewModel(root, preferences).LastPrintOptions.HideBackgroundFormat);
+    }
+
     private sealed class TemporaryDirectory : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), ".agents", "mojian-win-tests", Guid.NewGuid().ToString("N"));

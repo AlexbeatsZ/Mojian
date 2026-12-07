@@ -83,7 +83,9 @@ public class OutputAppearanceTests
                 Assert.True(canvas.Document!.Objects.Single().ViewInverted);
                 canvas.Appearance.Background = CanvasBackgroundFormat.GridStandard;
                 var pattern = Raster(canvas.RenderLayerDrawing(CanvasRenderLayer.Background, area, new OutputAppearance(true)));
-                var hidden = Raster(canvas.RenderLayerDrawing(CanvasRenderLayer.Background, area, new OutputAppearance(true, HideBackgroundFormat: true)));
+                var defaults = new PrintPreferences().Restore();
+                var hidden = Raster(canvas.RenderLayerDrawing(CanvasRenderLayer.Background, area,
+                    new OutputAppearance(defaults.Printing, HideBackgroundFormat: defaults.HideBackgroundFormat)));
                 Assert.NotEqual(Pixel(pattern,32,40), Pixel(hidden,32,40));
                 Assert.Equal(Colors.White, Pixel(hidden,32,40));
                 Assert.Equal(CanvasBackgroundFormat.GridStandard, canvas.Appearance.Background);

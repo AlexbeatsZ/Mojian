@@ -48,9 +48,23 @@ class PreferenceMemoryTest {
             pageRange="2-3", printing=true, invertedImageIds=setOf("old-image"), hideBackgroundFormat=true)
         val restored = PrintPreferences.restore(PrintPreferences.save(options))
         assertEquals(options.copy(format=ExportFormat.PDF, marginMm=0f, invertedImageIds=null), restored)
-        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore(null))
-        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore("damaged"))
-        assertEquals(ExportOptions(printing=true, marginMm=0f), PrintPreferences.restore("{\"paper\":\"FUTURE\",\"scope\":\"FUTURE\",\"marginMm\":-8}"))
+        val defaults = ExportOptions(printing=true, marginMm=0f, hideBackgroundFormat=true)
+        assertEquals(defaults, PrintPreferences.restore(null))
+        assertEquals(defaults, PrintPreferences.restore("damaged"))
+        assertEquals(defaults, PrintPreferences.restore("{\"paper\":\"FUTURE\",\"scope\":\"FUTURE\",\"marginMm\":-8}"))
         assertFalse(ExportOptions().hideBackgroundFormat)
+    }
+
+    @Test fun legacyPrintGuidesMigrateWithoutLosingOtherChoicesAndExplicitOptInSurvivesRestart() {
+        val legacy = """{"scope":"NOTEBOOK","paper":"A3","landscape":true,"pageRange":"2-3","hideBackgroundFormat":false}"""
+        val migrated = PrintPreferences.restore(legacy)
+        assertTrue(migrated.hideBackgroundFormat)
+        assertEquals(ExportScope.NOTEBOOK, migrated.scope)
+        assertEquals(ExportPaper.A3, migrated.paper)
+        assertTrue(migrated.landscape)
+        assertEquals("2-3", migrated.pageRange)
+        val explicit = migrated.copy(hideBackgroundFormat=false)
+        assertEquals(explicit, PrintPreferences.restore(PrintPreferences.save(explicit)))
+        assertTrue(PrintPreferences.restore("{\"backgroundFormatPolicyVersion\":1}").hideBackgroundFormat)
     }
 }

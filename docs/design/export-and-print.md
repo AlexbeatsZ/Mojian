@@ -174,8 +174,11 @@ Ordinary export preserves the displayed page appearance. Dark-page printing make
 paper white and white/logical-white writing black, preserving intentional colors and colored paper. The print panel lists
 images from dark pages and lets the user toggle inversion relative to display; currently inverted
 images are checked by default. The color explanation and image controls are hidden when the scope
-contains only light pages. `隐藏背景格式` is a print-only option available in either theme; it omits
-rules/grid/dots without changing saved settings. It is off by default.
+contains only light pages. `不打印参考线` is a print-only option available in either theme and is on by default.
+Rules/grid/dots are writing guides, so the default print scene omits them without changing the
+saved page or its live display. This does not remove authored ink/text, inserted images or source
+PDF pages. An explicit opt-in to print guides is remembered; legacy preferences migrate once to
+the new default. Ordinary visual export keeps its existing displayed appearance.
 
 Windows prints a vector `FixedDocument`; PDF writes the same native `DrawingGroup` scenes with
 per-sheet clipping/transforms and valid OCGs. Android snapshots each logical page into independent

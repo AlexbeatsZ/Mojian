@@ -9,10 +9,12 @@ object PrintPreferences {
         put("landscape", options.landscape); put("marginMm", 0)
         put("trimTrailingBlank", options.trimTrailingBlank); put("pageRange", options.pageRange)
         put("hideBackgroundFormat", options.hideBackgroundFormat)
+        put("backgroundFormatPolicyVersion", 1)
     }.toString()
 
     fun restore(json: String?): ExportOptions {
-        val saved = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return ExportOptions(printing = true, marginMm = 0f)
+        val saved = runCatching { JSONObject(json.orEmpty()) }.getOrNull()
+            ?: return ExportOptions(printing = true, marginMm = 0f, hideBackgroundFormat = true)
         return ExportOptions(
             scope = runCatching { ExportScope.valueOf(saved.optString("scope")) }.getOrDefault(ExportScope.PAGE),
             paper = runCatching { ExportPaper.valueOf(saved.optString("paper")) }.getOrDefault(ExportPaper.AUTO),
@@ -20,6 +22,7 @@ object PrintPreferences {
             marginMm = 0f,
             trimTrailingBlank = saved.optBoolean("trimTrailingBlank", true),
             pageRange = saved.optString("pageRange", ""), printing = true,
-            hideBackgroundFormat = saved.optBoolean("hideBackgroundFormat", false))
+            hideBackgroundFormat = saved.optInt("backgroundFormatPolicyVersion", 0) < 1 ||
+                saved.optBoolean("hideBackgroundFormat", true))
     }
 }

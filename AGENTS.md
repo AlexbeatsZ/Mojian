@@ -9,6 +9,14 @@
 
 # Current State
 
+- **2026-12-06 0.9.2/code55**: Windows/Android default to omitting writing guides (rules/grid/dots)
+  when printing; old print preferences migrate once, later explicit choices persist. OMEN was still
+  using 0.8.1 from the checkout: 0.9.2 is now installed at
+  `%LOCALAPPDATA%/Programs/Mojian/Mojian.exe` with `墨笺 Mojian.lnk` in Start Menu Programs only.
+  Keep future updates at this installed path; use `tools/install-windows.ps1`. Notes/settings remain
+  under their existing paths. Windows50 targeted regressions and Android357/0fail/1skip plus
+  Release/lint/native-test APK compilation pass. Release/cleanup receipts are in the December log.
+
 - **2026-12-06 editor 0.9.1/code54**: Android/Windows remember the complete last successful page
   template, inline title rename, additive25-point zoom and a transient canvas zoom/lock strip, zero-margin
   printing, and offline Markdown/KaTeX+mhchem/Mermaid text previews (native source while focused).
@@ -19,7 +27,7 @@
   non-HandPan tests and final7 targeted pass; sync43 native scenarios pass. Final CI47679198095
   passes all three platforms; v0.9.1 EXE/APK are published. Tablet liuqin upgraded in place from0.8.2
   to0.9.1 with signer, first-install record and workspace/selection/template prefs preserved; process starts. Tablet bedtime doze prevents physical
-  input/foreground-sync acceptance; do not disable its sleep settings. OMEN/K70 live installs unchanged.
+  input/foreground-sync acceptance; do not disable its sleep settings. K70 live install unchanged.
   Read native-sync.md, settings-memory.md, document-history.md and insert-and-export.md before edits.
 
 - Material0.9.0 baseline is integrated on master: compact34/50/196 editor, official Android

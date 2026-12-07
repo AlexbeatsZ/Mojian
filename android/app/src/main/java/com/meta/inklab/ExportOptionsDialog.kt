@@ -133,7 +133,7 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
             choices(layout,margins.map { "${it.toInt()} mm" },{ margins.indexOf(options.marginMm) },{ options=options.copy(marginMm=margins[it]) },true)
         }
         layout.addView(CheckBox(context).apply { text="省略 A4 末尾空白页"; isChecked=options.trimTrailingBlank; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(trimTrailingBlank=checked); refresh() } })
-        if(printing) layout.addView(CheckBox(context).apply { text="隐藏背景格式（横线、网格、点阵）"; isChecked=options.hideBackgroundFormat; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(hideBackgroundFormat=checked); refresh() } })
+        if(printing) layout.addView(CheckBox(context).apply { text="不打印参考线（横线、网格、点阵）"; isChecked=options.hideBackgroundFormat; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(hideBackgroundFormat=checked); refresh() } })
         layout.addView(text("输出页码（留空为全部，例如 1-3,5）",12f))
         layout.addView(EditText(context).apply { setSingleLine(); setText(options.pageRange); setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(38,38,38)); addTextChangedListener(object: android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}

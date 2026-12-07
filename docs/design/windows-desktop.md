@@ -290,3 +290,12 @@ candidate copies. Reusable package caches and user workspace data are outside th
   and working rotation submenu without the platform-white icon gutter. The lasso remained Rectangle
   after restart. The acceptance workspace was removed and the application preference was restored to
   the user's original `%LOCALAPPDATA%\Mojian\Workspace`.
+
+## Current-user installation (2026-12-06)
+
+Run `tools/install-windows.ps1 -SourceExecutable <published Mojian.exe>` after confirming that
+Mojian is closed normally. The installed executable is `%LOCALAPPDATA%\Programs\Mojian\Mojian.exe`;
+the current user's Start Menu Programs contains `墨笺 Mojian.lnk` for search. No desktop shortcut is
+created. Build/publish directories are delivery staging, not installed application locations.
+Preferences, workspace and native-sync data remain at their existing paths. Only an explicitly
+supplied obsolete Mojian executable may be removed with `-PreviousExecutable`.
