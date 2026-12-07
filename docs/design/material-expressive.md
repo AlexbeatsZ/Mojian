@@ -154,6 +154,24 @@ Release retains the production signer/identity and both clients retain the produ
 workspace/input/storage design documents instead of copying another project's implementation.
 Native physical pen and actual system-palette acceptance remain separate from compilation.
 
+## Proposed file panel: single-level drill-down (2026-12-07, not implemented)
+
+User-discussed idea, recorded for a later preview; the accepted multi-level tree stays in force until
+the user approves a preview. It follows the compact form of M3's list-detail layout (one pane at a
+time, like a phone file manager), so it is within the design system.
+
+- One panel of the same width (about 196 px/dp) inside the existing 32 px/dp rail layout; no second pane.
+- The panel lists only the current folder: subfolders (trailing `›`) and pages mixed in manual order.
+  Tapping a folder replaces the list with that folder; tapping a page opens it.
+- A small title bar: back arrow plus the current folder name; at the library root, no back arrow.
+  Clickable breadcrumb segments are allowed by M3 but not the default: the user has few levels and
+  small segments invite mis-taps on phones.
+- Remember each folder's last scroll position, so returning to a parent lands where the user left it.
+- Entering/leaving a folder uses M3 shared-axis X motion (forward slides in from the right).
+- New folder/page are created in the folder being shown. Trade-offs to show in the preview: no
+  whole-library overview, more taps across folders, and cross-folder moves via a "move to" menu
+  instead of tree drag-and-drop.
+
 ## MD3 review (2026-12-07)
 
 Gaps found against Material 3 / M3 Expressive; items in brackets conflict with an explicit user
