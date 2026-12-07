@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using Notein_win.Services;
 using Notein_win.ViewModels;
 
@@ -114,6 +115,25 @@ public class WorkspaceDeletionTransactionTests
         new WorkspaceStore(temp.Path).LoadLibrary();
 
         Assert.Equal(original, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void V2DeletionWithoutCommitMarkIsNeverRestoredIntoFolderLibrary()
+    {
+        using var temp = new TemporaryDirectory();
+        new WorkspaceStore(temp.Path).LoadLibrary();
+        // Deletions made by v2 clients have no commit mark; OMEN 0.9.2 resurrected them as a "notebooks" folder.
+        var staged = Path.Combine(temp.Path, ".mojian-deletions.previous", "old");
+        const string relative = "notebooks/notebook-old/pages/page-old.json";
+        Directory.CreateDirectory(Path.Combine(staged, "files", "notebooks", "notebook-old", "pages"));
+        File.WriteAllText(Path.Combine(staged, "files", relative), "{}");
+        File.WriteAllText(Path.Combine(staged, "manifest.json"), JsonSerializer.Serialize(new[] { relative.Replace('/', Path.DirectorySeparatorChar) }));
+
+        var library = new WorkspaceStore(temp.Path).LoadLibrary();
+
+        Assert.False(Directory.Exists(Path.Combine(temp.Path, "notebooks")));
+        Assert.DoesNotContain(library.Notebooks, notebook => notebook.Title == "notebooks");
+        Assert.True(File.Exists(Path.Combine(staged, "files", relative)));
     }
 
     [Fact]

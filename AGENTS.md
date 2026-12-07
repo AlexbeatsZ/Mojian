@@ -9,6 +9,13 @@
 
 # Current State
 
+- **2026-12-07 0.9.3/code56**: file-tree toggle back in a 32 px/dp workspace rail, no tree scroll bar,
+  full-page tools reuse ribbon icons/tints. Windows sync fix: deletion recovery never restores v2
+  paths; v2-only conflicts/deferred receipts are dropped after retirement (native-sync.md "Retired v2
+  records"). OMEN 0.9.2 had resurrected 101 deleted v2 files into `Documents/Mojian/notebooks` and
+  published 50 `.mojian-folder.json` (rev2561); its 11-22 v2 conflict is obsolete (local kept as
+  `Chemistry/未归档页面/冲突副本 20261122 26c2577c.mojian`). MD3 gap list: material-expressive.md.
+
 - **2026-12-06 0.9.2/code55**: Windows/Android default to omitting writing guides (rules/grid/dots)
   when printing; old print preferences migrate once, later explicit choices persist. OMEN was still
   using 0.8.1 from the checkout: 0.9.2 is now installed at

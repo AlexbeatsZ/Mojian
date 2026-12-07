@@ -182,6 +182,7 @@ public record FullPageToolDescriptor(
     string Id,
     string Label,
     string IconKey,
-    string TintHex = "#F4F4F4",
+    string? TintHex = null,
     bool PreserveColors = false,
-    bool IsSelected = false);
+    bool IsSelected = false,
+    bool UsesTagColor = false);

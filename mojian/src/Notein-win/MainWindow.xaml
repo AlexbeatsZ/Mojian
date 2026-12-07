@@ -178,7 +178,6 @@
                 <Grid Height="34" Background="{DynamicResource RibbonBackground}">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
-                        <ToggleButton Style="{StaticResource CanvasActionToggleButtonStyle}" Width="28" Height="28" ToolTip="显示或隐藏文件栏" IsChecked="{Binding IsSectionPaneOpen}"><Path Data="{StaticResource Fluent_navigation}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></ToggleButton>
                         <Button Content="文件" Style="{StaticResource RibbonFileButtonStyle}" Command="{Binding OpenBackstageCommand}" />
                         <RadioButton Content="开始" Style="{StaticResource RibbonTabButtonStyle}" IsChecked="{Binding IsHomeRibbonVisible, Mode=OneWay}" Command="{Binding SelectRibbonTabCommand}" CommandParameter="{x:Static models:RibbonTab.Home}" />
                         <RadioButton Content="插入" Style="{StaticResource RibbonTabButtonStyle}" IsChecked="{Binding IsInsertRibbonVisible, Mode=OneWay}" Command="{Binding SelectRibbonTabCommand}" CommandParameter="{x:Static models:RibbonTab.Insert}" />
@@ -289,7 +288,12 @@
 
             <Grid x:Name="WorkspaceLayout">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="0" />
+                    <ColumnDefinition>
+                        <ColumnDefinition.Style><Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="32" />
+                            <Style.Triggers><DataTrigger Binding="{Binding IsNormalChromeVisible}" Value="False"><Setter Property="Width" Value="0" /></DataTrigger></Style.Triggers>
+                        </Style></ColumnDefinition.Style>
+                    </ColumnDefinition>
                     <ColumnDefinition>
                         <ColumnDefinition.Style><Style TargetType="ColumnDefinition">
                             <Setter Property="Width" Value="0" />
@@ -303,6 +307,14 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
+                <!-- The file-tree toggle lives in the workspace rail, as before Material (user request 2026-12-07). -->
+                <Border x:Name="NavigationRail" Grid.Column="0" Background="{DynamicResource RailBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0"
+                        Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel Margin="0,6,0,0">
+                        <ToggleButton Style="{StaticResource RailToggleButtonStyle}" ToolTip="显示或隐藏文件栏" AutomationProperties.AutomationId="SectionPaneToggle" IsChecked="{Binding IsSectionPaneOpen}"><Path Data="{StaticResource Fluent_navigation}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Width="20" Height="20" /></ToggleButton>
+                    </StackPanel>
+                </Border>
+
                 <Border x:Name="SectionPane" Grid.Column="1" Grid.ColumnSpan="3" Panel.ZIndex="20" HorizontalAlignment="Left" Width="196" Background="{DynamicResource SectionPaneBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0"
                         Visibility="{Binding IsSectionPaneOpen, Converter={StaticResource BoolToVisibility}}">
                     <DockPanel>
@@ -311,7 +323,7 @@
                             <Button x:Name="AddPageButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建页面" IsEnabled="{Binding CanAddPage}" Click="OnAddPageClick"><Path Data="{StaticResource Fluent_new_page}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" ToolTip="全部折叠" Click="OnCollapseFileTree"><Path Data="{StaticResource Fluent_collapse}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                         </StackPanel>
-                        <ScrollViewer x:Name="SectionScroll" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="SectionScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
                             <StackPanel>
                             <StackPanel x:Name="SyncConflictGroup" Visibility="{Binding HasSyncConflicts, Converter={StaticResource BoolToVisibility}}">
                                 <TextBlock Text="{Binding SyncConflictTitle}" Foreground="#E2C08D" FontSize="12" FontWeight="SemiBold" Margin="15,4,7,4" />
@@ -463,8 +475,8 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <ToggleButton Style="{StaticResource AndroidCommandToggleButtonStyle}" Width="32" Height="32" ToolTip="{Binding Label}" Tag="{Binding Id}" IsChecked="{Binding IsSelected, Mode=OneWay}" PreviewMouseLeftButtonDown="OnToolPresetPreviewMouseLeftButtonDown" Click="OnFullPageToolClick">
-                                        <Grid Width="18" Height="18">
-                                            <Path x:Name="singleColorIcon" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Fill="{DynamicResource TextPrimary}" Stretch="Uniform" />
+                                        <Grid Width="21" Height="21">
+                                            <Path x:Name="singleColorIcon" Data="{Binding IconKey, Converter={StaticResource FluentIcon}}" Style="{StaticResource FullPageToolIconStyle}" />
                                             <Image x:Name="multiColorIcon" Source="{Binding IconKey, Converter={StaticResource FluentDrawingIcon}}" Stretch="Uniform" Visibility="Collapsed" />
                                         </Grid>
                                     </ToggleButton>

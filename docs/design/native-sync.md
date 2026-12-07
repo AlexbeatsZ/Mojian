@@ -302,6 +302,17 @@ deferred file's applied checkpoint.
 
 Server history is bounded independently of current path versions and DR. Android and Windows treat an HTTP404 only for the optional old merge ancestor as an unavailable automatic merge: preserve current local/remote bytes as an explicit conflict and continue unrelated dependency groups. An unavailable current remote target, authentication/transport failure or corrupt local recovery still fails its ordinary protected path. Android uses a dedicated blob-missing exception so ordered address fallback does not consume all routes on a confirmed missing historical digest. Do not treat arbitrary I/O errors as permission to merge without a base.
 
+## Retired v2 records (2026-12-07)
+
+OMEN skipped 0.8.x and first opened the v3 library with 0.9.2. After retirement moved `notebooks/`
+aside, deletion-transaction recovery treated v2-era `.mojian-deletions.previous` folders (written
+before the `committed` mark existed) as interrupted and copied 101 long-deleted v2 files back into
+`notebooks/`. The folder library adopted it as a folder and sync published 50 `.mojian-folder.json`
+descriptors (rev2561). Its 11-22 conflict on a v2 page also stayed active although v2 paths are no
+longer synchronized. Rules: deletion recovery never restores a v2-shaped path; once no v2 layout
+remains, conflict paths and deferred receipts on v2 paths are dropped (both versions stay in the
+conflict folder and `.mojian/legacy-v2`; a deferred v2 receipt must never be replayed).
+
 ## Busy editor must not starve outgoing new pages (2026-12-06)
 
 Previously a received batch refused by the idle callback stayed in `incoming.json`; each subsequent pass retried

@@ -7,7 +7,14 @@ the dark workspace chrome.
 
 Android explicit folder opening/creation and first-run selection follow `android-folder-selection.md`.
 
-## Current navigation and appearance (2026-12-03)
+## Current navigation and appearance (2026-12-03, rail restored 2026-12-07)
+
+User correction 2026-12-07: the file-tree toggle belongs inside the workspace, not in the tab row.
+Normal view again has a persistent 32 px/dp rail left of the tree (below the ribbon) holding the single
+`显示或隐藏文件栏` toggle; full-page hides the rail and keeps its floating folder button. The file tree
+shows no scroll bar (Windows `Hidden`, Android scroll bars disabled); wheel/touch scrolling is unchanged.
+Full-page quick-toolbar buttons reuse the regular ribbon's glyphs, tints (colored ink keeps its color,
+black ink uses the theme text color, tags use the tag red) and Android button sizes.
 
 The accepted `material-expressive.md` requirements supersede the historical two-pane visual
 contract below. Both native clients show one 196 px/dp file tree with folders and their pages

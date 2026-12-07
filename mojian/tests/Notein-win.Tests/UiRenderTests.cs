@@ -3,7 +3,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -147,8 +149,16 @@ public class UiRenderTests
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
 
-                // 9. Full-page chrome: transient panes start closed and the rail leaves no dead column.
+                // Normal view: the file-tree toggle sits in the 32 px workspace rail, and the tree shows no scroll bar.
                 vm.IsBackstageOpen = false;
+                window.UpdateLayout();
+                var normalLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
+                Assert.Equal(32, normalLayout.ColumnDefinitions[0].ActualWidth);
+                var rail = Assert.IsType<Border>(window.FindName("NavigationRail"));
+                Assert.Contains(VisualDescendants(rail).OfType<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "SectionPaneToggle");
+                Assert.Equal(ScrollBarVisibility.Hidden, Assert.IsType<ScrollViewer>(window.FindName("SectionScroll")).VerticalScrollBarVisibility);
+
+                // 9. Full-page chrome: transient panes start closed and the rail leaves no dead column.
                 vm.IsFullPageMode = true;
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));

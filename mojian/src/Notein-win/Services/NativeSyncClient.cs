@@ -92,6 +92,7 @@ public sealed class NativeSyncClient : IDisposable
             _watcher.Renamed += InvalidateRename;
             _watcher.Error += (_, _) => _cache.Clear();
             _watcher.EnableRaisingEvents = true;
+            DropRetiredLegacyRecords();
             if (_state.ConflictDirectory != null) SetStatus(NativeSyncPhase.Conflict, "存在同步冲突，双方副本已保留");
         }
         catch { _watcher?.Dispose(); _http?.Dispose(); _writerLock.Dispose(); throw; }
@@ -338,7 +339,44 @@ public sealed class NativeSyncClient : IDisposable
         if (File.Exists(index)) File.Move(index, Path.Combine(target, "library.json"));
         if (File.Exists(index + ".previous")) File.Move(index + ".previous", Path.Combine(target, "library.json.previous"));
         if (legacyFolder) Directory.Move(notebooks, Path.Combine(target, "notebooks"));
+        DropRetiredLegacyRecords();
         return unsynced;
+    }
+
+    private bool HasLegacyLayout => File.Exists(Path.Combine(_root, "library.json")) ||
+        (Directory.Exists(Path.Combine(_root, "notebooks")) && !File.Exists(Path.Combine(_root, "notebooks", FolderNames.Descriptor)));
+
+    /// <summary>
+    /// After the v2 layout is retired its paths are never synchronized again, so a conflict or deferred receipt on a v2
+    /// path can never be resolved and would only show an inexplicable conflict (OMEN, 2026-12-07). Both versions stay in
+    /// the conflict folder and <c>.mojian/legacy-v2</c>; only the active markers are dropped. A deferred v2 receipt must
+    /// never be replayed: it would write an old page back into the folder library.
+    /// </summary>
+    private void DropRetiredLegacyRecords()
+    {
+        if (HasLegacyLayout) return;
+        if (_state.ConflictDirectory is { } folder && File.Exists(Path.Combine(folder, "conflicts.json")))
+        {
+            var recordPath = Path.Combine(folder, "conflicts.json");
+            var record = JsonNode.Parse(File.ReadAllBytes(recordPath))!.AsObject();
+            var paths = record["paths"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray();
+            var remaining = paths.Where(path => !NativeSyncStorage.IsLegacy(path)).ToArray();
+            if (remaining.Length != paths.Length)
+            {
+                record["paths"] = new JsonArray(remaining.Select(path => (JsonNode)path).ToArray());
+                NativeSyncStorage.Write(recordPath, System.Text.Encoding.UTF8.GetBytes(record.ToJsonString()));
+                if (remaining.Length == 0) { _state.ConflictDirectory = null; PersistState(); }
+            }
+        }
+        if (File.Exists(DeferredPath))
+        {
+            var deferred = NativeSyncStorage.Read<NativeSyncIncoming>(DeferredPath);
+            var files = deferred.Files.Where(entry => !NativeSyncStorage.IsLegacy(entry.Key)).ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+            var review = deferred.ReviewPaths?.Where(path => !NativeSyncStorage.IsLegacy(path)).ToArray();
+            if (files.Count == deferred.Files.Count && (review?.Length ?? 0) == (deferred.ReviewPaths?.Length ?? 0)) return;
+            if (files.Count == 0) File.Delete(DeferredPath);
+            else NativeSyncStorage.Save(DeferredPath, deferred with { Files = files, ReviewPaths = review });
+        }
     }
 
     public bool RecoverPendingIncoming() => RecoverPendingIncomingAsync(action => { action(); return Task.FromResult(true); }).GetAwaiter().GetResult();

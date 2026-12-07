@@ -26,6 +26,8 @@ the older two-pane workspace specification where explicitly changed below.
 - Editor baseline: 34 px tab row, 50 px regular toolbar, approximately 196 px file sidebar.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
+- 2026-12-07 user correction: the file-tree toggle stays in a 32 px/dp workspace rail (not the tab row),
+  the tree has no visible scroll bar, and full-page quick tools reuse the regular ribbon icons exactly.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
   navigation, permanent tool captions, breadcrumb card in the editor. The 2026-12-06 user request explicitly adds a compact bottom-center
   floating zoom strip (minus/value/plus/lock), available in normal and full-page mode.
@@ -151,6 +153,31 @@ Keep both current deliverables aligned with the completed native implementation.
 Release retains the production signer/identity and both clients retain the production save/sync fixes. Re-read relevant
 workspace/input/storage design documents instead of copying another project's implementation.
 Native physical pen and actual system-palette acceptance remain separate from compilation.
+
+## MD3 review (2026-12-07)
+
+Gaps found against Material 3 / M3 Expressive; items in brackets conflict with an explicit user
+requirement, which wins. Not yet implemented unless stated.
+
+- Loading: Android page loading and first receive use the official `LoadingIndicator`. Windows page
+  switching shows no indicator at all (synchronous read on the UI thread), so the required morphing
+  indicator never appears for slow pages. Long Android operations (PDF/image/sticker import, export,
+  spreadsheet preview) only show a Toast; the sync-settings save dialog has text without an indicator.
+  Windows export/print/import show no indicator.
+- Motion: no M3 motion outside the page-loading fade (Android 180/140 ms, default interpolator rather
+  than emphasized easing/spring). File tree show/hide, compact drawer, full-page enter/exit, ribbon tab
+  switch, settings/backstage navigation and menus switch instantly. Windows has no animation at all.
+- Components: Android uses platform `android.app.AlertDialog` and Toast (about 80) instead of
+  `MaterialAlertDialogBuilder`/Snackbar; Windows uses Win32 `MessageBox` (about 30) that ignores the
+  theme. The full-page strip is custom rather than MDC's floating toolbar.
+- Color: about 50 literal colors remain in Windows XAML (canvas surround, split divider, conflict
+  title, combo popup border, PDF badge); Android status/conflict chips are fixed `#EE232323` and
+  insert icons use fixed RGB tints, so light/custom themes are inconsistent.
+- Shape/type: corner radii 2/10/13/16 dp mix outside the M3 shape scale; labels use fixed 11 sp/px
+  instead of type-scale roles. [Compact 34/50/196 chrome and 28–34 dp controls below the 48 dp touch
+  target are the user's explicit editor requirement.] [Single file tree instead of a navigation
+  drawer/rail; icon-only ribbons without labels.] [Windows indicator is a replay of the official
+  reference, not a native component, as accepted.]
 
 ## Official references
 

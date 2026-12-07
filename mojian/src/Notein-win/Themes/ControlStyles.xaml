@@ -254,6 +254,17 @@
     </Style>
 
     <!-- Navigation Rail Toggle Button -->
+    <!-- Full-page and quick-toolbar settings icons draw exactly like the regular ribbon: the tool's ink color, the
+         themed foreground for black ink and plain commands, and the tag red for tag commands. -->
+    <Style x:Key="FullPageToolIconStyle" TargetType="Path">
+        <Setter Property="Fill" Value="{Binding TintHex}" />
+        <Setter Property="Stretch" Value="Uniform" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding TintHex}" Value="{x:Null}"><Setter Property="Fill" Value="{DynamicResource TextPrimary}" /></DataTrigger>
+            <DataTrigger Binding="{Binding UsesTagColor}" Value="True"><Setter Property="Fill" Value="{DynamicResource TagRed}" /></DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <Style x:Key="RailToggleButtonStyle" TargetType="ToggleButton">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />

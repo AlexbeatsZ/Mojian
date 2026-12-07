@@ -1675,8 +1675,8 @@ class MainActivity : Activity() {
         // Legacy navigation bindings remain adapters for shortcuts/settings; there is one visible tree.
         pagePane = View(this)
         pageList = LinearLayout(this)
-        navigationRail = View(this)
-        pagePaneToggle = View(this)
+        // The file-tree toggle lives in the 32 dp workspace rail, as before Material (user request 2026-12-07).
+        navigationRail = buildNavigationRail()
         val canvasArea = FrameLayout(this).apply {
             addView(buildSplitCanvasHost(), FrameLayout.LayoutParams(MATCH, MATCH))
             addView(nativeSyncStatusView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply {
@@ -1695,7 +1695,11 @@ class MainActivity : Activity() {
             addView(conflictChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END))
         }
         workspaceChrome = MaterialWorkspaceLayout(this, navigationPane, canvasArea)
-        rootLayout.addView(workspaceChrome, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        rootLayout.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(navigationRail, LinearLayout.LayoutParams(dp(32), MATCH))
+            addView(workspaceChrome, LinearLayout.LayoutParams(0, MATCH, 1f))
+        }, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         applyChromeVisibility()
         return rootLayout
@@ -1740,6 +1744,9 @@ class MainActivity : Activity() {
         val oldPaneButtons = fullPagePaneButtons
         fullPagePaneButtons = buildFullPagePaneButtons()
         replace(oldPaneButtons, fullPagePaneButtons)
+        val oldRail = navigationRail
+        navigationRail = buildNavigationRail()
+        replace(oldRail, navigationRail)
         floatingToolbox.background = chromeBackground(this, chromePalette.high, ACCENT_PURPLE, 13f)
         (pageLoadingProgress as? com.google.android.material.loadingindicator.LoadingIndicator)?.setIndicatorColor(ACCENT_PURPLE)
         renderSections()
@@ -2905,8 +2912,6 @@ class MainActivity : Activity() {
 
     private fun populateRibbonTabs(row: LinearLayout) {
         row.removeAllViews()
-        sectionPaneToggle = railToggleButton("navigation", "显示或隐藏文件栏") { toggleSectionPane() }
-        row.addView(sectionPaneToggle, LinearLayout.LayoutParams(dp(28), dp(28)))
         row.addView(ribbonTab("文件", false) { showBackstage() })
         row.addView(ribbonTab("开始", activeRibbonPage == RibbonPage.HOME) { selectRibbonPage(RibbonPage.HOME) })
         row.addView(ribbonTab("插入", activeRibbonPage == RibbonPage.INSERT) { selectRibbonPage(RibbonPage.INSERT) })
@@ -2994,10 +2999,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setBackgroundColor(TITLE_PURPLE)
-            sectionPaneToggle = railToggleButton("navigation", "折叠或展开文件夹栏") { toggleSectionPane() }
-            pagePaneToggle = railToggleButton("panel_left", "折叠或展开页面栏") { togglePagePane() }
+            setPadding(0, dp(4), 0, 0)
+            sectionPaneToggle = railToggleButton("navigation", "显示或隐藏文件栏") { toggleSectionPane() }
+            pagePaneToggle = View(this@MainActivity)
             addView(sectionPaneToggle)
-            addView(pagePaneToggle)
         }.also { it.background = bordered(TITLE_PURPLE, BORDER_COLOR, 0f) }
 
     private fun buildDrawingRibbon(): View =
@@ -3893,6 +3898,8 @@ class MainActivity : Activity() {
             addView(ScrollView(this@MainActivity).apply {
                 sectionScroll = this
                 isFillViewport = true
+                // The user does not want a scroll bar in the file tree; touch scrolling is unchanged.
+                isVerticalScrollBarEnabled = false
                 addView(sectionList, ViewGroup.LayoutParams(MATCH, WRAP))
             }, LinearLayout.LayoutParams(MATCH, 0, 1f))
         }
@@ -5506,8 +5513,9 @@ class MainActivity : Activity() {
     private fun fullPageToolView(id: String): View? {
         if (id.startsWith("home:")) {
             val command = HomeCommand.fromId(id.removePrefix("home:")) ?: return null
+            // Full-page buttons reuse the regular ribbon's builders and sizes (user request 2026-12-07).
             return homeCommandButton(command).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(38), dp(42))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(42))
             }
         }
         if (id.startsWith("tool:")) {
@@ -5536,7 +5544,7 @@ class MainActivity : Activity() {
                 }
             "draw:clear" -> commandButton("delete_dismiss", "清纸", false) { confirmClearPage() }
             else -> null
-        }?.apply { layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)) }
+        }?.apply { layoutParams = LinearLayout.LayoutParams(dp(40), dp(42)) }
     }
 
     private fun populateToolShelf(row: LinearLayout) {
@@ -6993,13 +7001,13 @@ class MainActivity : Activity() {
     }
 
     private fun applyChromeVisibility() {
-        if (!::ribbonTabs.isInitialized) return
+        if (!::ribbonTabs.isInitialized || !::navigationRail.isInitialized) return
         if (!fullPageMode) drawingToolbarVisible = true
         ribbonTabs.visibility = if (fullPageMode) View.GONE else View.VISIBLE
         drawingRibbon.visibility = if (fullPageMode) View.GONE else View.VISIBLE
         floatingToolbox.visibility = if (fullPageMode && drawingToolbarVisible) View.VISIBLE else View.GONE
         toolbarToggle.visibility = if (fullPageMode) View.VISIBLE else View.GONE
-        navigationRail.visibility = View.GONE
+        navigationRail.visibility = if (fullPageMode) View.GONE else View.VISIBLE
         fullPagePaneButtons.visibility = if (fullPageMode) View.VISIBLE else View.GONE
         workspaceChrome.configure(sectionPaneVisible, fullPageMode)
         pagePane.visibility = View.GONE

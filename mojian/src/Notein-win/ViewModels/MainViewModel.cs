@@ -1877,7 +1877,8 @@ public sealed partial class MainViewModel : ObservableObject
         catalog.AddRange(_toolShelf.Tools.Select(tool => new FullPageToolDescriptor(
             $"tool:{tool.Id}", tool.DisplayName,
             tool.Kind switch { DrawingToolKind.Pen => "pen", DrawingToolKind.Highlighter => "highlight", DrawingToolKind.Eraser => "eraser", DrawingToolKind.Shape => "shapes", _ => "lasso" },
-            tool.Kind is DrawingToolKind.Pen or DrawingToolKind.Highlighter ? tool.DisplayColorHex : "#F4F4F4",
+            // Same tint as the drawing ribbon: colored ink keeps its color, black ink and other tools use the theme text.
+            tool.Kind is DrawingToolKind.Pen or DrawingToolKind.Highlighter && tool.Color != InkPalette.Black ? tool.DisplayColorHex : null,
             IsSelected: tool.Id == SelectedTool.Id && !SingleFingerPanEnabled && !InsertSpaceModeEnabled && !ReadingViewEnabled)));
         catalog.AddRange(new[]
         {
@@ -1890,7 +1891,7 @@ public sealed partial class MainViewModel : ObservableObject
         });
         catalog.AddRange(Enum.GetValues<HomeCommand>().Select(command => new FullPageToolDescriptor(
             $"home:{command.GetId()}", command.GetLabel(), command.GetIconKey(),
-            command is HomeCommand.Tag or HomeCommand.FindTags ? "#E83139" : "#F4F4F4")));
+            UsesTagColor: command is HomeCommand.Tag or HomeCommand.FindTags)));
 
         FullPageToolbarItems.Clear();
         foreach (var id in _fullPageConfig.Ids)

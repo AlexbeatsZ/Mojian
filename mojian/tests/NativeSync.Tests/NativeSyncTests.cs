@@ -1204,10 +1204,31 @@ async Task RetiredLegacyLayout()
     var backup = Directory.EnumerateDirectories(root.PathFor(".mojian/legacy-v2")).Single();
     Check(File.ReadAllText(Path.Combine(backup, "notebooks/old/pages/p.json")) == "v2 page" && File.Exists(Path.Combine(backup, "unsynced.txt")), "v2 backup incomplete");
     using (var recovery = NativeSyncClient.ForLocalRecovery(root.Root)) Check(recovery.RetireLegacyLayout().Count == 0, "Second retirement was not a no-op");
-    using var synced = new NativeSyncClient(root.Root, endpoint, token);
-    await synced.SyncAsync(Idle); AssertSynced(synced);
+    using (var synced = new NativeSyncClient(root.Root, endpoint, token)) { await synced.SyncAsync(Idle); AssertSynced(synced); }
     var remote = await Remote();
     Check(!remote.Files.Keys.Any(path => path == "library.json" || path.StartsWith("notebooks/", StringComparison.Ordinal)), "A v2 path reached the server");
+
+    // OMEN 2026-12-07: a conflict and a deferred receipt recorded on a v2 page before retirement stayed active forever.
+    const string legacyPage = "notebooks/old/pages/p.json";
+    var conflictFolder = root.PathFor(".mojian-sync/conflicts/legacy");
+    Directory.CreateDirectory(Path.Combine(conflictFolder, "local/notebooks/old/pages"));
+    File.WriteAllText(Path.Combine(conflictFolder, "local", legacyPage), "local v2");
+    File.WriteAllText(Path.Combine(conflictFolder, "conflicts.json"),
+        new JsonObject { ["paths"] = new JsonArray(legacyPage), ["remote"] = new JsonObject { ["workspaceId"] = remote.WorkspaceId, ["revision"] = remote.Revision, ["files"] = new JsonObject() } }.ToJsonString());
+    var statePath = root.PathFor(".mojian-sync/state.json");
+    var state = JsonNode.Parse(File.ReadAllText(statePath))!.AsObject();
+    state["conflictDirectory"] = conflictFolder;
+    File.WriteAllText(statePath, state.ToJsonString());
+    File.WriteAllText(root.PathFor(".mojian-sync/deferred-incoming.json"),
+        new JsonObject { ["workspaceId"] = remote.WorkspaceId, ["revision"] = remote.Revision, ["files"] = new JsonObject { [legacyPage] = new JsonObject { ["expectedHash"] = null, ["target"] = new JsonObject { ["hash"] = new string('a', 64), ["version"] = 1 }, ["content"] = null, ["keepLocal"] = false } } }.ToJsonString());
+    using (var cleared = new NativeSyncClient(root.Root, endpoint, token))
+    {
+        Check(cleared.ConflictReview().Count == 0 && cleared.Snapshot.Phase != NativeSyncPhase.Conflict, "A retired v2 conflict stayed active");
+        Check(!File.Exists(root.PathFor(".mojian-sync/deferred-incoming.json")), "A retired v2 receipt stayed deferred");
+        await cleared.SyncAsync(Idle); AssertSynced(cleared);
+    }
+    Check(File.ReadAllText(Path.Combine(conflictFolder, "local", legacyPage)) == "local v2", "The retired conflict copy was not kept");
+    Check(!Directory.Exists(root.PathFor("notebooks")), "A retired v2 receipt was written back");
 }
 
 async Task BatchedUpload()

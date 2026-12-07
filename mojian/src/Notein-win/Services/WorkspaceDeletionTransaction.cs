@@ -32,7 +32,7 @@ public static class WorkspaceDeletionTransaction
         }
         catch (Exception original)
         {
-            try { Restore(root, directory, _ => true); }
+            try { Restore(root, directory, _ => true, startupRecovery: false); }
             catch (Exception rollback) { throw new IOException($"删除失败，恢复尚未完成。请保留恢复目录：{directory}", new AggregateException(original, rollback)); }
             throw;
         }
@@ -50,7 +50,7 @@ public static class WorkspaceDeletionTransaction
             if (!Directory.Exists(parent)) return;
             foreach (var directory in Directory.EnumerateDirectories(parent).Where(directory => !File.Exists(Path.Combine(directory, Committed))))
             {
-                Restore(root, directory, _ => true);
+                Restore(root, directory, _ => true, startupRecovery: true);
                 File.WriteAllText(Path.Combine(directory, Committed), string.Empty);
             }
         }
@@ -67,10 +67,10 @@ public static class WorkspaceDeletionTransaction
         var parent = Path.Combine(root, ".mojian-deletions.previous");
         if (!Directory.Exists(parent)) return;
         foreach (var directory in Directory.EnumerateDirectories(parent).OrderByDescending(Directory.GetCreationTimeUtc))
-            Restore(root, directory, referenced);
+            Restore(root, directory, referenced, startupRecovery: true);
     }
 
-    private static void Restore(string root, string directory, Func<string, bool> referenced)
+    private static void Restore(string root, string directory, Func<string, bool> referenced, bool startupRecovery)
     {
         var manifest = Path.Combine(directory, "manifest.json");
         if (!File.Exists(manifest)) return;
@@ -80,6 +80,10 @@ public static class WorkspaceDeletionTransaction
             if (!target.StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("删除恢复清单路径无效");
             var backup = Path.Combine(directory, "files", relative);
+            // Deletions from the v2 layout (before the commit mark existed) were completed long ago: restoring them
+            // into a folder library resurrects deleted pages as a stray "notebooks" folder that sync then publishes.
+            // An immediate rollback of a failed deletion still restores everything it just moved.
+            if (startupRecovery && NativeSyncStorage.IsLegacy(relative.Replace('\\', '/'))) continue;
             if (!referenced(relative) || !File.Exists(backup) || File.Exists(target)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(backup, target);
