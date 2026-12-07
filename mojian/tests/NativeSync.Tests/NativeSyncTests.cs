@@ -1229,6 +1229,14 @@ async Task RetiredLegacyLayout()
     }
     Check(File.ReadAllText(Path.Combine(conflictFolder, "local", legacyPage)) == "local v2", "The retired conflict copy was not kept");
     Check(!Directory.Exists(root.PathFor("notebooks")), "A retired v2 receipt was written back");
+
+    // OMEN 2026-12-07: the v2 root settings.json stayed beside its migrated copy and failed every pass.
+    root.Write("settings.json", "{\"version\":1,\"toolShelfJson\":\"{}\"}");
+    root.Write(".mojian/workspace-settings.json", "{\"version\":1,\"toolShelfJson\":\"{}\"}");
+    using (var recovery = NativeSyncClient.ForLocalRecovery(root.Root)) recovery.RetireLegacyLayout();
+    Check(!File.Exists(root.PathFor("settings.json")) && Directory.EnumerateFiles(root.PathFor(".mojian/legacy-v2"), "settings.json", SearchOption.AllDirectories).Any(),
+        "The v2 settings file was not kept aside");
+    using (var settled = new NativeSyncClient(root.Root, endpoint, token)) { await settled.SyncAsync(Idle); AssertSynced(settled); Check(settled.Snapshot.LastSuccessUtc != null, "No complete sync was recorded"); }
 }
 
 async Task BatchedUpload()

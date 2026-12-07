@@ -312,6 +312,9 @@ descriptors (rev2561). Its 11-22 conflict on a v2 page also stayed active althou
 longer synchronized. Rules: deletion recovery never restores a v2-shaped path; once no v2 layout
 remains, conflict paths and deferred receipts on v2 paths are dropped (both versions stay in the
 conflict folder and `.mojian/legacy-v2`; a deferred v2 receipt must never be replayed).
+The v2 root `settings.json` (same fields as its migrated `.mojian/workspace-settings.json`) is
+retired too: left at the root it is "not a page or attachment", so every pass reported one failure
+and OMEN never recorded a complete sync after 11-21.
 
 ## Busy editor must not starve outgoing new pages (2026-12-06)
 

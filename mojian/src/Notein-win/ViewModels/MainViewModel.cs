@@ -1231,7 +1231,8 @@ public sealed partial class MainViewModel : ObservableObject
     private static void RetireLegacyLayoutBeforeOpen(string root)
     {
         if (!File.Exists(Path.Combine(root, "library.json")) &&
-            !(Directory.Exists(Path.Combine(root, "notebooks")) && !File.Exists(Path.Combine(root, "notebooks", FolderNames.Descriptor)))) return;
+            !(Directory.Exists(Path.Combine(root, "notebooks")) && !File.Exists(Path.Combine(root, "notebooks", FolderNames.Descriptor))) &&
+            !NativeSyncClient.HasLegacySettings(root)) return;
         if (!File.Exists(Path.Combine(root, ".mojian-sync", "state.json")))
             throw new IOException("旧格式笔记库没有同步记录，无法确认已上传；请先用 tools/folder-library 转换：" + root);
         using var client = NativeSyncClient.ForLocalRecovery(root);

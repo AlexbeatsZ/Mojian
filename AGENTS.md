@@ -15,6 +15,9 @@
   records"). OMEN 0.9.2 had resurrected 101 deleted v2 files into `Documents/Mojian/notebooks` and
   published 50 `.mojian-folder.json` (rev2561); its 11-22 v2 conflict is obsolete (local kept as
   `Chemistry/未归档页面/冲突副本 20261122 26c2577c.mojian`). MD3 gap list: material-expressive.md.
+  OMEN now runs 0.9.3; resurrected files and v2 settings are under `.mojian/legacy-v2/*-resurrected`
+  and `*-settings`; 50 descriptors deleted at rev2562; first complete sync since 11-21 recorded.
+  Windows 0.9.4 also retires the v2 root `settings.json` automatically.
 
 - **2026-12-06 0.9.2/code55**: Windows/Android default to omitting writing guides (rules/grid/dots)
   when printing; old print preferences migrate once, later explicit choices persist. OMEN was still

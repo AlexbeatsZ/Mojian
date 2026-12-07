@@ -327,7 +327,16 @@ public sealed class NativeSyncClient : IDisposable
         var index = Path.Combine(_root, "library.json");
         var notebooks = Path.Combine(_root, "notebooks");
         var legacyFolder = Directory.Exists(notebooks) && !File.Exists(Path.Combine(notebooks, FolderNames.Descriptor));
-        if (!File.Exists(index) && !legacyFolder) return [];
+        var legacySettings = HasLegacySettings(_root);
+        if (!File.Exists(index) && !legacyFolder && !legacySettings) return [];
+        if (!File.Exists(index) && !legacyFolder)
+        {
+            // Only the v2 settings file was left behind by an earlier retirement (OMEN 2026-12-07).
+            var settingsTarget = Path.Combine(_root, FolderNames.HiddenRoot, "legacy-v2", DateTime.UtcNow.ToString("yyyy-MM-ddTHH-mm-ssZ") + "-settings");
+            Directory.CreateDirectory(settingsTarget);
+            MoveLegacySettings(settingsTarget);
+            return [];
+        }
         if (!File.Exists(StatePath)) throw new IOException("旧格式笔记库没有同步记录，无法确认已上传；请先用 tools/folder-library 转换");
         var files = (File.Exists(index) ? new[] { index } : []).Concat(legacyFolder ? Directory.EnumerateFiles(notebooks, "*", SearchOption.AllDirectories) : []);
         var unsynced = files.Select(file => Path.GetRelativePath(_root, file).Replace('\\', '/'))
@@ -339,8 +348,31 @@ public sealed class NativeSyncClient : IDisposable
         if (File.Exists(index)) File.Move(index, Path.Combine(target, "library.json"));
         if (File.Exists(index + ".previous")) File.Move(index + ".previous", Path.Combine(target, "library.json.previous"));
         if (legacyFolder) Directory.Move(notebooks, Path.Combine(target, "notebooks"));
+        if (legacySettings) MoveLegacySettings(target);
         DropRetiredLegacyRecords();
         return unsynced;
+    }
+
+    /// <summary>
+    /// The v2 root <c>settings.json</c> after its migrated copy exists in <c>.mojian/workspace-settings.json</c>. It is not a
+    /// library file, so leaving it at the root made every sync pass report a failure and never record a complete sync.
+    /// </summary>
+    internal static bool HasLegacySettings(string root)
+    {
+        var settings = Path.Combine(root, "settings.json");
+        if (!File.Exists(settings) || !File.Exists(Path.Combine(root, FolderNames.HiddenRoot, "workspace-settings.json"))) return false;
+        try { return JsonNode.Parse(File.ReadAllBytes(settings)) is JsonObject value && value.ContainsKey("toolShelfJson"); }
+        catch (JsonException) { return false; }
+    }
+
+    private void MoveLegacySettings(string target)
+    {
+        foreach (var file in Directory.EnumerateFiles(_root, "settings.json*"))
+        {
+            var name = Path.GetFileName(file);
+            if (name == "settings.json" || name == "settings.json.previous" || (name.StartsWith("settings.json.", StringComparison.Ordinal) && name.EndsWith(".tmp", StringComparison.Ordinal)))
+                File.Move(file, Path.Combine(target, name));
+        }
     }
 
     private bool HasLegacyLayout => File.Exists(Path.Combine(_root, "library.json")) ||
