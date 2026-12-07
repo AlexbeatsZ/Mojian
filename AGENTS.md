@@ -15,7 +15,8 @@
   `%LOCALAPPDATA%/Programs/Mojian/Mojian.exe` with `墨笺 Mojian.lnk` in Start Menu Programs only.
   Keep future updates at this installed path; use `tools/install-windows.ps1`. Notes/settings remain
   under their existing paths. Windows50 targeted regressions and Android357/0fail/1skip plus
-  Release/lint/native-test APK compilation pass. Release/cleanup receipts are in the December log.
+  Release/lint/native-test APK compilation pass; CI47722128159 passes all three platforms.
+  Release/cleanup receipts are in the December log.
 
 - **2026-12-06 editor 0.9.1/code54**: Android/Windows remember the complete last successful page
   template, inline title rename, additive25-point zoom and a transient canvas zoom/lock strip, zero-margin
