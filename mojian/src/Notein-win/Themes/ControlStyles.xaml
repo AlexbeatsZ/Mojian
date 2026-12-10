@@ -298,6 +298,25 @@
         </Setter>
     </Style>
 
+    <!-- Shared by the ribbon and floating zoom strip; state uses official Material Symbols. -->
+    <Style x:Key="ZoomLockButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource RibbonToggleButtonStyle}">
+        <Setter Property="ToolTip" Value="锁定缩放" />
+        <Setter Property="AutomationProperties.Name" Value="锁定缩放" />
+        <Style.Triggers><DataTrigger Binding="{Binding ZoomLocked}" Value="True">
+            <Setter Property="ToolTip" Value="解锁缩放" />
+            <Setter Property="AutomationProperties.Name" Value="解锁缩放" />
+        </DataTrigger></Style.Triggers>
+    </Style>
+    <Style x:Key="ZoomLockIconStyle" TargetType="Path">
+        <Setter Property="Data" Value="{StaticResource Fluent_lock_open}" />
+        <Setter Property="Fill" Value="{DynamicResource TextPrimary}" />
+        <Setter Property="Width" Value="21" />
+        <Setter Property="Height" Value="21" />
+        <Style.Triggers><DataTrigger Binding="{Binding ZoomLocked}" Value="True">
+            <Setter Property="Data" Value="{StaticResource Fluent_lock_closed}" />
+        </DataTrigger></Style.Triggers>
+    </Style>
+
     <!-- Android uses app-rendered dark menus; keep WPF popups in the same palette. -->
     <Style TargetType="ContextMenu">
         <Setter Property="Background" Value="{DynamicResource PagePaneBackground}" />

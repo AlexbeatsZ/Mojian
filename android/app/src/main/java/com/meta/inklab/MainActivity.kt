@@ -272,7 +272,10 @@ class MainActivity : Activity() {
     private var darkTooltipPopup: PopupWindow? = null
     private var darkTooltipAnchor: View? = null
     private var darkTooltipLabel: CharSequence = ""
-    private var backstageDialog: Dialog? = null
+    private var settingsPane: View? = null
+    private var settingsBackCallback: android.window.OnBackInvokedCallback? = null
+    private lateinit var workspaceDestinations: FrameLayout
+    private lateinit var settingsDestinationButton: View
     private lateinit var sectionList: LinearLayout
     private lateinit var pageList: LinearLayout
     private lateinit var addPageButton: TextView
@@ -310,9 +313,6 @@ class MainActivity : Activity() {
     private lateinit var toolbarToggle: View
     private lateinit var fullPageToggle: View
     private lateinit var fullPageToggleIcon: ImageView
-    private lateinit var fullPagePaneButtons: View
-    private lateinit var fullPageSectionPaneToggle: View
-    private lateinit var fullPagePagePaneToggle: View
     private var fullViewButton: View? = null
     private var normalViewButton: View? = null
     private var pageTitleViewButton: View? = null
@@ -400,7 +400,7 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(hideFloatingZoom, 3500)
     }
     private var floatingZoomLabel: TextView? = null
-    private var floatingZoomLock: TextView? = null
+    private var floatingZoomLock: View? = null
     private var titleEditor: EditText? = null
     private var titleEditorPageId: String? = null
     private var titlePointerClaimed = false
@@ -1204,6 +1204,13 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!workspaceLoaded) return super.dispatchKeyEvent(event)
+        if (settingsPane != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE || event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) closeBackstage()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
         if (event.action == KeyEvent.ACTION_DOWN) flushPendingUndo()
         if (pageLoadingFeedback.active) return true
         if (::selectionOverlay.isInitialized) {
@@ -1345,7 +1352,7 @@ class MainActivity : Activity() {
     }
 
     private fun dispatchXiaomiPenKey(event: KeyEvent, route: String): Boolean {
-        if (!workspaceLoaded || pageLoadingFeedback.active) return false
+        if (!workspaceLoaded || settingsPane != null || pageLoadingFeedback.active) return false
         val handled = shortcutDispatcher.dispatch(event)
         if (handled) {
             android.util.Log.i("MojianPenKey", "received route=$route key=${event.keyCode} action=${event.action} repeat=${event.repeatCount}")
@@ -1632,12 +1639,16 @@ class MainActivity : Activity() {
     }
 
     private fun buildInterface(): View {
+        val shell = StylusShortcutLayout(this) { event -> dispatchXiaomiPenKey(event, "pre-ime") }.apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(TITLE_PURPLE)
+        }
         rootLayout =
-            StylusShortcutLayout(this) { event -> dispatchXiaomiPenKey(event, "pre-ime") }.apply {
+            LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(PAPER_COLOR)
             }
-        rootLayout.setOnApplyWindowInsetsListener { view, insets ->
+        shell.setOnApplyWindowInsetsListener { view, insets ->
             val (top, bottom) =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val bars = insets.getInsets(WindowInsets.Type.systemBars())
@@ -1675,7 +1686,7 @@ class MainActivity : Activity() {
         // Legacy navigation bindings remain adapters for shortcuts/settings; there is one visible tree.
         pagePane = View(this)
         pageList = LinearLayout(this)
-        // The file-tree toggle lives in the 32 dp workspace rail, as before Material (user request 2026-12-07).
+        // Keep one destination rail outside the notes/settings hosts, including full-page mode.
         navigationRail = buildNavigationRail()
         val canvasArea = FrameLayout(this).apply {
             addView(buildSplitCanvasHost(), FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1695,14 +1706,15 @@ class MainActivity : Activity() {
             addView(conflictChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END))
         }
         workspaceChrome = MaterialWorkspaceLayout(this, navigationPane, canvasArea)
-        rootLayout.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(navigationRail, LinearLayout.LayoutParams(dp(32), MATCH))
-            addView(workspaceChrome, LinearLayout.LayoutParams(0, MATCH, 1f))
-        }, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        rootLayout.addView(workspaceChrome, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        workspaceDestinations = FrameLayout(this).apply {
+            addView(rootLayout, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        shell.addView(navigationRail, LinearLayout.LayoutParams(dp(32), MATCH))
+        shell.addView(workspaceDestinations, LinearLayout.LayoutParams(0, MATCH, 1f))
 
         applyChromeVisibility()
-        return rootLayout
+        return shell
     }
 
     private fun applyChromeAppearance(next: ChromeAppearance) {
@@ -1716,6 +1728,7 @@ class MainActivity : Activity() {
         window.statusBarColor = TITLE_PURPLE
         window.navigationBarColor = NAV_BACKGROUND
         if (!::rootLayout.isInitialized) return
+        (workspaceDestinations.parent as? View)?.setBackgroundColor(TITLE_PURPLE)
         rootLayout.removeView(ribbonTabs)
         ribbonTabs = buildRibbonTabs()
         rootLayout.addView(ribbonTabs, 0, LinearLayout.LayoutParams(MATCH, dp(34)))
@@ -1741,18 +1754,29 @@ class MainActivity : Activity() {
         val oldActions = fullPageToggle.parent as View
         val nextActions = buildCanvasActions()
         replace(oldActions, nextActions)
-        val oldPaneButtons = fullPagePaneButtons
-        fullPagePaneButtons = buildFullPagePaneButtons()
-        replace(oldPaneButtons, fullPagePaneButtons)
         val oldRail = navigationRail
         navigationRail = buildNavigationRail()
         replace(oldRail, navigationRail)
         floatingToolbox.background = chromeBackground(this, chromePalette.high, ACCENT_PURPLE, 13f)
+        (floatingZoomBar as? ViewGroup)?.apply {
+            background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
+            for (index in 0 until childCount) {
+                (getChildAt(index) as? TextView)?.apply {
+                    setTextColor(TEXT_PRIMARY)
+                    compoundDrawableTintList = ColorStateList.valueOf(TEXT_PRIMARY)
+                }
+            }
+        }
+        floatingZoomLabel?.background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
         (pageLoadingProgress as? com.google.android.material.loadingindicator.LoadingIndicator)?.setIndicatorColor(ACCENT_PURPLE)
         renderSections()
         renderToolShelf()
         applyChromeVisibility()
         refreshViewRibbonState()
+        if (settingsPane != null) {
+            closeBackstage()
+            showBackstage()
+        }
     }
 
     private fun showAppearanceSettings() {
@@ -1831,23 +1855,42 @@ class MainActivity : Activity() {
         dialog.window?.setLayout(MATCH, MATCH)
     }
 
-    private fun showBackstage() {
-        toolDetailPopup?.dismiss()
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(buildBackstage(dialog))
-        dialog.setOnDismissListener {
-            if (backstageDialog === dialog) backstageDialog = null
-        }
-        backstageDialog = dialog
-        dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(TITLE_PURPLE))
-            setLayout(MATCH, MATCH)
-        }
+    private fun showNotes() {
+        if (settingsPane != null) closeBackstage() else toggleSectionPane()
     }
 
-    private fun buildBackstage(dialog: Dialog): View =
+    private fun closeBackstage() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            settingsBackCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            settingsBackCallback = null
+        }
+        settingsPane?.let(workspaceDestinations::removeView)
+        settingsPane = null
+        rootLayout.visibility = View.VISIBLE
+        applyChromeVisibility()
+    }
+
+    private fun showBackstage() {
+        if (settingsPane != null) return
+        toolDetailPopup?.dismiss()
+        settingsPane = buildBackstage(::closeBackstage).also {
+            workspaceDestinations.addView(it, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        rootLayout.visibility = View.GONE
+        settingsPane?.apply {
+            isFocusableInTouchMode = true
+            requestFocus()
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            settingsBackCallback = android.window.OnBackInvokedCallback { closeBackstage() }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        }
+        updateToggleVisual(sectionPaneToggle, false)
+        updateToggleVisual(settingsDestinationButton, true)
+    }
+
+    private fun buildBackstage(onClose: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(TITLE_PURPLE)
@@ -1857,18 +1900,14 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(8), dp(8), dp(8), dp(10))
                     setBackgroundColor(NAV_BACKGROUND)
-                    addView(
-                        backstageNavItem("←", false) { dialog.dismiss() },
-                        LinearLayout.LayoutParams(MATCH, dp(42)),
-                    )
                     addView(backstageNavItem("信息", true) {}, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(backstageNavItem("新建", false) { showShell("新建根文件夹") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("打开文件夹", false) { dialog.dismiss(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("打开文件夹", false) { onClose(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) })
                     addView(backstageNavItem("保存副本", false) { showShell("保存副本") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("打印", false) { dialog.dismiss(); showExportDialog(printing = true) }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("打印", false) { onClose(); showExportDialog(printing = true) }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(backstageNavItem("共享", false) { showShell("共享") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("导出", false) { dialog.dismiss(); showExportDialog() }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("导出", false) { onClose(); showExportDialog() }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(View(this@MainActivity), LinearLayout.LayoutParams(MATCH, 0, 1f))
                     addView(backstageNavItem("帐户", false) { showShell("帐户") }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(backstageNavItem("选项", false) { showOptionsDialog() }, LinearLayout.LayoutParams(MATCH, dp(42)))
@@ -1897,7 +1936,7 @@ class MainActivity : Activity() {
                         LinearLayout.LayoutParams(MATCH, dp(40)),
                     )
                     for ((index, notebook) in notebookLibrary.notebooks.withIndex()) {
-                        addView(notebookInfoCard(notebook, index, dialog), LinearLayout.LayoutParams(MATCH, dp(92)).apply { bottomMargin = dp(12) })
+                        addView(notebookInfoCard(notebook, index, onClose), LinearLayout.LayoutParams(MATCH, dp(92)).apply { bottomMargin = dp(12) })
                     }
                 }
             addView(
@@ -1920,7 +1959,7 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
 
-    private fun notebookInfoCard(notebook: NotebookWorkspace, index: Int, dialog: Dialog): View =
+    private fun notebookInfoCard(notebook: NotebookWorkspace, index: Int, onClose: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1972,7 +2011,7 @@ class MainActivity : Activity() {
                         clearContentSelection()
                         persistWorkspacePreferences(saveLibrary = false)
                         renderWorkspace()
-                        dialog.dismiss()
+                        onClose()
                     }
                 },
                 LinearLayout.LayoutParams(dp(72), dp(36)),
@@ -1980,7 +2019,6 @@ class MainActivity : Activity() {
         }
 
     private fun showOptionsDialog(focusDefaultBackground: Boolean = false) {
-        backstageDialog?.dismiss()
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(buildOptionsPage(dialog, focusDefaultBackground))
@@ -2912,7 +2950,6 @@ class MainActivity : Activity() {
 
     private fun populateRibbonTabs(row: LinearLayout) {
         row.removeAllViews()
-        row.addView(ribbonTab("文件", false) { showBackstage() })
         row.addView(ribbonTab("开始", activeRibbonPage == RibbonPage.HOME) { selectRibbonPage(RibbonPage.HOME) })
         row.addView(ribbonTab("插入", activeRibbonPage == RibbonPage.INSERT) { selectRibbonPage(RibbonPage.INSERT) })
         row.addView(ribbonTab("绘图", activeRibbonPage == RibbonPage.DRAW) { selectRibbonPage(RibbonPage.DRAW) })
@@ -3000,9 +3037,11 @@ class MainActivity : Activity() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setBackgroundColor(TITLE_PURPLE)
             setPadding(0, dp(4), 0, 0)
-            sectionPaneToggle = railToggleButton("navigation", "显示或隐藏文件栏") { toggleSectionPane() }
+            sectionPaneToggle = railToggleButton("notebook", "笔记") { showNotes() }
             pagePaneToggle = View(this@MainActivity)
             addView(sectionPaneToggle)
+            settingsDestinationButton = railToggleButton("settings", "设置") { showBackstage() }
+            addView(settingsDestinationButton)
         }.also { it.background = bordered(TITLE_PURPLE, BORDER_COLOR, 0f) }
 
     private fun buildDrawingRibbon(): View =
@@ -3120,7 +3159,7 @@ class MainActivity : Activity() {
                     addView(verticalDivider())
 
                     zoomLockButton =
-                        commandButton("lock_closed", "锁定显示比例", zoomLocked) {
+                        commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
                             zoomLocked = !zoomLocked
                             persistWorkspacePreferences()
                             refreshViewRibbonState()
@@ -4131,14 +4170,6 @@ class MainActivity : Activity() {
             val top = dp(if (right - left < dp(600)) 44 else 13)
             if (parameters.topMargin != top) { parameters.topMargin = top; floatingToolbox.layoutParams = parameters }
         }
-        fullPagePaneButtons = buildFullPagePaneButtons()
-        paperContainer.addView(
-            fullPagePaneButtons,
-            FrameLayout.LayoutParams(dp(36), WRAP, Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(7)
-                leftMargin = dp(7)
-            },
-        )
         paperContainer.addView(
             buildCanvasActions(),
             FrameLayout.LayoutParams(WRAP, dp(36), Gravity.TOP or Gravity.END).apply {
@@ -4154,10 +4185,12 @@ class MainActivity : Activity() {
             addView(titleIconButton("zoom_out", "缩小 25%") { zoomByStep(-1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
             floatingZoomLabel = zoomValueButton().also { addView(it, LinearLayout.LayoutParams(dp(64), dp(36))) }
             addView(titleIconButton("zoom_in", "放大 25%") { zoomByStep(1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
-            floatingZoomLock = TextView(this@MainActivity).apply {
-                gravity = Gravity.CENTER; textSize = 11f; setTextColor(TEXT_PRIMARY)
-                setOnClickListener { revealFloatingZoom(); zoomLocked = !zoomLocked; persistWorkspacePreferences(saveLibrary = false); refreshViewRibbonState() }
-            }.also { addView(it, LinearLayout.LayoutParams(dp(52), dp(36))) }
+            floatingZoomLock = commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
+                revealFloatingZoom()
+                zoomLocked = !zoomLocked
+                persistWorkspacePreferences(saveLibrary = false)
+                refreshViewRibbonState()
+            }.also { addView(it, LinearLayout.LayoutParams(dp(36), dp(36))) }
         }
         floatingZoomBar = zoom
         revealFloatingZoom()
@@ -4356,14 +4389,6 @@ class MainActivity : Activity() {
             addView(floatingToolShelfRow, ViewGroup.LayoutParams(WRAP, MATCH))
         }
 
-    private fun buildFullPagePaneButtons(): View =
-        LinearLayout(this).apply {
-            elevation = dp(8).toFloat()
-            fullPageSectionPaneToggle = canvasActionButton("folder_open", "显示或隐藏文件栏", false) { toggleSectionPane() }
-            fullPagePagePaneToggle = View(this@MainActivity)
-            addView(fullPageSectionPaneToggle, LinearLayout.LayoutParams(dp(30), dp(30)))
-        }
-
     private fun buildCanvasActions(): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4375,10 +4400,6 @@ class MainActivity : Activity() {
                 applyChromeVisibility()
             }
             addView(toolbarToggle, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) })
-            addView(
-                canvasActionButton("search", "搜索笔记", selected = false) { showShell("全文搜索") },
-                LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) },
-            )
             fullPageToggle = canvasActionButton("full_screen_maximize", "进入整页视图", selected = false) {
                 setFullPageMode(!fullPageMode)
             }
@@ -6644,7 +6665,7 @@ class MainActivity : Activity() {
         if (handleXiaomiSecondaryStylusEvent(event)) return true
         val mouseIndex = (0 until event.pointerCount).firstOrNull { event.getToolType(it) == MotionEvent.TOOL_TYPE_MOUSE }
         if (mouseIndex != null && handleCanvasMousePointerEvent(event, event.getX(mouseIndex), event.getY(mouseIndex))) return true
-        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && listOfNotNull(floatingToolbox, fullPagePaneButtons, fullPageToggle.parent as View, floatingZoomBar, titleEditor).any { control ->
+        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && listOfNotNull(floatingToolbox, fullPageToggle.parent as View, floatingZoomBar, titleEditor).any { control ->
             if (!control.isShown) false else {
                 val rect = android.graphics.Rect(); control.getGlobalVisibleRect(rect)
                 rect.contains(event.rawX.toInt(), event.rawY.toInt())
@@ -6880,7 +6901,18 @@ class MainActivity : Activity() {
         val label = "${(viewport.scale * 100f).roundToInt()}%"
         zoomPercentButton?.takeIf { it.text.toString() != label }?.text = label
         floatingZoomLabel?.takeIf { it.text.toString() != label }?.text = label
-        floatingZoomLock?.apply { text = if (zoomLocked) "已锁定" else "未锁定"; contentDescription = if (zoomLocked) "解锁缩放" else "锁定缩放" }
+        listOfNotNull(floatingZoomLock, zoomLockButton).forEach { button ->
+            // Pan/pinch refreshes the percentage frequently; replace drawables only for a new state/palette.
+            val visual = Triple(zoomLocked, TEXT_PRIMARY, ACCENT_PURPLE)
+            if (button.tag != visual) {
+                ((button as ViewGroup).getChildAt(0) as ImageView).setImageDrawable(fluentIcon(if (zoomLocked) "lock_closed" else "lock_open"))
+                val description = if (zoomLocked) "解锁缩放" else "锁定缩放"
+                button.contentDescription = description
+                setDarkTooltip(button, description)
+                updateToggleVisual(button, zoomLocked)
+                button.tag = visual
+            }
+        }
     }
 
     private fun beginTransformGesture(event: MotionEvent, fingerIndices: List<Int>) {
@@ -7007,15 +7039,13 @@ class MainActivity : Activity() {
         drawingRibbon.visibility = if (fullPageMode) View.GONE else View.VISIBLE
         floatingToolbox.visibility = if (fullPageMode && drawingToolbarVisible) View.VISIBLE else View.GONE
         toolbarToggle.visibility = if (fullPageMode) View.VISIBLE else View.GONE
-        navigationRail.visibility = if (fullPageMode) View.GONE else View.VISIBLE
-        fullPagePaneButtons.visibility = if (fullPageMode) View.VISIBLE else View.GONE
+        navigationRail.visibility = View.VISIBLE
         workspaceChrome.configure(sectionPaneVisible, fullPageMode)
         pagePane.visibility = View.GONE
         updateToggleVisual(toolbarToggle, drawingToolbarVisible)
-        updateToggleVisual(sectionPaneToggle, sectionPaneVisible)
+        updateToggleVisual(sectionPaneToggle, settingsPane == null)
+        updateToggleVisual(settingsDestinationButton, settingsPane != null)
         updateToggleVisual(pagePaneToggle, pagePaneVisible)
-        updateToggleVisual(fullPageSectionPaneToggle, fullPageSectionPaneOpen)
-        updateToggleVisual(fullPagePagePaneToggle, fullPagePagePaneOpen)
         fullPageToggleIcon.setImageDrawable(
             fluentIcon(if (fullPageMode) "full_screen_minimize" else "full_screen_maximize"),
         )
@@ -7117,7 +7147,6 @@ class MainActivity : Activity() {
 
     private fun refreshViewRibbonState() {
         refreshZoomLabel()
-        zoomLockButton?.let { updateToggleVisual(it, zoomLocked) }
         fullViewButton?.let { updateToggleVisual(it, fullPageMode) }
         normalViewButton?.let { updateToggleVisual(it, !fullPageMode) }
         splitViewButton?.let { updateToggleVisual(it, splitViewState.enabled) }
@@ -7383,10 +7412,16 @@ class MainActivity : Activity() {
             setTextColor(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
-            background =
-                chromeBackground(this@MainActivity, if (selected) SELECTED_LAVENDER else Color.TRANSPARENT, ACCENT_PURPLE, 8f)
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                chromeBackground(this@MainActivity, Color.TRANSPARENT, ACCENT_PURPLE, 0f),
+                ColorDrawable(if (selected) ACCENT_PURPLE else Color.TRANSPARENT),
+            )).apply {
+                setLayerGravity(1, Gravity.BOTTOM)
+                setLayerHeight(1, dp(2))
+            }
+            isSelected = selected
             setOnClickListener { action() }
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(28))
+            layoutParams = LinearLayout.LayoutParams(dp(54), dp(34))
         }
 
     private fun toolButton(tool: ToolPreset): View {
@@ -7454,7 +7489,7 @@ class MainActivity : Activity() {
             val iconView =
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(icon))
-                    if (!preserveColors) {
+                    if (!preserveColors || resources.getIdentifier("ic_material_$icon", "drawable", packageName) != 0) {
                         imageTintList = ColorStateList.valueOf(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
                     }
                     if (icon == "hand_left") translationX = dp(1).toFloat()
@@ -7514,7 +7549,8 @@ class MainActivity : Activity() {
         }
 
     private fun updateToggleVisual(view: View, selected: Boolean) {
-        view.background = toggleBackground(selected, opaqueWhenIdle = view === toolbarToggle || view === fullPageSectionPaneToggle)
+        view.isSelected = selected
+        view.background = toggleBackground(selected, opaqueWhenIdle = view === toolbarToggle)
         (view as? ViewGroup)?.getChildAt(0)?.let { icon ->
             if (icon is ImageView) icon.imageTintList = ColorStateList.valueOf(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
         }

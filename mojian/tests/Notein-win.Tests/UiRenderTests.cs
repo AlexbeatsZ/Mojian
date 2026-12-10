@@ -92,6 +92,19 @@ public class UiRenderTests
                 var normalFullPageButton = Assert.IsType<Button>(window.FindName("EnterFullPageButton"));
                 AssertRenderedIconIsCentered(normalFullPageButton);
                 var leftCanvas = Assert.IsType<NoteCanvas>(window.FindName("LeftCanvas"));
+                var zoomLock = Assert.IsType<ToggleButton>(window.FindName("FloatingZoomLockButton"));
+                var zoomLockIcon = Assert.IsType<System.Windows.Shapes.Path>(window.FindName("FloatingZoomLockIcon"));
+                var initialZoomLock = vm.ZoomLocked;
+                foreach (var locked in new[] { false, true })
+                {
+                    vm.ZoomLocked = locked;
+                    window.UpdateLayout();
+                    Assert.Equal(locked ? "解锁缩放" : "锁定缩放", zoomLock.ToolTip);
+                    Assert.Equal(locked ? "解锁缩放" : "锁定缩放", AutomationProperties.GetName(zoomLock));
+                    Assert.Equal(((Geometry)window.FindResource(locked ? "Fluent_lock_closed" : "Fluent_lock_open")).ToString(), zoomLockIcon.Data.ToString());
+                    Assert.DoesNotContain(VisualDescendants(zoomLock).OfType<TextBlock>(), label => label.Text is "已锁定" or "未锁定");
+                }
+                vm.ZoomLocked = initialZoomLock;
                 var zoomStatus = Assert.IsType<TextBlock>(window.FindName("ZoomStatus"));
                 var zoomButton = Assert.IsType<Button>(((FrameworkElement)zoomStatus.Parent).Parent);
                 zoomButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -149,16 +162,38 @@ public class UiRenderTests
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
 
-                // Normal view: the file-tree toggle sits in the 32 px workspace rail, and the tree shows no scroll bar.
+                // The destination rail survives settings and full-page mode; the one file tree overlays the canvas.
                 vm.IsBackstageOpen = false;
                 window.UpdateLayout();
                 var normalLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
-                Assert.Equal(32, normalLayout.ColumnDefinitions[0].ActualWidth);
+                Assert.Equal(0, normalLayout.ColumnDefinitions[0].ActualWidth);
                 var rail = Assert.IsType<Border>(window.FindName("NavigationRail"));
-                Assert.Contains(VisualDescendants(rail).OfType<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "SectionPaneToggle");
+                Assert.Equal(32, rail.ActualWidth);
+                Assert.Contains(VisualDescendants(rail).OfType<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "NotesDestination");
+                var treeRows = vm.NotebookTreeRows.ToArray();
+                var tab = vm.ActiveRibbonTab;
+                var viewportWidth = leftCanvas.ActualWidth;
+                vm.OpenBackstageCommand.Execute(null);
+                window.UpdateLayout();
+                Assert.True(rail.IsVisible);
+                Assert.True(vm.IsBackstageOpen);
+                vm.ShowNotesCommand.Execute(null);
+                window.UpdateLayout();
+                Assert.False(vm.IsBackstageOpen);
+                Assert.Equal(tab, vm.ActiveRibbonTab);
+                Assert.Equal(treeRows, vm.NotebookTreeRows.ToArray());
+                vm.ShowNotesCommand.Execute(null);
+                window.UpdateLayout();
+                Assert.False(vm.IsSectionPaneOpen);
+                Assert.Equal(viewportWidth, leftCanvas.ActualWidth);
+                vm.ShowNotesCommand.Execute(null);
+                window.UpdateLayout();
+                Assert.True(vm.IsSectionPaneOpen);
+                Assert.Equal(viewportWidth, leftCanvas.ActualWidth);
+                Assert.DoesNotContain(VisualDescendants(window).OfType<Button>(), button => button.ToolTip?.ToString() == "搜索笔记");
                 Assert.Equal(ScrollBarVisibility.Hidden, Assert.IsType<ScrollViewer>(window.FindName("SectionScroll")).VerticalScrollBarVisibility);
 
-                // 9. Full-page chrome: transient panes start closed and the rail leaves no dead column.
+                // 9. Full-page chrome: transient panes start closed; Notes in the persistent rail restores them.
                 vm.IsFullPageMode = true;
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
@@ -172,6 +207,7 @@ public class UiRenderTests
 
                 Assert.Equal(0, workspaceLayout.ColumnDefinitions[0].ActualWidth);
                 Assert.False(sectionPane.IsVisible);
+                Assert.True(rail.IsVisible);
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(canvasActions));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addSection));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addPage));
@@ -187,7 +223,7 @@ public class UiRenderTests
                 Assert.True(floatingToolbar.TranslatePoint(new Point(floatingToolbar.ActualWidth, 0), window).X
                     < canvasActions.TranslatePoint(new Point(0, 0), window).X);
 
-                vm.ToggleSectionPaneCommand.Execute(null);
+                vm.ShowNotesCommand.Execute(null);
                 CaptureVisual(window, 1440, 900, "win_10_fullpage_panes.png");
                 Assert.Equal(196, sectionPane.ActualWidth);
                 Assert.Equal(0, workspaceLayout.ColumnDefinitions[1].ActualWidth);

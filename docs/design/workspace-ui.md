@@ -1,30 +1,33 @@
 # Workspace Navigation and Drawing UI
 
-Last verified: 2026-12-03
+Last verified: 2026-12-10
 
 Read this document before changing notebook/section/page navigation, drawing-tool configuration, or
 the dark workspace chrome.
 
 Android explicit folder opening/creation and first-run selection follow `android-folder-selection.md`.
 
-## Current navigation and appearance (2026-12-03, rail restored 2026-12-07)
+## Current navigation and appearance (2026-12-10)
 
-User correction 2026-12-07: the file-tree toggle belongs inside the workspace, not in the tab row.
-Normal view again has a persistent 32 px/dp rail left of the tree (below the ribbon) holding the single
-`显示或隐藏文件栏` toggle; full-page hides the rail and keeps its floating folder button. The file tree
-shows no scroll bar (Windows `Hidden`, Android scroll bars disabled); wheel/touch scrolling is unchanged.
-Full-page quick-toolbar buttons reuse the regular ribbon's glyphs, tints (colored ink keeps its color,
-black ink uses the theme text color, tags use the tag red) and Android button sizes.
+The user's 2026-12-10 correction replaces the proposed single-level drill-down with Shale's
+expandable multi-level file panel. One persistent 32 px/dp rail contains Notes and Settings;
+Notes toggles the file tree when already in the editor, or returns from Settings while preserving
+selection, expansion, scroll, active tool tab and full-page mode. Settings reuses Backstage's
+existing file/export/print/sync/options content; it is no longer a tab among tool categories.
 
-The accepted `material-expressive.md` requirements supersede the historical two-pane visual
-contract below. Both native clients show one 196 px/dp file tree with folders and their pages
-inline; notebook/section names are internal compatibility types, not separate visible concepts.
-The regular category row/ribbon stay at 34/50 px/dp, commands use icons and functional values,
-and full-page mode hides the regular chrome in favor of the canvas, content-sized floating
-tools and small restore/search/exit controls. A transient full-page tree overlays the canvas.
-The old page-pane mode remains readable in preferences but has no separate visible pane or
-mode selector. Existing context operations, manual ordering, save/load barriers, first-click
-tool selection, second-click parameters and input behavior remain in force.
+The one opaque 196 px/dp tree overlays the canvas, with a thin inner border and no visible scroll
+bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The native tree,
+manual ordering, context menus and save/loading/conflict barriers remain the owners of all file
+operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
+
+Normal chrome retains the 34/50 px/dp category row/ribbon. Full-page hides those two rows and keeps
+the compact Notes/Settings rail plus content-sized floating tools; Notes restores its temporary
+tree. The duplicate upper-left file action and canvas Search action are removed; the upper-right
+expand/exit action stays. Android category selection now matches Windows' underline.
+Full-page quick tools keep the exact normal ribbon glyphs and tints.
+
+复用其他项目代码时须重新审查相关 `docs/design/`，不能直接复制。The following historical two-pane
+specification is superseded where it conflicts with this compact, single-tree navigation contract.
 
 The user confirmed that every folder level can directly contain pages, including top-level
 folders. The internal compatibility adapter must never appear as another visible folder;
@@ -267,9 +270,9 @@ The `视图` tab is working and follows the same compact, icon-only ribbon langu
 does not add explanatory captions; only functional values such as the current zoom percentage and
 paper-size menu names are visible. Accessibility descriptions and hover tooltips remain present.
 
-- `整页视图` and `普通视图` drive the existing full-page chrome state. Normal view exposes search
-  and enter-full-page at the paper's top-right; full-page view exposes the floating-toolbar pen,
-  search, and exit-full-page controls.
+- `整页视图` and `普通视图` drive the existing full-page chrome state. Normal view exposes
+  enter-full-page at the paper's top-right; full-page view exposes the floating-toolbar pen and
+  exit-full-page controls. The persistent Notes rail restores the tree in either mode.
 - Zoom uses the shared `ViewportState`: the preset menu contains 50/75/100/125/150/200/400/800/1600/3200/6400%,
   with discrete zoom in/out, 100% reset, and page-width fit. A lock icon directly to the left of
   the percentage disables only finger-pinch scale changes while continuing to allow two-finger

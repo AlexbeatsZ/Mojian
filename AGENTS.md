@@ -9,6 +9,13 @@
 
 # Current State
 
+- **2026-12-10 0.9.6/code57**: persistent Notes/Settings rail, Shale-style overlay multi-level tree,
+  unchanged canvas width, native tree/context/menu/save models reused; no Search/upper-left duplicate.
+  Zoom lock uses open/closed Material icons; all74 registered aliases have native Material resources.
+  Windows31 targeted regressions and Android357 JVM (0fail/1skip), both lints and two native emulator
+  sizes pass. OMEN in-place delivery and GitHub release receipts are in December log. Physical Android
+  devices are offline; do not claim installation there. Read material-expressive.md/workspace-ui.md.
+
 - **2026-12-09 Windows 0.9.5 / macOS 0.3.2 (code8)**: desktop scroll/two-finger pan follows camera
   direction (down shows lower content) while pen Hand/middle drag and Android tablet two-finger pan
   manipulate the page directly (down shows upper content). macOS fixes inverted `scrollWheel` sign,

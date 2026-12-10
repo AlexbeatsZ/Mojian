@@ -81,10 +81,45 @@ class MaterialChromeIntegrationTest {
                     assertEquals(32f, rail.width / density, .6f)
                     assertEquals(rail, (field(activity, "sectionPaneToggle") as View).parent)
                     assertFalse((field(activity, "sectionScroll") as View).isVerticalScrollBarEnabled)
+                    val lock = field(activity, "floatingZoomLock") as android.view.ViewGroup
+                    assertTrue(lock.getChildAt(0) is android.widget.ImageView)
+                    fun lockPixels(): IntArray {
+                        val drawable = (lock.getChildAt(0) as android.widget.ImageView).drawable.constantState!!.newDrawable().mutate()
+                        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+                        drawable.setBounds(0, 0, 32, 32)
+                        drawable.draw(Canvas(bitmap))
+                        return IntArray(32 * 32).also { bitmap.getPixels(it, 0, 32, 0, 0, 32, 32); bitmap.recycle() }
+                    }
+                    val beforeLock = field(activity, "zoomLocked") as Boolean
+                    val beforeGlyph = lockPixels()
+                    assertTrue(lock.performClick())
+                    assertEquals(!beforeLock, field(activity, "zoomLocked"))
+                    assertEquals(if (beforeLock) "锁定缩放" else "解锁缩放", lock.contentDescription)
+                    assertFalse(beforeGlyph.contentEquals(lockPixels()))
+                    assertTrue(lock.performClick())
+                    assertEquals(beforeLock, field(activity, "zoomLocked"))
+                    val tabs = field(activity, "ribbonTabs") as LinearLayout
+                    assertEquals(listOf("开始", "插入", "绘图", "视图"),
+                        (0 until tabs.childCount).map(tabs::getChildAt).filterIsInstance<android.widget.TextView>().map { it.text.toString() })
+                    val notes = field(activity, "sectionPaneToggle") as View
+                    assertEquals("笔记", notes.contentDescription)
+                    val settings = field(activity, "settingsDestinationButton") as View
+                    assertTrue(settings.performClick())
+                    assertEquals(View.GONE, (field(activity, "rootLayout") as View).visibility)
+                    assertEquals(View.VISIBLE, rail.visibility)
+                    assertTrue(notes.performClick())
+                    assertEquals(View.VISIBLE, (field(activity, "rootLayout") as View).visibility)
+                    assertEquals(boundKey, field(activity, "boundPageKey"))
+                    assertEquals(labels, (0 until tree.childCount).map { tree.getChildAt(it).contentDescription?.toString() })
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        assertTrue(settings.performClick())
+                        (field(activity, "settingsBackCallback") as android.window.OnBackInvokedCallback).onBackInvoked()
+                        assertEquals(View.VISIBLE, (field(activity, "rootLayout") as View).visibility)
+                    }
                     capture(activity, "android-normal-dark.png")
                     call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), true)
                     assertEquals(View.GONE, (field(activity, "ribbonTabs") as View).visibility)
-                    assertEquals(View.GONE, rail.visibility)
+                    assertEquals(View.VISIBLE, rail.visibility)
                     assertEquals(View.GONE, (field(activity, "drawingRibbon") as View).visibility)
                     assertEquals(View.VISIBLE, (field(activity, "floatingToolbox") as View).visibility)
                     call(activity, "applyChromeAppearance", arrayOf(ChromeAppearance::class.java), ChromeAppearance("custom", Color.parseColor("#307B62"), "light"))
@@ -92,6 +127,7 @@ class MaterialChromeIntegrationTest {
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     val palette = field(activity, "chromePalette") as ChromePalette
+                    assertEquals(palette.text, (field(activity, "floatingZoomLabel") as android.widget.TextView).currentTextColor)
                     assertEquals(Color.parseColor("#196B52"), palette.primary)
                     if (com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
                         val light = ChromePalette.create(activity, ChromeAppearance("system", mode = "light"))
@@ -99,15 +135,17 @@ class MaterialChromeIntegrationTest {
                         assertNotEquals("System palette must support independent light/dark modes", light.surface, dark.surface)
                         assertTrue(Color.luminance(light.surface) > Color.luminance(dark.surface))
                     }
-                    val folderButtons = field(activity, "fullPagePaneButtons") as View
-                    check(folderButtons.visibility == View.VISIBLE && folderButtons.width > 0 && folderButtons.height > 0) {
-                        "Folder restore action: visibility=${folderButtons.visibility} size=${folderButtons.width}x${folderButtons.height}"
-                    }
                     val floating = field(activity, "floatingToolbox") as View
                     val actions = field(activity, "fullPageToggle") as View
-                    check(floating.top >= actions.bottom) { "Floating tools overlap canvas actions" }
+                    val floatingBounds = android.graphics.Rect()
+                    val actionBounds = android.graphics.Rect()
+                    floating.getGlobalVisibleRect(floatingBounds)
+                    actions.getGlobalVisibleRect(actionBounds)
+                    check(!android.graphics.Rect.intersects(floatingBounds, actionBounds)) {
+                        "Floating tools overlap canvas actions: $floatingBounds / $actionBounds"
+                    }
                     capture(activity, "android-fullpage-light.png")
-                    assertTrue((field(activity, "fullPageSectionPaneToggle") as View).performClick())
+                    assertTrue((field(activity, "sectionPaneToggle") as View).performClick())
                     assertTrue((field(activity, "workspaceChrome") as MaterialWorkspaceLayout).drawerOpen)
                 }
                 instrumentation.waitForIdleSync()

@@ -570,7 +570,16 @@ public sealed partial class MainViewModel : ObservableObject
             if (value.HasValue) ReadingViewEnabled = false;
         }
     }
-    public bool IsBackstageOpen { get => _isBackstageOpen; set => SetField(ref _isBackstageOpen, value); }
+    public bool IsBackstageOpen
+    {
+        get => _isBackstageOpen;
+        set
+        {
+            if (!SetField(ref _isBackstageOpen, value)) return;
+            OnPropertyChanged(nameof(IsNotesDestination));
+        }
+    }
+    public bool IsNotesDestination => !IsBackstageOpen;
 
     public string BackstageTab
     {
@@ -651,6 +660,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand SetPaperKindCommand { get; }
     public ICommand SetImageDisplayModeCommand { get; }
     public ICommand SetPdfDisplayModeCommand { get; }
+    public ICommand ShowNotesCommand { get; }
     public ICommand OpenBackstageCommand { get; }
     public ICommand CloseBackstageCommand { get; }
     public ICommand SelectBackstageTabCommand { get; }
@@ -721,6 +731,11 @@ public sealed partial class MainViewModel : ObservableObject
         SetPaperKindCommand = new RelayCommand<PaperKind>(SetPaperKind);
         SetImageDisplayModeCommand = new RelayCommand<ImageImportDisplayMode>(mode => ImageDisplayMode = mode);
         SetPdfDisplayModeCommand = new RelayCommand<ImageImportDisplayMode>(mode => PdfDisplayMode = mode);
+        ShowNotesCommand = new RelayCommand(() =>
+        {
+            if (IsBackstageOpen) IsBackstageOpen = false;
+            else ToggleSectionPaneCommand.Execute(null);
+        });
         OpenBackstageCommand = new RelayCommand(() => IsBackstageOpen = true);
         CloseBackstageCommand = new RelayCommand(() => IsBackstageOpen = false);
         SelectBackstageTabCommand = new RelayCommand<string>(tab => BackstageTab = tab ?? "Info");

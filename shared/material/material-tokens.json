@@ -122,6 +122,8 @@
     "appearance": "palette",
     "sync": "sync",
     "close": "close",
-    "back": "arrow_back"
+    "back": "arrow_back",
+    "settings": "settings",
+    "lock_open": "lock_open"
   }
 }

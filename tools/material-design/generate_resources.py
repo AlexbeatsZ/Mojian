@@ -27,8 +27,8 @@ ICONS = {
     "eraser": "ink_eraser", "eye_off": "visibility_off", "full_screen_maximize": "fullscreen",
     "full_screen_minimize": "fullscreen_exit", "hand_left": "pan_tool", "highlight": "ink_highlighter",
     "highlight_text": "format_ink_highlighter", "image": "image", "insert_space": "expand",
-    "lasso": "lasso_select", "link": "link", "lock_closed": "lock", "navigation": "menu",
-    "notebook": "book_2", "page_width": "width", "paint_brush": "format_paint", "panel_left": "side_navigation",
+    "lasso": "lasso_select", "link": "link", "lock_closed": "lock", "lock_open": "lock_open", "navigation": "menu",
+    "settings": "settings", "notebook": "book_2", "page_width": "width", "paint_brush": "format_paint", "panel_left": "side_navigation",
     "pen": "stylus_note", "rule_lines": "format_line_spacing", "search": "search", "shapes": "shapes",
     "split_view": "splitscreen", "sticker": "sticky_note_2", "style_guide": "palette", "table": "table",
     "table_simple": "table_chart", "tag": "label", "tag_search": "label_important",
@@ -148,6 +148,12 @@ def generate() -> None:
                   f'        <path android:fillColor="#FFFFFFFF" android:pathData="{escape(paths)}" />',
                   '    </group>', '</vector>']
         (ANDROID / f"res/drawable/ic_material_{key}.xml").write_text("\n".join(vector) + "\n")
+    # Legacy image consumers reuse the same official geometry and semantic tint.
+    for key in ("insert_space", "rule_lines"):
+        geometries += [f'    <DrawingImage x:Key="FluentDrawing_{key}">',
+                       '        <DrawingImage.Drawing>',
+                       f'            <GeometryDrawing Brush="{{DynamicResource TextPrimary}}" Geometry="{{StaticResource Fluent_{key}}}" />',
+                       '        </DrawingImage.Drawing>', '    </DrawingImage>']
     geometries.append('</ResourceDictionary>')
     write_resource_dictionary(WINDOWS / "Themes/IconResources.xaml", "\n".join(geometries))
 

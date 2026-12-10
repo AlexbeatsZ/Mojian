@@ -93,7 +93,7 @@ internal fun chromeBackground(context: Context, fill: Int, primary: Int, radius:
     return RippleDrawable(android.content.res.ColorStateList.valueOf((primary and 0x00FFFFFF) or 0x22000000), shape(fill), shape(Color.WHITE))
 }
 
-/** One 196 dp file tree. Compact/full-page navigation overlays the canvas. */
+/** One 196 dp file tree overlays the canvas, matching Shale without changing its viewport. */
 internal class MaterialWorkspaceLayout(context: Context, private var tree: View, private val canvas: View) : FrameLayout(context) {
     private var preferred = true
     private var fullPage = false
@@ -126,14 +126,13 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
         val treeWidth = minOf(dp(196), (width - dp(44)).coerceAtLeast(0))
         tree.visibility = if (inline || drawerOpen) VISIBLE else GONE
         tree.measure(MeasureSpec.makeMeasureSpec(treeWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
-        canvas.measure(MeasureSpec.makeMeasureSpec(width - if (inline) treeWidth else 0, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        canvas.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
         setMeasuredDimension(width, height)
     }
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val inline = !fullPage && width >= dp(600) && preferred
-        canvas.layout(if (inline) tree.measuredWidth else 0, 0, width, height)
+        canvas.layout(0, 0, width, height)
         tree.layout(0, 0, tree.measuredWidth, height)
-        tree.elevation = if (inline) 0f else dp(12).toFloat()
+        tree.elevation = 0f
     }
 }
 

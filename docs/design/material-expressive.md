@@ -1,6 +1,6 @@
 # Material 3 Expressive experiment
 
-Last verified: 2026-12-03. Branch: `codex/material-3-expressive`.
+Last verified: 2026-12-10. The accepted Material baseline is integrated into `master`.
 Status: preview accepted by the user on 2026-12-03. The user explicitly chose to finish
 Android/Windows native implementation and verification before merging into master.
 Native Android/Windows implementation, runtime verification and both 0.9.0 deliverables are
@@ -26,8 +26,9 @@ the older two-pane workspace specification where explicitly changed below.
 - Editor baseline: 34 px tab row, 50 px regular toolbar, approximately 196 px file sidebar.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
-- 2026-12-07 user correction: the file-tree toggle stays in a 32 px/dp workspace rail (not the tab row),
-  the tree has no visible scroll bar, and full-page quick tools reuse the regular ribbon icons exactly.
+- 2026-12-10 continuation: a persistent 32 px/dp Notes/Settings rail owns the tree toggle, including
+  full-page mode; the file tree follows Shale's overlay form. See the accepted panel contract below.
+  The tree has no visible scroll bar; full-page quick tools reuse regular ribbon icons exactly.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
   navigation, permanent tool captions, breadcrumb card in the editor. The 2026-12-06 user request explicitly adds a compact bottom-center
   floating zoom strip (minus/value/plus/lock), available in normal and full-page mode.
@@ -39,8 +40,8 @@ the older two-pane workspace specification where explicitly changed below.
   conversation renderer did not load that font and exposed clipped English names on 2026-12-03.
   Use platform system text fonts in the self-contained preview; no external fonts are required.
 - Full-page mode hides the tab row, regular ribbon and file tree, handing the view to the
-  canvas and content-sized floating quick toolbar. Existing small floating restore/search/
-  toolbar-toggle/exit actions remain. Reopening the tree is transient and does not restore
+  canvas and content-sized floating quick toolbar. The persistent Notes rail and small floating
+  toolbar-toggle/exit actions remain; Search and the upper-left restore action are removed. Reopening the tree is transient and does not restore
   the normal chrome. Leaving full-page restores normal tree state. The quick toolbar measures
   only its configured buttons and preserves their selected order.
 - Preserve the first-click-select / second-click-parameters tool contract, save barriers,
@@ -154,23 +155,41 @@ Release retains the production signer/identity and both clients retain the produ
 workspace/input/storage design documents instead of copying another project's implementation.
 Native physical pen and actual system-palette acceptance remain separate from compilation.
 
-## Proposed file panel: single-level drill-down (2026-12-07, not implemented)
+## Accepted Shale-style file panel (2026-12-10)
 
-User-discussed idea, recorded for a later preview; the accepted multi-level tree stays in force until
-the user approves a preview. It follows the compact form of M3's list-detail layout (one pane at a
-time, like a phone file manager), so it is within the design system.
+The user resumed the interrupted 2026-12-07 navigation preview, explicitly replaced its single-level
+drill-down with Shale's file-panel form, and asked to reuse existing code wherever possible.
+The native Windows/Android tree and settings implementations are the reuse boundary; Shale's
+React components are a behavioral reference, not a second embedded UI runtime.
 
-- One panel of the same width (about 196 px/dp) inside the existing 32 px/dp rail layout; no second pane.
-- The panel lists only the current folder: subfolders (trailing `›`) and pages mixed in manual order.
-  Tapping a folder replaces the list with that folder; tapping a page opens it.
-- A small title bar: back arrow plus the current folder name; at the library root, no back arrow.
-  Clickable breadcrumb segments are allowed by M3 but not the default: the user has few levels and
-  small segments invite mis-taps on phones.
-- Remember each folder's last scroll position, so returning to a parent lands where the user left it.
-- Entering/leaving a folder uses M3 shared-axis X motion (forward slides in from the right).
-- New folder/page are created in the folder being shown. Trade-offs to show in the preview: no
-  whole-library overview, more taps across folders, and cross-folder moves via a "move to" menu
-  instead of tree drag-and-drop.
+- A persistent 32 px/dp rail contains **Notes** and **Settings**, including full-page mode. There is
+  no Search destination. Clicking Notes while already in Notes toggles the one file tree. Clicking
+  Notes from Settings returns to the existing editor without changing its selected page, tab,
+  expanded folders or normal/full-page state. Repeated Settings clicks keep the current host.
+- Keep the existing expandable, nested folder/page tree and 196 px/dp default width. Every folder
+  level may contain pages directly. Preserve manual ordering, creation, context menus, selected page,
+  conflict review and all save/loading barriers; do not replace it with a current-folder-only list.
+- Like Shale, the opaque panel overlays the canvas with a thin inner border and hidden scroll bars;
+  opening/closing it does not resize the canvas or change its viewport. Keep the tree instance and
+  scroll position while switching between Notes and Settings. This changes chrome, not storage.
+- Zoom locking uses Google's official open/closed lock symbols in both the bottom zoom strip and
+  View ribbon, never a permanent text label. Tooltips/accessibility name the next action. All 74
+  registered icon aliases have native Material resources; legacy `Fluent_*` keys are compatibility
+  names. Windows image-based space/background commands wrap the same official geometry, and
+  Android Material icons use semantic tint. Theme changes update the entire zoom strip.
+- Notes replaces the redundant upper-left restore action, including full-page mode. Retain the
+  upper-right expand/exit-full-page action and floating-toolbar toggle. Remove the canvas Search
+  action. The existing search implementation may remain for compatible commands; do not add a new
+  search destination or placeholder feature.
+- Normal editor tabs remain Start/Insert/Draw/View, 34 px/dp with a 50 px/dp toolbar. File operations,
+  export, print, sync and options reuse the existing Settings/Backstage destination. Android tab
+  selection uses an underline, matching Windows, rather than a navigation pill.
+- Full-page keeps the compact rail and existing content-sized quick toolbar; its temporary file tree
+  closes on entry and is restored through Notes. Exiting retains the normal-view tree preference.
+
+复用其他项目代码时，必须重新审查 `docs/design/` 中相关设计，不能直接复制。This implementation
+reviewed Shale's `workspace-sidebars.md`, `FileTree.tsx` and `SidebarDock.tsx`; Mojian keeps its native
+models, pointer routing, persistence and platform-specific adapters.
 
 ## MD3 review (2026-12-07)
 
@@ -191,10 +210,14 @@ requirement, which wins. Not yet implemented unless stated.
 - Color: about 50 literal colors remain in Windows XAML (canvas surround, split divider, conflict
   title, combo popup border, PDF badge); Android status/conflict chips are fixed `#EE232323` and
   insert icons use fixed RGB tints, so light/custom themes are inconsistent.
+The 2026-12-10 navigation continuation resolves the Notes/Settings destination and Android tab
+underline items. The remaining review is historical evidence, not a claim that this release fixes
+loading architecture, all dialogs, all colors or all motion.
+
 - Shape/type: corner radii 2/10/13/16 dp mix outside the M3 shape scale; labels use fixed 11 sp/px
   instead of type-scale roles. [Compact 34/50/196 chrome and 28–34 dp controls below the 48 dp touch
-  target are the user's explicit editor requirement.] [Single file tree instead of a navigation
-  drawer/rail; icon-only ribbons without labels.] [Windows indicator is a replay of the official
+  target are the user's explicit editor requirement.] [Compact file tree beside the Notes/Settings
+  destination rail and icon-only ribbons without labels.] [Windows indicator is a replay of the official
   reference, not a native component, as accepted.]
 
 ## Official references
