@@ -270,4 +270,48 @@ public class ViewportStateTests
             inAir: false,
             rightButtonGestureIntent: false));
     }
+
+    [Fact]
+    public void DesktopWheelAndTwoFingerCameraModeRevealLowerRightWhilePageModeMovesPaper()
+    {
+        var viewport = new ViewportState();
+
+        // Mouse wheel down (-120) moves the camera downward (TranslationY decreases to show lower content).
+        var (vdx, vdy) = ViewportState.VerticalWheelPanDelta(-120, shiftPressed: false);
+        viewport.Pan(vdx, vdy);
+        Assert.Equal(0f, viewport.TranslationX);
+        Assert.Equal(-60f, viewport.TranslationY);
+
+        // Shift + wheel down (-120) and WM_MOUSEHWHEEL right (+120) both move the camera right (TranslationX decreases).
+        var (sdx, sdy) = ViewportState.VerticalWheelPanDelta(-120, shiftPressed: true);
+        viewport.Pan(sdx, sdy);
+        Assert.Equal(-60f, viewport.TranslationX);
+        Assert.Equal(-60f, viewport.TranslationY);
+
+        var (hdx, hdy) = ViewportState.HorizontalWheelPanDelta(120);
+        viewport.Pan(hdx, hdy);
+        Assert.Equal(-120f, viewport.TranslationX);
+        Assert.Equal(-60f, viewport.TranslationY);
+
+        // Desktop two-finger pan down/right in camera mode moves the camera down/right (negative translation).
+        var (cdx, cdy) = ViewportState.TwoFingerPanDelta(25, 40, followsCamera: true);
+        Assert.Equal(-25f, cdx);
+        Assert.Equal(-40f, cdy);
+
+        // Page mode (touchscreen) keeps direct paper tracking (positive translation moves paper down/right).
+        var (pdx, pdy) = ViewportState.TwoFingerPanDelta(25, 40, followsCamera: false);
+        Assert.Equal(25f, pdx);
+        Assert.Equal(40f, pdy);
+    }
+
+    [Fact]
+    public void TwoFingerPanFollowsCameraDefaultsTrueAndPersistsInWorkspaceSettings()
+    {
+        var settings = new WorkspaceSettings();
+        Assert.True(settings.TwoFingerPanFollowsCamera);
+        settings.TwoFingerPanFollowsCamera = false;
+        var roundTrip = System.Text.Json.JsonSerializer.Deserialize<WorkspaceSettings>(
+            System.Text.Json.JsonSerializer.Serialize(settings))!;
+        Assert.False(roundTrip.TwoFingerPanFollowsCamera);
+    }
 }

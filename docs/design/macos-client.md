@@ -80,8 +80,11 @@ device-local preferences and never rewrite canonical files. Context menus offer 
 ## Native interaction and rendering
 
 Native mouse selects/marquee by default; explicit mouse writing enables the pen tools. Tablet
-point events carry pressure/tilt. Option/middle drag pans, scrolling pans, pinch/Command-scroll
-anchor zoom. Selection uses the existing body-first eight handles and ratio-preserving corners.
+point events carry pressure/tilt. Option/middle/Hand drag pans the paper directly (dragging down
+reveals upper content); `scrollWheel` applies AppKit `scrollingDeltaX/Y` additively in flipped
+coordinates (scaling line-based discrete mouse wheel deltas and supporting `Shift` horizontal
+scroll) so wheel and two-finger downward scrolling follow system scroll direction (camera-down
+when Natural Scrolling is off); pinch and Command-scroll anchor zoom (wheel up zooms in). Selection uses the existing body-first eight handles and ratio-preserving corners.
 Temporary right lasso and Escape cancellation do not change the active tool. Native NSTextView
 editor supports input methods and multiline text; text responders retain ordinary editing shortcuts.
 

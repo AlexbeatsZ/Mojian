@@ -158,10 +158,41 @@ import MojianCore
         guard !ids.isEmpty else { return }
         d.strokes.removeAll { ids.contains($0["id"].string) }; session.document = d; renderer.bind(d)
     }
+    /// Applies scroll-wheel / two-finger scroll deltas to a flipped document viewport.
+    /// AppKit already delivers `scrollingDeltaX/Y` in content-translation sign (with system scroll
+    /// direction applied), while pen/middle-button Hand drag moves the paper directly with the pointer.
+    static func applyScroll(
+        to viewport: inout Viewport,
+        deltaX: Double,
+        deltaY: Double,
+        hasPreciseDeltas: Bool,
+        commandPressed: Bool,
+        shiftPressed: Bool,
+        anchor: CGPoint
+    ) {
+        let unit = hasPreciseDeltas ? 1.0 : 12.0
+        let dx = deltaX * unit
+        let dy = deltaY * unit
+        if commandPressed {
+            let step = max(-0.5, min(0.5, dy * 0.01))
+            viewport.zoom(viewport.scale * exp(step), anchor: anchor)
+        } else if shiftPressed && dx == 0 && dy != 0 {
+            viewport.x += dy
+        } else {
+            viewport.x += dx
+            viewport.y += dy
+        }
+    }
     override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) {
-            viewport.zoom(viewport.scale * exp(-Double(event.scrollingDeltaY) * 0.01), anchor: location(event))
-        } else { viewport.x -= event.scrollingDeltaX; viewport.y -= event.scrollingDeltaY }
+        Self.applyScroll(
+            to: &viewport,
+            deltaX: Double(event.scrollingDeltaX),
+            deltaY: Double(event.scrollingDeltaY),
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            commandPressed: event.modifierFlags.contains(.command),
+            shiftPressed: event.modifierFlags.contains(.shift),
+            anchor: location(event)
+        )
         session.remember(viewport); viewportChanged?(); needsDisplay = true
     }
     override func magnify(with event: NSEvent) {

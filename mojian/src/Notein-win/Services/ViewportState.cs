@@ -49,6 +49,17 @@ public class ViewportState
         TranslationY += deltaY;
     }
 
+    public static (float DeltaX, float DeltaY) VerticalWheelPanDelta(int wheelDelta, bool shiftPressed) =>
+        shiftPressed ? (wheelDelta / 2f, 0f) : (0f, wheelDelta / 2f);
+
+    public static (float DeltaX, float DeltaY) HorizontalWheelPanDelta(int wheelDelta) =>
+        (-wheelDelta / 2f, 0f);
+
+    public static (float DeltaX, float DeltaY) TwoFingerPanDelta(double translationX, double translationY, bool followsCamera) =>
+        followsCamera
+            ? ((float)-translationX, (float)-translationY)
+            : ((float)translationX, (float)translationY);
+
     public void ZoomAt(float viewX, float viewY, float factor)
     {
         var anchorX = (viewX - TranslationX) / Scale;

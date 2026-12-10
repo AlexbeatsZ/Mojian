@@ -428,13 +428,13 @@
                     <Border Grid.Column="0" PreviewMouseDown="OnLeftCanvasFocus">
                         <controls:NoteCanvas x:Name="LeftCanvas" Document="{Binding PrimaryDocument}" Appearance="{Binding PrimaryPageAppearance}" PageTitle="{Binding PrimaryPageTitle}"
                                              SelectedTool="{Binding SelectedTool}" SingleFingerPanEnabled="{Binding SingleFingerPanEnabled}"
-                                             PanoramaSensitivity="{Binding PanoramaSensitivity}" InsertSpaceModeEnabled="{Binding InsertSpaceModeEnabled}" ReadingViewEnabled="{Binding ReadingViewEnabled}" PendingTagKind="{Binding PendingTagKind, Mode=TwoWay}" ZoomLocked="{Binding ZoomLocked}" PredictionEnabled="{Binding PredictionEnabled}" />
+                                             PanoramaSensitivity="{Binding PanoramaSensitivity}" TwoFingerPanFollowsCamera="{Binding TwoFingerPanFollowsCamera}" InsertSpaceModeEnabled="{Binding InsertSpaceModeEnabled}" ReadingViewEnabled="{Binding ReadingViewEnabled}" PendingTagKind="{Binding PendingTagKind, Mode=TwoWay}" ZoomLocked="{Binding ZoomLocked}" PredictionEnabled="{Binding PredictionEnabled}" />
                     </Border>
                     <Border Grid.Column="1" Width="7" Background="#2A2A2A" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1,0" Visibility="{Binding IsSplitView, Converter={StaticResource BoolToVisibility}}" />
                     <Border Grid.Column="2" PreviewMouseDown="OnRightCanvasFocus" Visibility="{Binding IsSplitView, Converter={StaticResource BoolToVisibility}}">
                         <controls:NoteCanvas x:Name="RightCanvas" Document="{Binding SecondaryDocument}" Appearance="{Binding SecondaryPageAppearance}" PageTitle="{Binding SecondaryPageTitle}"
                                              SelectedTool="{Binding SelectedTool}" SingleFingerPanEnabled="{Binding SingleFingerPanEnabled}"
-                                             PanoramaSensitivity="{Binding PanoramaSensitivity}" InsertSpaceModeEnabled="{Binding InsertSpaceModeEnabled}" ReadingViewEnabled="{Binding ReadingViewEnabled}" PendingTagKind="{Binding PendingTagKind, Mode=TwoWay}" ZoomLocked="{Binding ZoomLocked}" PredictionEnabled="{Binding PredictionEnabled}" />
+                                             PanoramaSensitivity="{Binding PanoramaSensitivity}" TwoFingerPanFollowsCamera="{Binding TwoFingerPanFollowsCamera}" InsertSpaceModeEnabled="{Binding InsertSpaceModeEnabled}" ReadingViewEnabled="{Binding ReadingViewEnabled}" PendingTagKind="{Binding PendingTagKind, Mode=TwoWay}" ZoomLocked="{Binding ZoomLocked}" PredictionEnabled="{Binding PredictionEnabled}" />
                     </Border>
 
                     <Border x:Name="FloatingZoomBar" Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" PreviewMouseDown="OnFloatingZoomInteraction" Background="{DynamicResource ToolbarBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="16" Padding="4,2">

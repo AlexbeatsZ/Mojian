@@ -108,4 +108,28 @@ final class WorkspaceUITests: XCTestCase {
         let box = FluentIcon.path("M 2 3 L 10 3 C 12 3 12 9 10 9 Z").boundingBoxOfPath
         XCTAssertEqual(box.minX, 2, accuracy: 0.01); XCTAssertEqual(box.minY, 3, accuracy: 0.01)
     }
+    @MainActor func testScrollWheelAndPenPanKeepIndependentDirections() async throws {
+        var viewport = Viewport(scale: 1, x: 100, y: 200)
+        // With Natural Scrolling off on macOS, wheel down and two-finger down produce negative scrollingDeltaY:
+        // viewport.y decreases so the document moves upward and lower content comes into view.
+        NoteCanvas.applyScroll(to: &viewport, deltaX: 0, deltaY: -3, hasPreciseDeltas: false, commandPressed: false, shiftPressed: false, anchor: .zero)
+        XCTAssertEqual(viewport.y, 164, accuracy: 0.001)
+        NoteCanvas.applyScroll(to: &viewport, deltaX: -15, deltaY: -20, hasPreciseDeltas: true, commandPressed: false, shiftPressed: false, anchor: .zero)
+        XCTAssertEqual(viewport.x, 85, accuracy: 0.001)
+        XCTAssertEqual(viewport.y, 144, accuracy: 0.001)
+        // Shift + vertical wheel down scrolls right (viewport.x decreases).
+        NoteCanvas.applyScroll(to: &viewport, deltaX: 0, deltaY: -2, hasPreciseDeltas: false, commandPressed: false, shiftPressed: true, anchor: .zero)
+        XCTAssertEqual(viewport.x, 61, accuracy: 0.001)
+        XCTAssertEqual(viewport.y, 144, accuracy: 0.001)
+        // Command + wheel up zooms in around the anchor; wheel down zooms out.
+        let anchor = CGPoint(x: 240, y: 180)
+        let beforeDoc = viewport.document(anchor)
+        NoteCanvas.applyScroll(to: &viewport, deltaX: 0, deltaY: 2, hasPreciseDeltas: false, commandPressed: true, shiftPressed: false, anchor: anchor)
+        XCTAssertGreaterThan(viewport.scale, 1.0)
+        XCTAssertEqual(viewport.document(anchor).x, beforeDoc.x, accuracy: 0.01)
+        XCTAssertEqual(viewport.document(anchor).y, beforeDoc.y, accuracy: 0.01)
+        let zoomedIn = viewport.scale
+        NoteCanvas.applyScroll(to: &viewport, deltaX: 0, deltaY: -2, hasPreciseDeltas: false, commandPressed: true, shiftPressed: false, anchor: anchor)
+        XCTAssertLessThan(viewport.scale, zoomedIn)
+    }
 }

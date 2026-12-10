@@ -351,6 +351,20 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Desktop two-finger touch pan direction: camera (down shows lower content) vs page (down shows upper content). Pen Hand/middle drag always moves the page.</summary>
+    public bool TwoFingerPanFollowsCamera
+    {
+        get => _settings.TwoFingerPanFollowsCamera;
+        set
+        {
+            if (_settings.TwoFingerPanFollowsCamera == value) return;
+            _settings.TwoFingerPanFollowsCamera = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TwoFingerPanDirectionButtonText));
+            SaveSettings();
+        }
+    }
+
     public ImageImportDisplayMode ImageDisplayMode
     {
         get => _settings.ImageDisplayMode;
@@ -395,6 +409,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string PredictionButtonText => PredictionEnabled ? "开启" : "关闭";
     public string UndoDoubleTapRedoButtonText => UndoDoubleTapRedoEnabled ? "开启" : "关闭";
+    public string TwoFingerPanDirectionButtonText => TwoFingerPanFollowsCamera ? "操作镜头" : "操作页面";
     public string PagePaneModeButtonText => PagePaneMode == PagePaneMode.CurrentSection ? "本层" : "递归";
     public string ImageDisplayModeButtonText => ImageDisplayMode switch
     {
@@ -416,6 +431,7 @@ public sealed partial class MainViewModel : ObservableObject
     });
 
     public ICommand ToggleUndoDoubleTapRedoCommand => new RelayCommand(() => UndoDoubleTapRedoEnabled = !UndoDoubleTapRedoEnabled);
+    public ICommand ToggleTwoFingerPanDirectionCommand => new RelayCommand(() => TwoFingerPanFollowsCamera = !TwoFingerPanFollowsCamera);
 
     public ICommand TogglePagePaneModeCommand => new RelayCommand(() =>
     {
@@ -1984,6 +2000,8 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(UndoDoubleTapRedoEnabled));
         OnPropertyChanged(nameof(UndoDoubleTapRedoButtonText));
         OnPropertyChanged(nameof(UndoDoubleTapIntervalMillis));
+        OnPropertyChanged(nameof(TwoFingerPanFollowsCamera));
+        OnPropertyChanged(nameof(TwoFingerPanDirectionButtonText));
         OnPropertyChanged(nameof(ImageDisplayMode));
         OnPropertyChanged(nameof(PdfDisplayMode));
         OnPropertyChanged(nameof(PanoramaSensitivity));

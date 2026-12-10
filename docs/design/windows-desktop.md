@@ -211,8 +211,8 @@ Windows-specific realization. Pen Hand/Lasso never changes mouse-left or touch-s
   drag shifts content, while stylus and mouse hover both show its dashed position preview. A mouse
   click that stays below the system drag threshold cancels the insertion and performs the ordinary
   direct tap (Select -> Edit).
-- `Shift+wheel` pans horizontally and ordinary wheel pans vertically; these are fixed gestures, not
-  user-configurable shortcut entries. The old cursor/text-insertion mode does not exist. A blank
+- `Shift+wheel` and `WM_MOUSEHWHEEL` pan horizontally, and ordinary wheel pans vertically in camera direction (down/right reveals lower/right content); these are fixed gestures, not
+  user-configurable shortcut entries. Two-finger touch manipulation defaults to camera direction (`TwoFingerPanFollowsCamera = true` in device-local `WorkspaceSettings`, toggleable under Backstage `选项 → 双指滑动方向` for touchscreens), while pen Hand and middle-button drag always manipulate the page directly. The old cursor/text-insertion mode does not exist. A blank
   primary click/tap creates an uncommitted caret; the first valid character commits it, while focus
   loss, another operation, or page navigation removes an empty temporary box without Undo.
   Empty/whitespace temporary text also owns no visible selection frame; the frame appears only after

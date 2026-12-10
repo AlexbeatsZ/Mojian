@@ -85,6 +85,7 @@ public partial class MainWindow : Window
     private const int WmNcHitTest = 0x0084;
     private const int WmNcLButtonDown = 0x00A1;
     private const int WmNcLButtonUp = 0x00A2;
+    private const int WmMouseHWheel = 0x020E;
     private const int WmNcMouseLeave = 0x02A2;
     private const int HtMaxButton = 9;
     private bool _maximizeCaptionHot;
@@ -149,8 +150,23 @@ public partial class MainWindow : Window
                 handled = true;
                 if (activate) Dispatcher.InvokeAsync(ToggleMaximized);
                 break;
+            case WmMouseHWheel:
+                if (TryHandleHorizontalWheel(wParam, lParam)) handled = true;
+                break;
         }
         return IntPtr.Zero;
+    }
+
+    private bool TryHandleHorizontalWheel(IntPtr wParam, IntPtr lParam)
+    {
+        if (!IsVisible || ViewModel.IsBackstageOpen || PresentationSource.FromVisual(this) == null) return false;
+        var delta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
+        if (delta == 0) return false;
+        var raw = lParam.ToInt64();
+        var screen = new Point((short)(raw & 0xFFFF), (short)((raw >> 16) & 0xFFFF));
+        var hit = VisualTreeHelper.HitTest(this, PointFromScreen(screen))?.VisualHit;
+        var canvas = hit as NoteCanvas ?? (hit != null ? FindAncestor<NoteCanvas>(hit) : null);
+        return canvas != null && canvas.HandleHorizontalMouseWheel(delta);
     }
 
     private bool IsOverMaximizeCaption(IntPtr lParam)

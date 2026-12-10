@@ -210,6 +210,8 @@ public partial class NoteCanvas : UserControl
         nameof(PredictionEnabled), typeof(bool), typeof(NoteCanvas), new PropertyMetadata(true));
     public static readonly DependencyProperty PanoramaSensitivityProperty = DependencyProperty.Register(
         nameof(PanoramaSensitivity), typeof(double), typeof(NoteCanvas), new PropertyMetadata(1d));
+    public static readonly DependencyProperty TwoFingerPanFollowsCameraProperty = DependencyProperty.Register(
+        nameof(TwoFingerPanFollowsCamera), typeof(bool), typeof(NoteCanvas), new PropertyMetadata(true));
     public static readonly DependencyProperty ConflictPreviewProperty = DependencyProperty.Register(
         nameof(ConflictPreview), typeof(SyncConflictPreview), typeof(NoteCanvas), new PropertyMetadata(null, OnConflictPreviewChanged));
 
@@ -224,6 +226,7 @@ public partial class NoteCanvas : UserControl
     public bool ZoomLocked { get => (bool)GetValue(ZoomLockedProperty); set => SetValue(ZoomLockedProperty, value); }
     public bool PredictionEnabled { get => (bool)GetValue(PredictionEnabledProperty); set => SetValue(PredictionEnabledProperty, value); }
     public double PanoramaSensitivity { get => (double)GetValue(PanoramaSensitivityProperty); set => SetValue(PanoramaSensitivityProperty, value); }
+    public bool TwoFingerPanFollowsCamera { get => (bool)GetValue(TwoFingerPanFollowsCameraProperty); set => SetValue(TwoFingerPanFollowsCameraProperty, value); }
     /// <summary>A page under sync conflict review is a read-only preview (pan/zoom only) until a version is chosen.</summary>
     public SyncConflictPreview? ConflictPreview { get => (SyncConflictPreview?)GetValue(ConflictPreviewProperty); set => SetValue(ConflictPreviewProperty, value); }
     public bool IsReviewLocked => ConflictPreview?.Matches(Document) == true;
@@ -960,16 +963,22 @@ public partial class NoteCanvas : UserControl
         {
             _viewport.ZoomAt((float)point.X, (float)point.Y, e.Delta > 0 ? 1.12f : 0.89f);
         }
-        else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
-        {
-            _viewport.Pan(e.Delta / 2f, 0);
-        }
         else
         {
-            _viewport.Pan(0, e.Delta / 2f);
+            var (dx, dy) = ViewportState.VerticalWheelPanDelta(e.Delta, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            _viewport.Pan(dx, dy);
         }
         ViewportMutated();
         e.Handled = true;
+    }
+
+    public bool HandleHorizontalMouseWheel(int delta)
+    {
+        if (Document == null || delta == 0) return false;
+        var (dx, dy) = ViewportState.HorizontalWheelPanDelta(delta);
+        _viewport.Pan(dx, dy);
+        ViewportMutated();
+        return true;
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -1503,7 +1512,11 @@ public partial class NoteCanvas : UserControl
         var origin = e.ManipulationOrigin;
         var scale = ZoomLocked ? 1f : (float)e.DeltaManipulation.Scale.X;
         _viewport.ZoomAt((float)origin.X, (float)origin.Y, scale);
-        _viewport.Pan((float)e.DeltaManipulation.Translation.X, (float)e.DeltaManipulation.Translation.Y);
+        var (panX, panY) = ViewportState.TwoFingerPanDelta(
+            e.DeltaManipulation.Translation.X,
+            e.DeltaManipulation.Translation.Y,
+            TwoFingerPanFollowsCamera);
+        _viewport.Pan(panX, panY);
         UpdateTextEditorPositions();
         InvalidateVisual();
         e.Handled = true;

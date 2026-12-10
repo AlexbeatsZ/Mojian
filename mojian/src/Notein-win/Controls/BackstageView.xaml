@@ -241,6 +241,18 @@
                         </DockPanel>
                     </Border>
 
+                    <!-- Row 1d: 双指滑动方向 -->
+                    <Border MinHeight="56" Padding="0,8">
+                        <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Content="{Binding TwoFingerPanDirectionButtonText}" Command="{Binding ToggleTwoFingerPanDirectionCommand}"
+                                    Style="{StaticResource ActionCard}" Width="100" Height="36" HorizontalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="双指滑动方向" Foreground="{DynamicResource TextPrimary}" FontSize="14" />
+                                <TextBlock Text="操作镜头：双指向下滑动显示下方内容（适配电脑数位板/滚轮习惯）；操作页面：双指向下滑动把纸面向下拖（适配触摸屏）。笔的抓手和中键拖动始终操作页面。" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
                     <!-- Row 3: 图片导入显示 -->
                     <Border MinHeight="56" Padding="0,8" Visibility="{Binding IsDarkPageBackground, Converter={StaticResource BoolToVisibility}}">
                         <DockPanel LastChildFill="True">

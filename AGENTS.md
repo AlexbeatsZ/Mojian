@@ -9,6 +9,13 @@
 
 # Current State
 
+- **2026-12-09 Windows 0.9.5 / macOS 0.3.2 (code8)**: desktop scroll/two-finger pan follows camera
+  direction (down shows lower content) while pen Hand/middle drag and Android tablet two-finger pan
+  manipulate the page directly (down shows upper content). macOS fixes inverted `scrollWheel` sign,
+  scales non-precise wheel deltas, fixes `Cmd+wheel` zoom direction and adds `Shift+wheel` horizontal
+  pan; Windows adds `WM_MOUSEHWHEEL` and device-local `TwoFingerPanFollowsCamera` (default `true`,
+  Backstage `选项 → 双指滑动方向`). Read `docs/design/input-gestures.md`.
+
 - **2026-12-07 0.9.3/code56**: file-tree toggle back in a 32 px/dp workspace rail, no tree scroll bar,
   full-page tools reuse ribbon icons/tints. Windows sync fix: deletion recovery never restores v2
   paths; v2-only conflicts/deferred receipts are dropped after retirement (native-sync.md "Retired v2
