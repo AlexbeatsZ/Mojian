@@ -106,6 +106,76 @@ class FolderLibraryContractsTest {
         assertEquals("shared PDF", File(folder.assetDirectory(owner), "source.pdf").readText())
     }
 
+    @Test fun corruptedAdoptedPageRecoversIdentityWithPendingReceiptAndOtherCopies() = withRoot { root ->
+        val folder = FolderLibrary(root)
+        val id = "page-original"
+        val original = File(root, "Book/Z-Original.mojian")
+        val pdf = JSONObject().put("sourceOwnerPageId", id).put("sourceAssetName", "source.pdf")
+        val bytes = PageFileFormat.compose(id, "a0", JSONObject().put("pdfPage", pdf), JSONObject()).toString()
+        folder.atomicWrite(original) { it.write(bytes) }
+        File(folder.assetDirectory(id), "source.pdf").apply { parentFile!!.mkdirs(); writeText("original source") }
+        folder.read()
+        val copies = listOf("A", "B", "C").map { original.copyTo(File(original.parentFile, "$it.mojian")) }
+        folder.read()
+        val newIds = copies.map { PageFileFormat.readHead(it).id!! }
+        assertEquals(4, (newIds + id).toSet().size)
+        assertEquals(id, PageFileFormat.readHead(original).id)
+        copies.zip(newIds).forEach { (file, copyId) ->
+            val previous = PageFileFormat.readHead(folder.previousFile(file))
+            assertEquals(copyId, previous.id)
+            assertEquals(copyId, previous.page!!.getJSONObject("pdfPage").getString("sourceOwnerPageId"))
+        }
+
+        val damaged = copies.first()
+        val damagedId = newIds.first()
+        val receipt = File(root, ".mojian/duplicate-adoption/$damagedId").apply { mkdirs() }
+        File(receipt, "page-path").writeText("Book/A.mojian")
+        File(receipt, "original.mojian").writeText(bytes)
+        damaged.writeText("{")
+
+        // A second copy was interrupted between publishing its valid previous and current files.
+        val interrupted = copies[1]
+        val interruptedId = newIds[1]
+        val interruptedReceipt = File(root, ".mojian/duplicate-adoption/$interruptedId").apply { mkdirs() }
+        File(interruptedReceipt, "page-path").writeText("Book/B.mojian")
+        File(interruptedReceipt, "original.mojian").writeText(bytes)
+        interrupted.copyTo(File(interruptedReceipt, "page.mojian"))
+        interrupted.writeText(bytes)
+        val reopened = FolderLibrary(root)
+        reopened.read()
+
+        assertEquals(damaged, reopened.pagePath(damagedId))
+        assertEquals("original source", File(reopened.assetDirectory(damagedId), "source.pdf").readText())
+        assertFalse(receipt.exists())
+        assertEquals(interruptedId, PageFileFormat.readHead(interrupted).id)
+        assertEquals("original source", File(reopened.assetDirectory(interruptedId), "source.pdf").readText())
+        assertFalse(interruptedReceipt.exists())
+        assertEquals((newIds + id).toSet(), reopened.index.pages.keys)
+    }
+
+    @Test fun interruptedReceiptPreservesExternallyReplacedPageAndArchivesStaleBackup() = withRoot { root ->
+        val folder = FolderLibrary(root)
+        val id = "page-00000000000000000000000000000001"
+        val current = File(root, "Book/Copy.mojian")
+        val external = PageFileFormat.compose("external-page", "a0", JSONObject(), JSONObject()).toString()
+        folder.atomicWrite(current) { it.write(external) }
+        val backup = folder.previousFile(current)
+        backup.parentFile!!.mkdirs()
+        backup.writeText(PageFileFormat.compose(id, "a0", JSONObject(), JSONObject()).toString())
+        val receipt = File(root, ".mojian/duplicate-adoption/$id").apply { mkdirs() }
+        File(receipt, "page-path").writeText("Book/Copy.mojian")
+        File(receipt, "page.mojian").writeText(backup.readText())
+        File(receipt, "original.mojian").writeText(PageFileFormat.compose("page-original", "a0", JSONObject(), JSONObject()).toString())
+        File(receipt, "previous.mojian").writeText(external)
+        File(folder.assetDirectory(id), "image.png").apply { parentFile!!.mkdirs(); writeText("staged bytes") }
+
+        folder.read()
+        assertEquals(external, current.readText())
+        assertEquals(external, backup.readText())
+        assertEquals("staged bytes", File(root, ".mojian/duplicate-recovery/$id/published-assets/image.png").readText())
+        assertEquals(id, PageFileFormat.readHead(File(root, ".mojian/duplicate-recovery/$id/unpublished-backup.mojian")).id)
+    }
+
     @Test fun incompleteAssetClosureKeepsTheOldIdAndRetries() = withRoot { root ->
         val folder = FolderLibrary(root)
         val originalId = "page-original"

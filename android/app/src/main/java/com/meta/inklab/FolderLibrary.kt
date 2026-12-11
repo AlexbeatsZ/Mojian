@@ -270,6 +270,7 @@ class FolderLibrary(val root: File) {
         synchronized(FolderMutationJournal.gate(root)) {
             FolderMutationJournal.recover(root)
             FolderMutationJournal.cleanup(root)
+            recoverRecordedAdoptions()
             readIndex()
         }
     }
@@ -413,14 +414,22 @@ class FolderLibrary(val root: File) {
                 }
             }
             val loser = absolute(loserPath)
-            val head = PageFileFormat.readHead(loser)
-            val metadata = head.page ?: JSONObject()
-            val content = loser.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject).optJSONObject("content") ?: JSONObject()
+            val receipt = newAdoptionReceipt(copyId)
+            val old = File(receipt, "original.mojian")
+            val identity = adoptionIdentity(loser)
+            copyAdoptionFile(loser, old)
+            val originalHash = checkNotNull(NativeSyncFiles.hash(old))
+            checkAdoptionSource(loser, identity, originalHash)
+            val document = old.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
+            check(document.optString("id") == originalId) { "复制页在接纳期间已变更，请重新加载：$loserPath" }
+            val metadata = document.optJSONObject("page") ?: JSONObject()
+            val content = document.optJSONObject("content") ?: JSONObject()
             val pdf = metadata.optJSONObject("pdfPage")
             val pdfSource = pdf?.optString("sourceAssetName").orEmpty()
             val pdfOwner = pdf?.optString("sourceOwnerPageId").orEmpty().ifBlank { originalId }
             val missing = missingDuplicateAsset(originalId, metadata, content)
             if (missing != null) {
+                clearAdoptionReceipt(receipt)
                 index.deferredDuplicates[loserPath] = missing
                 index.deferredDuplicateOwners += originalId
                 pdf?.optString("sourceOwnerPageId")?.takeIf { it.isNotBlank() }?.let { index.deferredDuplicateOwners += it }
@@ -431,10 +440,21 @@ class FolderLibrary(val root: File) {
             val sharedSource = pdfSource.takeIf { pdfOwner != originalId && it.isNotBlank() &&
                 SharedWorkspaceCodec.items(content.optJSONArray("objects")).any { item -> item.optString("sourceAssetName") == it } }
                 ?.let { File(assetDirectory(pdfOwner), PageContentRepository.safeId(it)) }
-            adoptDuplicateAssets(originalId, copyId, sharedSource) {
-                atomicJson(loser, PageFileFormat.compose(copyId, head.sortKey.orEmpty(), metadata, content))
-                FolderMutationJournal.syncDirectory(loser.parentFile!!)
-            }
+            val prepared = File(receipt, "page.mojian")
+            atomicJson(prepared, PageFileFormat.compose(copyId, document.optString("sortKey"), metadata, content))
+            val proposedBackup = File(receipt, "backup.mojian")
+            copyAdoptionFile(prepared, proposedBackup)
+            val previousFile = previousFile(loser)
+            if (previousFile.isFile) copyAdoptionFile(previousFile, File(receipt, "previous.mojian"))
+            atomicText(File(receipt, "page-path"), loserPath)
+            FolderMutationJournal.syncDirectory(receipt)
+            adoptDuplicateAssets(originalId, copyId, sharedSource, receipt)
+            checkAdoptionSource(loser, identity, originalHash)
+            ensureAdoptionDirectory(previousFile.parentFile!!)
+            renameAdoptionEntry(proposedBackup, previousFile, replace = true)
+            checkAdoptionSource(loser, identity, originalHash)
+            renameAdoptionEntry(prepared, loser, replace = true)
+            clearAdoptionReceipt(receipt)
             val page = index.pageObjects.getValue(loserPath)
             copyInto(page, metadata)
             index.pageMeta[copyId] = metadata.toString()
@@ -467,57 +487,145 @@ class FolderLibrary(val root: File) {
 
     private val duplicateAdoptions get() = File(root, "${FolderNames.HIDDEN_ROOT}/${FolderNames.DUPLICATE_ADOPTION}")
 
-    // A receipt is a private directory named for the new id. Assets move as a whole before the
-    // page's id changes. A restart can distinguish committed copies from interrupted ones by id.
-    private fun adoptDuplicateAssets(originalId: String, copyId: String, sharedSource: File?, writeHead: () -> Unit) {
-        val source = assetDirectory(originalId)
-        if (!source.isDirectory && sharedSource == null) {
-            writeHead()
-            return
-        }
-        val target = assetDirectory(copyId)
-        val receipt = File(duplicateAdoptions, copyId)
-        check(!target.exists() && receipt.mkdirs()) { "无法暂存复制页的附件" }
-        val staged = File(receipt, "assets")
-        check(staged.mkdir())
+    private fun newAdoptionReceipt(id: String): File {
+        val receipt = File(duplicateAdoptions, id)
+        check(!assetDirectory(id).exists() && receipt.mkdirs()) { "无法暂存复制页的附件" }
         FolderMutationJournal.syncDirectory(duplicateAdoptions.parentFile!!)
         FolderMutationJournal.syncDirectory(duplicateAdoptions)
+        return receipt
+    }
+
+    private data class AdoptionIdentity(val size: Long, val key: Any?)
+    private fun adoptionIdentity(file: File): AdoptionIdentity {
+        val attributes = Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        check(attributes.isRegularFile) { "复制页或附件不是普通文件：${file.name}" }
+        return AdoptionIdentity(attributes.size(), attributes.fileKey())
+    }
+
+    private fun checkAdoptionSource(file: File, expected: AdoptionIdentity, hash: String) {
+        check(adoptionIdentity(file) == expected && NativeSyncFiles.hash(file) == hash && adoptionIdentity(file) == expected) {
+            "复制页在接纳期间已变更，请重新加载：${file.name}"
+        }
+    }
+
+    private fun copyAdoptionFile(source: File, target: File) {
+        val identity = adoptionIdentity(source)
+        java.io.FileOutputStream(target).use { output ->
+            source.inputStream().use { it.copyTo(output) }
+            output.fd.sync()
+        }
+        check(adoptionIdentity(source) == identity) { "复制页或附件在接纳期间已变更：${source.name}" }
+    }
+
+    private fun adoptDuplicateAssets(originalId: String, copyId: String, sharedSource: File?, receipt: File) {
+        val source = assetDirectory(originalId)
         val ownedFiles = if (source.isDirectory) source.listFiles()?.toList()
             ?: throw java.io.IOException("无法读取复制页的附件") else emptyList()
         val files = (ownedFiles.filter { Files.isRegularFile(it.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) } +
             listOfNotNull(sharedSource)).distinctBy { it.name }
-        files.forEach { file ->
-            java.io.FileOutputStream(File(staged, file.name)).use { output ->
-                file.inputStream().use { it.copyTo(output) }
-                output.fd.sync()
-            }
-        }
+        if (files.isEmpty()) return
+        val staged = File(receipt, "assets")
+        check(staged.mkdir())
+        files.forEach { file -> copyAdoptionFile(file, File(staged, file.name)) }
         FolderMutationJournal.syncDirectory(staged)
+        val target = assetDirectory(copyId)
+        ensureAdoptionDirectory(target.parentFile!!)
         renameAdoptionEntry(staged, target)
-        writeHead()
+    }
+
+    private fun adoptionHead(file: File): String? = runCatching { PageFileFormat.readHead(file).id }.getOrNull()
+
+    // Reconcile any path-bound receipt before a previous-file fallback can enter the page index.
+    private fun recoverRecordedAdoptions() {
+        duplicateAdoptions.listFiles()?.forEach { receipt ->
+            val record = File(receipt, "page-path")
+            if (!record.isFile) return@forEach
+            val relative = record.readText(Charsets.UTF_8)
+            check(relative.endsWith(FolderNames.PAGE_EXTENSION) && relative.split('/').all {
+                it.isNotEmpty() && !it.startsWith('.') && '\\' !in it && ':' !in it
+            }) { "复制页恢复路径无效" }
+            val current = absolute(relative)
+            var parent = root
+            for (part in relative.split('/')) {
+                parent = File(parent, part)
+                check(!Files.isSymbolicLink(parent.toPath())) { "复制页恢复路径包含符号链接" }
+            }
+            val previous = previousFile(current)
+            val id = receipt.name
+            val prepared = File(receipt, "page.mojian")
+            val snapshot = File(receipt, "original.mojian")
+            val currentId = adoptionHead(current)
+            val hasBackup = adoptionHead(previous) == id
+            if (currentId == id || (current.isFile && currentId == null && hasBackup && !prepared.exists())) {
+                clearAdoptionReceipt(receipt)
+                return@forEach
+            }
+            if (hasBackup && adoptionHead(prepared) == id && currentId != null && currentId == adoptionHead(snapshot)) {
+                val identity = adoptionIdentity(current)
+                val originalHash = NativeSyncFiles.hash(snapshot)
+                if (originalHash != null && NativeSyncFiles.hash(current) == originalHash && adoptionIdentity(current) == identity) {
+                    renameAdoptionEntry(prepared, current, replace = true)
+                    clearAdoptionReceipt(receipt)
+                    return@forEach
+                }
+            }
+
+            val archivedBackup = File(receipt, "unpublished-backup.mojian")
+            if (hasBackup) renameAdoptionEntry(previous, archivedBackup)
+            val oldBackup = File(receipt, "previous.mojian")
+            if (archivedBackup.isFile && !previous.exists() && oldBackup.isFile &&
+                (currentId == null || adoptionHead(oldBackup) == currentId)) renameAdoptionEntry(oldBackup, previous)
+            // Defer moving receipt/asset bytes until the fresh index has checked whether the
+            // new page exists at another path, such as after an external rename.
+        }
+    }
+
+    private fun clearAdoptionReceipt(receipt: File) {
+        // A pre-existing backup can be older than the copied page. Preserve it if its bytes differ.
+        val prior = File(receipt, "previous.mojian")
+        val original = File(receipt, "original.mojian")
+        if (prior.isFile && NativeSyncFiles.hash(prior) != NativeSyncFiles.hash(original)) {
+            archiveAdoptionReceipt(receipt, keepAssets = true)
+            return
+        }
+        for (name in listOf("original.mojian", "previous.mojian", "page-path")) {
+            val stage = File(receipt, name)
+            if (stage.exists()) check(stage.delete()) { "无法清理复制页接纳记录" }
+        }
         if (receipt.delete()) FolderMutationJournal.syncDirectory(duplicateAdoptions)
+        else archiveAdoptionReceipt(receipt, keepAssets = true)
+    }
+
+    private fun archiveAdoptionReceipt(receipt: File, keepAssets: Boolean) {
+        val assets = assetDirectory(receipt.name)
+        if (!keepAssets && assets.exists()) renameAdoptionEntry(assets, File(receipt, "published-assets"))
+        val recovery = File(duplicateAdoptions.parentFile, "duplicate-recovery")
+        ensureAdoptionDirectory(recovery)
+        renameAdoptionEntry(receipt, File(recovery, receipt.name))
     }
 
     private fun recoverDuplicateAdoptions(index: Index) {
         duplicateAdoptions.listFiles()?.forEach { receipt ->
             val id = receipt.name
             if (!receipt.isDirectory || !id.matches(Regex("page-[a-f0-9]{32}"))) return@forEach
-            val target = assetDirectory(id)
-            if (id !in index.pages && target.exists()) {
-                // Preserve interrupted assets outside sync, including any files added externally.
-                renameAdoptionEntry(target, File(receipt, "published-assets"))
-            }
-            if (!receipt.delete()) {
-                val recovery = File(duplicateAdoptions.parentFile, "duplicate-recovery")
-                check(recovery.isDirectory || recovery.mkdirs()) { "无法创建复制页附件恢复目录" }
-                FolderMutationJournal.syncDirectory(recovery.parentFile!!)
-                renameAdoptionEntry(receipt, File(recovery, id))
-            } else FolderMutationJournal.syncDirectory(duplicateAdoptions)
+            if (receipt.list()?.isEmpty() == true && (id in index.pages || !assetDirectory(id).exists()))
+                clearAdoptionReceipt(receipt)
+            else archiveAdoptionReceipt(receipt, keepAssets = id in index.pages)
         }
     }
 
-    private fun renameAdoptionEntry(from: File, to: File) {
-        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    private fun ensureAdoptionDirectory(directory: File) {
+        if (directory.isDirectory) return
+        val parent = checkNotNull(directory.parentFile)
+        ensureAdoptionDirectory(parent)
+        check(directory.mkdir() || directory.isDirectory) { "无法创建复制页附件恢复目录" }
+        FolderMutationJournal.syncDirectory(parent)
+    }
+
+    private fun renameAdoptionEntry(from: File, to: File, replace: Boolean = false) {
+        if (replace) Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        else Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
         FolderMutationJournal.syncDirectory(to.parentFile!!)
         if (from.parentFile != to.parentFile) FolderMutationJournal.syncDirectory(from.parentFile!!)
     }

@@ -163,6 +163,7 @@ public sealed class WorkspaceStore
         WorkspaceFolderMutation.Recover(RootDirectory);
         WorkspaceFolderMutation.Cleanup(RootDirectory);
         WorkspaceDeletionTransaction.RecoverInterrupted(RootDirectory);
+        RecoverRecordedAdoptions();
         var index = new Index();
         var folders = ReadFolders(string.Empty, index, notebookId: null);
         RecoverDuplicateAdoptions(index);
@@ -319,11 +320,19 @@ public sealed class WorkspaceStore
                     if (map.Remove(originalId, out var value)) { if (map.Remove(copyId, out var other)) map[originalId] = other; map[copyId] = value; }
             }
             var loser = Absolute(loserPath);
-            var head = PageFileFormat.ReadHead(loser);
+            var receipt = NewAdoptionReceipt(copyId);
+            var snapshot = Path.Combine(receipt, "original.mojian");
+            var identity = AdoptionIdentity(loser);
+            CopyAdoptionFile(loser, snapshot);
+            var originalHash = NativeSyncStorage.Hash(snapshot) ?? throw new IOException("无法读取复制页快照。");
+            CheckAdoptionSource(loser, identity, originalHash);
+            var head = PageFileFormat.ReadHead(snapshot);
+            if (head.Id != originalId) throw new IOException($"复制页在接纳期间已变更，请重新加载：{loserPath}");
             var metadata = head.Page ?? new JsonObject();
-            var content = PageFileFormat.ReadContent(File.ReadAllBytes(loser));
+            var content = PageFileFormat.ReadContent(File.ReadAllBytes(snapshot));
             if (MissingDuplicateAsset(originalId, metadata, content, out var sharedSource) is { } missing)
             {
+                ClearAdoptionReceipt(receipt);
                 index.DeferredDuplicates[loserPath] = missing;
                 index.DeferredDuplicateOwners.Add(originalId);
                 if (metadata["pdfPage"] is JsonObject deferredPdf && deferredPdf["sourceOwnerPageId"] is JsonValue sourceOwner &&
@@ -343,8 +352,22 @@ public sealed class WorkspaceStore
                 index.PageMeta[copyId] = PageMetadata(page).ToJsonString(CompactOptions);
             }
             index.PageRaw[copyId] = metadata.ToJsonString(CompactOptions);
-            AdoptDuplicateAssets(originalId, copyId, sharedSource, () =>
-                AtomicWrite(loser, PageFileFormat.Compose(copyId, head.SortKey ?? string.Empty, metadata, content.Span), keepCurrentUntilMove: true));
+            var prepared = Path.Combine(receipt, "page.mojian");
+            WriteAdoptionFile(prepared, PageFileFormat.Compose(copyId, head.SortKey ?? string.Empty, metadata, content.Span));
+            var proposedBackup = Path.Combine(receipt, "backup.mojian");
+            CopyAdoptionFile(prepared, proposedBackup);
+            var previousFile = PreviousPath(loser);
+            if (File.Exists(previousFile)) CopyAdoptionFile(previousFile, Path.Combine(receipt, "previous.mojian"));
+            var record = Path.Combine(receipt, "page-path.tmp");
+            WriteAdoptionFile(record, Encoding.UTF8.GetBytes(loserPath));
+            WorkspaceFolderMutation.DurableMove(record, Path.Combine(receipt, "page-path"));
+            AdoptDuplicateAssets(originalId, copyId, sharedSource, receipt);
+            CheckAdoptionSource(loser, identity, originalHash);
+            Directory.CreateDirectory(Path.GetDirectoryName(previousFile)!);
+            WorkspaceFolderMutation.DurableMove(proposedBackup, previousFile, replaceExisting: true);
+            CheckAdoptionSource(loser, identity, originalHash);
+            WorkspaceFolderMutation.DurableMove(prepared, loser, replaceExisting: true);
+            ClearAdoptionReceipt(receipt);
         }
         index.Duplicates.Clear();
     }
@@ -396,16 +419,8 @@ public sealed class WorkspaceStore
 
     private string DuplicateAdoptions => Path.Combine(HiddenDirectory, FolderNames.DuplicateAdoption);
 
-    // The private receipt is named for the new id. Publish one complete asset directory before
-    // the page head. On restart the durable page id determines whether the assets belong to it.
-    private void AdoptDuplicateAssets(string originalId, string copyId, string? sharedSource, Action writeHead)
+    private string NewAdoptionReceipt(string copyId)
     {
-        var source = AssetDirectory(originalId);
-        if (!Directory.Exists(source) && sharedSource == null)
-        {
-            writeHead();
-            return;
-        }
         var target = AssetDirectory(copyId);
         var receipt = Path.Combine(DuplicateAdoptions, copyId);
         if (Directory.Exists(target) || Directory.Exists(receipt)) throw new IOException("复制页附件目标已存在。");
@@ -413,22 +428,141 @@ public sealed class WorkspaceStore
         var preliminary = Path.Combine(HiddenDirectory, "tmp", copyId);
         Directory.CreateDirectory(preliminary);
         WorkspaceFolderMutation.DurableMove(preliminary, receipt);
-        var staged = Directory.CreateDirectory(Path.Combine(receipt, "assets")).FullName;
+        return receipt;
+    }
+
+    private static (long Length, long Created, long Updated) AdoptionIdentity(string file)
+    {
+        var info = new FileInfo(file);
+        if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            throw new IOException($"复制页或附件不是普通文件：{info.Name}");
+        return (info.Length, info.CreationTimeUtc.Ticks, info.LastWriteTimeUtc.Ticks);
+    }
+
+    private static void CheckAdoptionSource(string file, (long Length, long Created, long Updated) expected, string hash)
+    {
+        if (AdoptionIdentity(file) != expected || NativeSyncStorage.Hash(file) != hash || AdoptionIdentity(file) != expected)
+            throw new IOException($"复制页在接纳期间已变更，请重新加载：{Path.GetFileName(file)}");
+    }
+
+    private static void CopyAdoptionFile(string source, string target)
+    {
+        var identity = AdoptionIdentity(source);
+        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var output = new FileStream(target, FileMode.CreateNew))
+        {
+            input.CopyTo(output);
+            output.Flush(flushToDisk: true);
+        }
+        if (AdoptionIdentity(source) != identity)
+            throw new IOException($"复制页或附件在接纳期间已变更：{Path.GetFileName(source)}");
+    }
+
+    private static void WriteAdoptionFile(string path, ReadOnlySpan<byte> content)
+    {
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(content);
+        stream.Flush(flushToDisk: true);
+    }
+
+    private void AdoptDuplicateAssets(string originalId, string copyId, string? sharedSource, string receipt)
+    {
+        var source = AssetDirectory(originalId);
         var files = Directory.Exists(source)
             ? new DirectoryInfo(source).EnumerateFiles().Where(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint))
             : Enumerable.Empty<FileInfo>();
         if (sharedSource != null) files = files.Append(new FileInfo(sharedSource));
-        foreach (var asset in files.DistinctBy(file => file.Name, StringComparer.OrdinalIgnoreCase))
-        {
-            using var input = asset.OpenRead();
-            using var output = new FileStream(Path.Combine(staged, asset.Name), FileMode.CreateNew);
-            input.CopyTo(output);
-            output.Flush(flushToDisk: true);
-        }
+        var owned = files.DistinctBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (owned.Length == 0) return;
+        var staged = Directory.CreateDirectory(Path.Combine(receipt, "assets")).FullName;
+        foreach (var asset in owned) CopyAdoptionFile(asset.FullName, Path.Combine(staged, asset.Name));
+        var target = AssetDirectory(copyId);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         WorkspaceFolderMutation.DurableMove(staged, target);
-        writeHead();
-        Directory.Delete(receipt);
+    }
+
+    private static string? AdoptionHead(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return PageFileFormat.ReadHead(path).Id; }
+        catch (Exception error) when (error is InvalidDataException or JsonException) { return null; }
+    }
+
+    // Reconcile the path-bound record before a previous-file fallback can enter the page index.
+    private void RecoverRecordedAdoptions()
+    {
+        if (!Directory.Exists(DuplicateAdoptions)) return;
+        foreach (var receipt in Directory.EnumerateDirectories(DuplicateAdoptions))
+        {
+            var record = Path.Combine(receipt, "page-path");
+            if (!File.Exists(record)) continue;
+            var relative = File.ReadAllText(record, Encoding.UTF8);
+            if (!relative.EndsWith(FolderNames.PageExtension, StringComparison.Ordinal) ||
+                relative.Split('/').Any(part => string.IsNullOrEmpty(part) || part.StartsWith('.') || part.Contains('\\') || part.Contains(':')))
+                throw new IOException("复制页恢复路径无效。");
+            var checkedPath = RootDirectory;
+            foreach (var part in relative.Split('/'))
+            {
+                checkedPath = Path.Combine(checkedPath, part);
+                if ((File.Exists(checkedPath) || Directory.Exists(checkedPath)) && File.GetAttributes(checkedPath).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("复制页恢复路径包含符号链接或目录联接。");
+            }
+            var current = Absolute(relative);
+            var previous = PreviousPath(current);
+            var id = Path.GetFileName(receipt);
+            var prepared = Path.Combine(receipt, "page.mojian");
+            var snapshot = Path.Combine(receipt, "original.mojian");
+            var currentId = AdoptionHead(current);
+            var hasBackup = AdoptionHead(previous) == id;
+            if (currentId == id || (File.Exists(current) && currentId == null && hasBackup && !File.Exists(prepared)))
+            {
+                ClearAdoptionReceipt(receipt);
+                continue;
+            }
+            if (hasBackup && AdoptionHead(prepared) == id && currentId != null && currentId == AdoptionHead(snapshot))
+            {
+                var identity = AdoptionIdentity(current);
+                var originalHash = NativeSyncStorage.Hash(snapshot);
+                if (originalHash != null && NativeSyncStorage.Hash(current) == originalHash && AdoptionIdentity(current) == identity)
+                {
+                    WorkspaceFolderMutation.DurableMove(prepared, current, replaceExisting: true);
+                    ClearAdoptionReceipt(receipt);
+                    continue;
+                }
+            }
+
+            var archivedBackup = Path.Combine(receipt, "unpublished-backup.mojian");
+            if (hasBackup) WorkspaceFolderMutation.DurableMove(previous, archivedBackup);
+            var oldBackup = Path.Combine(receipt, "previous.mojian");
+            if (File.Exists(archivedBackup) && !File.Exists(previous) && File.Exists(oldBackup) &&
+                (currentId == null || AdoptionHead(oldBackup) == currentId)) WorkspaceFolderMutation.DurableMove(oldBackup, previous);
+            // Other paths may contain the published page after an external rename.
+            // The fresh index decides whether the assets stay live.
+        }
+    }
+
+    private void ClearAdoptionReceipt(string receipt)
+    {
+        var prior = Path.Combine(receipt, "previous.mojian");
+        var original = Path.Combine(receipt, "original.mojian");
+        if (File.Exists(prior) && NativeSyncStorage.Hash(prior) != NativeSyncStorage.Hash(original))
+        {
+            ArchiveAdoptionReceipt(receipt, keepAssets: true);
+            return;
+        }
+        foreach (var name in new[] { "original.mojian", "previous.mojian", "page-path" })
+            File.Delete(Path.Combine(receipt, name));
+        if (Directory.EnumerateFileSystemEntries(receipt).Any()) ArchiveAdoptionReceipt(receipt, keepAssets: true);
+        else Directory.Delete(receipt);
+    }
+
+    private void ArchiveAdoptionReceipt(string receipt, bool keepAssets)
+    {
+        var id = Path.GetFileName(receipt);
+        var assets = AssetDirectory(id);
+        if (!keepAssets && Directory.Exists(assets)) WorkspaceFolderMutation.DurableMove(assets, Path.Combine(receipt, "published-assets"));
+        var recovery = Directory.CreateDirectory(Path.Combine(HiddenDirectory, "duplicate-recovery")).FullName;
+        WorkspaceFolderMutation.DurableMove(receipt, Path.Combine(recovery, id));
     }
 
     private void RecoverDuplicateAdoptions(Index index)
@@ -438,16 +572,10 @@ public sealed class WorkspaceStore
         {
             var id = Path.GetFileName(receipt);
             if (!id.StartsWith("page-", StringComparison.Ordinal) || !Guid.TryParseExact(id[5..], "N", out _)) continue;
-            var assets = AssetDirectory(id);
-            // Preserve interrupted assets outside sync, including files added externally after a crash.
-            if (!index.Pages.ContainsKey(id) && Directory.Exists(assets))
-                WorkspaceFolderMutation.DurableMove(assets, Path.Combine(receipt, "published-assets"));
-            if (Directory.EnumerateFileSystemEntries(receipt).Any())
-            {
-                var recovery = Directory.CreateDirectory(Path.Combine(HiddenDirectory, "duplicate-recovery")).FullName;
-                WorkspaceFolderMutation.DurableMove(receipt, Path.Combine(recovery, id));
-            }
-            else Directory.Delete(receipt);
+            var keepAssets = index.Pages.ContainsKey(id);
+            if (!Directory.EnumerateFileSystemEntries(receipt).Any() && (keepAssets || !Directory.Exists(AssetDirectory(id))))
+                Directory.Delete(receipt);
+            else ArchiveAdoptionReceipt(receipt, keepAssets);
         }
     }
 
@@ -892,6 +1020,7 @@ public sealed class WorkspaceStore
     {
         WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (_indexed) return;
+        RecoverRecordedAdoptions();
         var index = new Index();
         ReadFolders(string.Empty, index, notebookId: null);
         RecoverDuplicateAdoptions(index);
@@ -1193,9 +1322,7 @@ public sealed class WorkspaceStore
     public static void AtomicWrite(string path, string content)
         => AtomicWrite(path, Encoding.UTF8.GetBytes(content));
 
-    public static void AtomicWrite(string path, ReadOnlySpan<byte> content) => AtomicWrite(path, content, keepCurrentUntilMove: false);
-
-    private static void AtomicWrite(string path, ReadOnlySpan<byte> content, bool keepCurrentUntilMove)
+    public static void AtomicWrite(string path, ReadOnlySpan<byte> content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var previous = PreviousPath(path);
@@ -1211,12 +1338,7 @@ public sealed class WorkspaceStore
                 stream.Write(content);
                 stream.Flush(flushToDisk: true);
             }
-            if (keepCurrentUntilMove)
-            {
-                if (File.Exists(path)) File.Copy(path, previous, overwrite: true);
-                WorkspaceFolderMutation.DurableMove(temporary, path, replaceExisting: true);
-            }
-            else ReplaceWithRetry(temporary, path, previous);
+            ReplaceWithRetry(temporary, path, previous);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

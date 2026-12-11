@@ -377,6 +377,96 @@ public class WorkspaceStoreTests
     }
 
     [Fact]
+    public void ExternalCopies_DamagedAdoptedPageRetainsItsIdAndAssetsWithPendingReceipt()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, library) = Seeded(temp.Path);
+        var book = library.ActiveNotebook;
+        var id = book.Sections[0].Pages[0].Id;
+        var original = store.GetPageDocumentPath(book.Id, id);
+        var metadata = new JsonObject { ["pdfPage"] = new JsonObject
+            { ["sourceOwnerPageId"] = id, ["sourceAssetName"] = "source.pdf" } };
+        var bytes = PageFileFormat.Compose(id, "a0", metadata, "{}"u8);
+        File.WriteAllBytes(original, bytes);
+        Directory.CreateDirectory(store.GetAssetDirectory(book.Id, id));
+        File.WriteAllText(store.ResolveAsset(book.Id, id, "source.pdf"), "original source");
+
+        var copies = new[] { "A", "B", "C" }.Select(title => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(original)!, title + ".mojian")).ToArray();
+        foreach (var copy in copies) File.Copy(original, copy);
+        store.LoadLibrary();
+        var ids = copies.Select(copy => PageFileFormat.ReadHead(copy).Id!).ToArray();
+        Assert.Equal(4, ids.Append(id).Distinct().Count());
+        Assert.Equal(id, PageFileFormat.ReadHead(original).Id);
+        foreach (var (copy, copyId) in copies.Zip(ids))
+        {
+            var backup = PageFileFormat.ReadHead(WorkspaceStore.PreviousPath(copy));
+            Assert.Equal(copyId, backup.Id);
+            Assert.Equal(copyId, backup.Page!["pdfPage"]!["sourceOwnerPageId"]!.GetValue<string>());
+        }
+
+        var damaged = copies[0];
+        var damagedId = ids[0];
+        var receipt = System.IO.Path.Combine(temp.Path, ".mojian", "duplicate-adoption", damagedId);
+        Directory.CreateDirectory(receipt);
+        File.WriteAllText(System.IO.Path.Combine(receipt, "page-path"), System.IO.Path.GetRelativePath(temp.Path, damaged).Replace('\\', '/'));
+        File.WriteAllBytes(System.IO.Path.Combine(receipt, "original.mojian"), bytes);
+        File.WriteAllText(damaged, "{");
+
+        // A second copy was interrupted between publishing its valid previous and current files.
+        var interrupted = copies[1];
+        var interruptedId = ids[1];
+        var interruptedReceipt = System.IO.Path.Combine(temp.Path, ".mojian", "duplicate-adoption", interruptedId);
+        Directory.CreateDirectory(interruptedReceipt);
+        File.WriteAllText(System.IO.Path.Combine(interruptedReceipt, "page-path"),
+            System.IO.Path.GetRelativePath(temp.Path, interrupted).Replace('\\', '/'));
+        File.WriteAllBytes(System.IO.Path.Combine(interruptedReceipt, "original.mojian"), bytes);
+        File.Copy(interrupted, System.IO.Path.Combine(interruptedReceipt, "page.mojian"));
+        File.WriteAllBytes(interrupted, bytes);
+        var reopened = new WorkspaceStore(temp.Path);
+
+        var pages = reopened.LoadLibrary().ActiveNotebook.Sections[0].Pages;
+        Assert.Equal(ids.Append(id).Order(), pages.Select(page => page.Id).Order());
+        Assert.Equal(damaged, reopened.GetPageDocumentPath(book.Id, damagedId));
+        Assert.Equal("original source", File.ReadAllText(reopened.ResolveAsset(book.Id, damagedId, "source.pdf")));
+        Assert.False(Directory.Exists(receipt));
+        Assert.Equal(interruptedId, PageFileFormat.ReadHead(interrupted).Id);
+        Assert.Equal("original source", File.ReadAllText(reopened.ResolveAsset(book.Id, interruptedId, "source.pdf")));
+        Assert.False(Directory.Exists(interruptedReceipt));
+    }
+
+    [Fact]
+    public void ExternalCopy_RecoveryPreservesReplacementAndArchivesStaleBackup()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, library) = Seeded(temp.Path);
+        var book = library.ActiveNotebook;
+        var original = store.GetPageDocumentPath(book.Id, book.SelectedPageId);
+        var path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(original)!, "Copy.mojian");
+        const string copyId = "page-00000000000000000000000000000001";
+        var replacement = PageFileFormat.Compose("external-page", "a0", new(), "{}"u8);
+        File.WriteAllBytes(path, replacement);
+        var backup = WorkspaceStore.PreviousPath(path);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(backup)!);
+        var prepared = PageFileFormat.Compose(copyId, "a0", new(), "{}"u8);
+        File.WriteAllBytes(backup, prepared);
+        var receipt = System.IO.Path.Combine(temp.Path, ".mojian", "duplicate-adoption", copyId);
+        Directory.CreateDirectory(receipt);
+        File.WriteAllText(System.IO.Path.Combine(receipt, "page-path"), System.IO.Path.GetRelativePath(temp.Path, path).Replace('\\', '/'));
+        File.WriteAllBytes(System.IO.Path.Combine(receipt, "page.mojian"), prepared);
+        File.Copy(original, System.IO.Path.Combine(receipt, "original.mojian"));
+        File.WriteAllBytes(System.IO.Path.Combine(receipt, "previous.mojian"), replacement);
+        Directory.CreateDirectory(store.GetAssetDirectory(book.Id, copyId));
+        File.WriteAllText(store.ResolveAsset(book.Id, copyId, "image.png"), "staged bytes");
+
+        store.LoadLibrary();
+        Assert.Equal(replacement, File.ReadAllBytes(path));
+        Assert.Equal(replacement, File.ReadAllBytes(backup));
+        var recovery = System.IO.Path.Combine(temp.Path, ".mojian", "duplicate-recovery", copyId);
+        Assert.Equal("staged bytes", File.ReadAllText(System.IO.Path.Combine(recovery, "published-assets", "image.png")));
+        Assert.Equal(copyId, PageFileFormat.ReadHead(System.IO.Path.Combine(recovery, "unpublished-backup.mojian")).Id);
+    }
+
+    [Fact]
     public void ExternalCopy_MissingResourceDefersOnlyCopyAndRetriesAfterAssetArrives()
     {
         using var temp = new TemporaryDirectory();

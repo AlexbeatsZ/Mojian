@@ -115,8 +115,13 @@ appears retries adoption.
 Only a duplicate triggers asset preparation. A device-local receipt under
 `.mojian/duplicate-adoption` stages the assets and blocks native sync until the library
 reopens and recovers. Android flushes the directory entries and Windows requests write-through
-for the same-volume renames. The new page head commits the ID after the assets are in place.
-If the head was never published, recovery preserves any staged or orphaned assets under
+for the same-volume renames. The receipt stores the copied file and its prior backup before either
+visible name changes. The prepared current and previous files both carry the copy's new ID and
+PDF owner. Assets publish first, then the matching previous file, and finally the current file.
+If the interruption leaves the original copy at the same path and with the same bytes, recovery can
+finish publishing the prepared current file. A corrupt current file can recover as the new ID from
+its matching previous file. A valid external replacement stays in place. Recovery archives a
+mismatched prepared backup, the preserved old bytes and any unowned assets under
 `.mojian/duplicate-recovery`. The original page and its assets stay in place.
 
 ## Migration (v2 → v3)
