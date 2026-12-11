@@ -516,23 +516,15 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         if(!workspaceLoaded) return
         saveBoundPageSession(flush = false)
         if(contentDirty) return
         if(selectIncomingNote(intent.data)) { persistWorkspacePreferences(saveLibrary = false);renderWorkspace() }
     }
 
-    private fun selectIncomingNote(uri: Uri?): Boolean {
-        if(uri?.scheme!="mojian" || uri.host!="open") return false
-        val parts=uri.pathSegments
-        if(parts.size!=6 || parts[0]!="notebook" || parts[2]!="section" || parts[4]!="page") return false
-        val notebook=notebookLibrary.notebooks.firstOrNull { it.id==parts[1] } ?: return false
-        val section=notebook.section(parts[3]) ?: return false
-        if(section.pages.none { it.id==parts[5] }) return false
-        notebookLibrary.selectNotebook(notebook.id)
-        notebook.selectSection(section.id)
-        return notebook.selectPage(section.id,parts[5])
-    }
+    private fun selectIncomingNote(uri: Uri?): Boolean =
+        MojianLink.parse(uri?.toString())?.let(notebookLibrary::selectLink) == true
 
     private var contentDirty = false
     private var sceneContentRevision = 0L
@@ -4988,13 +4980,13 @@ class MainActivity : Activity() {
     private fun pastePageAfterSaved(targetNotebook: NotebookWorkspace, targetSectionId: String, targetPageId: String) {
         val clipboard = pageNavigationClipboard ?: return
         val sourceNotebook = notebookLibrary.notebooks.firstOrNull { it.id == clipboard.notebookId } ?: return
-        val sourcePage = sourceNotebook.page(clipboard.sectionId, clipboard.pageId) ?: run {
+        val (sourceSection, sourcePage) = sourceNotebook.pageLocation(clipboard.pageId, clipboard.sectionId) ?: run {
             pageNavigationClipboard = null
             return
         }
         val targetIndex = targetNotebook.section(targetSectionId)?.pages?.indexOfFirst { it.id == targetPageId }?.plus(1) ?: return
         if (clipboard is PageNavigationClipboard.Cut && sourceNotebook === targetNotebook) {
-            if (targetNotebook.movePage(clipboard.sectionId, clipboard.pageId, targetSectionId, targetIndex)) {
+            if (targetNotebook.movePage(sourceSection.id, clipboard.pageId, targetSectionId, targetIndex)) {
                 pageNavigationClipboard = null
             }
             return
@@ -5003,7 +4995,7 @@ class MainActivity : Activity() {
         copyPageRuntimeAndData(sourceNotebook.id, sourcePage, targetNotebook.id, copied.copy)
         if (clipboard is PageNavigationClipboard.Cut) {
             rehomeSharedPdfSource(sourceNotebook, sourcePage)
-            sourceNotebook.deletePage(clipboard.sectionId, clipboard.pageId)
+            sourceNotebook.deletePage(sourceSection.id, clipboard.pageId)
             removePageRuntimeAndData(sourceNotebook.id, clipboard.pageId)
             pageNavigationClipboard = null
         }
@@ -5212,11 +5204,10 @@ class MainActivity : Activity() {
     }
 
     private fun sectionLink(notebookId: String, sectionId: String): String =
-        Uri.Builder().scheme("mojian").authority("open").appendPath("notebook").appendPath(notebookId)
-            .appendPath("section").appendPath(sectionId).build().toString()
+        MojianLink(notebookId, sectionId).encode()
 
     private fun pageLink(notebookId: String, sectionId: String, pageId: String): String =
-        Uri.parse(sectionLink(notebookId, sectionId)).buildUpon().appendPath("page").appendPath(pageId).build().toString()
+        MojianLink(notebookId, sectionId, pageId).encode()
 
     private fun bindSelectedPageContent() {
         if (titleEditorPageId != workspace.selectedPageId) finishTitleEditing()
@@ -8544,8 +8535,7 @@ class MainActivity : Activity() {
     }
 
     private fun openNoteLink(link: InsertObject.NoteLink) {
-        val notebook = notebookLibrary.notebooks.firstOrNull { it.id == link.targetNotebookId }
-        if (notebook == null || !notebookLibrary.selectNotebook(notebook.id) || !notebook.selectSection(link.targetSectionId) || !notebook.selectPage(link.targetSectionId, link.targetPageId)) {
+        if (!notebookLibrary.selectLink(MojianLink(link.targetNotebookId, link.targetSectionId, link.targetPageId))) {
             Toast.makeText(this, "链接的笔记已不存在", Toast.LENGTH_SHORT).show()
             return
         }

@@ -526,6 +526,32 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public void NavigateToLink_FollowsMovedPageAndOpensEmptyFolder()
+    {
+        using var temp = new TemporaryDirectory();
+        var vm = new MainViewModel(Path.Combine(temp.Path, "workspace"), new PreferencesStore(Path.Combine(temp.Path, "preferences.json")));
+        var book = vm.ActiveWorkspace;
+        var pageId = book.SelectedPageId;
+        var oldSectionId = book.SelectedPageSectionId;
+        vm.AddSection("Destination");
+        var destinationId = book.SelectedSectionId;
+        vm.AddSection("Empty");
+        var emptyId = book.SelectedSectionId;
+        Assert.True(vm.MovePage(oldSectionId, pageId, destinationId));
+
+        var historicalLink = MojianLink.Parse($"mojian://notebook/{book.Id}/section/{oldSectionId}/page/{pageId}")!;
+        Assert.True(vm.NavigateToLink(historicalLink));
+        Assert.Equal(destinationId, book.SelectedPageSectionId);
+        Assert.Equal(pageId, vm.FocusedDocument!.PageId);
+
+        Assert.False(vm.NavigateToLink(new MojianLink(book.Id, emptyId, "missing")));
+        Assert.Equal(pageId, vm.FocusedDocument!.PageId);
+        Assert.True(vm.NavigateToLink(new MojianLink(book.Id, emptyId)));
+        Assert.Equal(emptyId, book.SelectedSectionId);
+        Assert.Null(vm.FocusedDocument);
+    }
+
+    [Fact]
     public void DisplayPageGrowth_PersistsGeometryWithoutPersistingTheThemeOverride()
     {
         using var temp = new TemporaryDirectory();

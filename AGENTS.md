@@ -71,6 +71,10 @@
   approval. Preserve notes/settings/signers/sync. The 2026-11-26 request separately authorizes the Mac
   read-only sync update; retired iOS stays outside scope.
 
+- Windows/Android admit file-manager copies with their page-owned assets. Missing assets defer the
+  copy as one failed path during sync. Canonical note links resolve pages by ID within the same
+  notebook. Read folder-library.md and insert-and-export.md before changing these contracts.
+
 - One chronological per-page history covers ink/objects/text/appearance, one entry per gesture;
   undo retains viewport/assets/unknown metadata. Read document-history.md before changing it.
 - liuqin PixelOS17 needs the existing app-scoped physical-DPI correction; case magnets caused pen

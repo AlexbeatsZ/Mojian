@@ -30,6 +30,7 @@ await Run("newer local edits survive lost-response retry", NewerEdit);
 await Run("two writers preserve recoverable conflict copies", Conflict);
 await Run("local deletion versus remote edit remains a recoverable conflict", DeletionConflict);
 await Run("remote tombstones delete only clean local content", Tombstones);
+await Run("a deferred copy cannot tombstone its server page and can receive its missing attachment", DeferredDuplicate);
 await Run("partly published incoming journal replays offline with duplicate hashes", IncomingRecovery);
 await Run("incoming recovery refuses unexpected local edits and never networks", IncomingConflict);
 await Run("old journal isolates dependent assets and survives an interrupted review", DeferredIncomingReview);
@@ -239,6 +240,34 @@ async Task Tombstones()
     Check(!File.Exists(second.PathFor(page)), "Clean remote deletion not applied");
     Check((await Remote()).Files[page].Hash == null, "Tombstone missing");
     Check(File.ReadAllText(second.Private("incoming-backups", page)) == "delete me", "Deleted original not recoverable");
+}
+
+async Task DeferredDuplicate()
+{
+    using var local = new TestWorkspace();
+    using var source = new TestWorkspace();
+    await AdoptSharedIndex(local);
+    await AdoptSharedIndex(source);
+    var book = await UniqueNotebook();
+    var copy = $"{book}/Copy.mojian";
+    var originalId = $"page-{Guid.NewGuid():N}";
+    var asset = $".mojian/assets/{originalId}/missing.png";
+    local.Write(copy, PageFile(originalId, "server bytes"));
+    using var working = new NativeSyncClient(local.Root, endpoint, token);
+    using var sender = new NativeSyncClient(source.Root, endpoint, token);
+    await working.SyncAsync(Idle);
+    var acknowledged = (await Remote()).Files[copy];
+
+    local.Write(copy, PageFile(originalId, "pending duplicate"));
+    NativeSyncStorage.Save(NativeSyncStorage.DeferredDuplicatePath(local.Root), new Dictionary<string, string> { [copy] = asset });
+    source.Write(asset, "asset bytes");
+    await sender.SyncAsync(Idle);
+    await working.SyncAsync(Idle);
+
+    Check(working.FailedItems.ContainsKey(copy), "The copy must be reported as waiting for an attachment");
+    Check((await Remote()).Files[copy] == acknowledged, "The held copy was uploaded or tombstoned");
+    Check(local.Read(copy).Contains("pending duplicate"), "Sync overwrote the copy during adoption");
+    Check(local.Read(asset) == "asset bytes", "An independent attachment was prevented from arriving");
 }
 
 async Task DeletionConflict()

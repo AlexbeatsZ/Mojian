@@ -108,7 +108,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
 
     fun libraryChanged(): Boolean {
         val known = libraryIdentity ?: return false
-        return folder.signature() != known
+        return folder.signature() != known || folder.deferredDuplicateReady()
     }
     @Synchronized
     fun pageChanged(notebookId: String,pageId: String): Boolean {
@@ -269,14 +269,16 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
 
     private fun stamp(file: File) = if(file.isFile) "${file.lastModified()}:${file.length()}" else null
     /**
-     * A write killed mid-way (crash, swipe-away, background freeze then kill) leaves `<page>.json.<uuid>.tmp`.
+     * A write killed mid-way (crash, swipe-away, background freeze then kill) can leave a page's temporary write file.
      * The published page is intact (rename is atomic); remove such leftovers once they are clearly
      * abandoned. An in-flight write of this process is always younger than the threshold.
      */
     private fun removeStaleTemporaries(file: File, now: Long = System.currentTimeMillis()) {
-        val prefix = "${file.name}."
+        val prefix = folder.temporaryPrefix(file)
+        val legacyPrefix = "${file.name}."
         folder.temporaryFile(file).parentFile?.listFiles { candidate ->
-            candidate.isFile && candidate.name.startsWith(prefix) && candidate.name.endsWith(".tmp") &&
+            candidate.isFile && (candidate.name.startsWith(prefix) || candidate.name.startsWith(legacyPrefix)) &&
+                candidate.name.endsWith(".tmp") &&
                 now - candidate.lastModified() > STALE_TEMPORARY_MS
         }?.forEach { it.delete() }
     }

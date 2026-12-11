@@ -34,7 +34,7 @@
     },
     {
       "title": "nul.txt",
-      "name": "nul.txt_"
+      "name": "nul_.txt"
     },
     {
       "title": "com1",
@@ -46,7 +46,7 @@
     },
     {
       "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
-      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
     },
     {
       "title": "Normal Title",
@@ -224,6 +224,53 @@
       "a": "az",
       "b": "b00",
       "key": "azV"
+    }
+  ],
+  "generatedPaths": [
+    {
+      "text": "😀",
+      "repeat": 120,
+      "suffix": ".mojian",
+      "expectedStemRepeats": [
+        59,
+        58
+      ]
+    },
+    {
+      "text": "化",
+      "repeat": 100,
+      "suffix": ".mojian",
+      "expectedStemRepeats": [
+        79,
+        78
+      ]
+    },
+    {
+      "text": "😀",
+      "repeat": 120,
+      "suffix": "",
+      "expectedStemRepeats": [
+        61,
+        60
+      ]
+    },
+    {
+      "text": "é",
+      "repeat": 120,
+      "suffix": ".mojian",
+      "expectedStemRepeats": [
+        119,
+        117
+      ]
+    },
+    {
+      "text": "a",
+      "repeat": 125,
+      "suffix": ".mojian",
+      "expectedStemRepeats": [
+        120,
+        120
+      ]
     }
   ]
 }

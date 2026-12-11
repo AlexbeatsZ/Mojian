@@ -314,6 +314,133 @@ public class WorkspaceStoreTests
         Assert.NotNull(archive.GetEntry($"pages/{selected.Pages[0].Id}.json"));
     }
 
+    [Fact]
+    public void OverlongTreeFailsBeforeAnyDeletion()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, library) = Seeded(temp.Path);
+        var book = library.ActiveNotebook;
+        var section = book.Sections[0];
+        var original = store.GetPageDocumentPath(book.Id, section.Pages[0].Id);
+        var bytes = File.ReadAllBytes(original);
+        section.Pages.Clear();
+        var children = section.Children;
+        for (var i = 0; i < 9; i++)
+        {
+            var child = new SectionNode($"section-long-{i}", new string('x', 120));
+            children.Add(child);
+            children = child.Children;
+        }
+
+        Assert.Throws<IOException>(() => store.SaveLibrary(library));
+        Assert.Equal(bytes, File.ReadAllBytes(original));
+        Assert.False(Directory.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(original)!, new string('x', 120))));
+    }
+
+    [Fact]
+    public void ExternalCopy_AdoptsOwnedAssetsAndKeepsSharedPdfOwner()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, library) = Seeded(temp.Path);
+        var book = library.ActiveNotebook;
+        var original = book.Sections[0].Pages[0];
+        var originalPath = store.GetPageDocumentPath(book.Id, original.Id);
+        var assetBytes = new Dictionary<string, string> { ["preview.png"] = "preview", ["source.png"] = "source", ["file.bin"] = "attachment" };
+        Directory.CreateDirectory(store.GetAssetDirectory(book.Id, original.Id));
+        foreach (var (name, text) in assetBytes) File.WriteAllText(store.ResolveAsset(book.Id, original.Id, name), text);
+        const string pdfOwner = "page-pdf-owner";
+        Directory.CreateDirectory(store.GetAssetDirectory(book.Id, pdfOwner));
+        File.WriteAllText(store.ResolveAsset(book.Id, pdfOwner, "original.pdf"), "pdf");
+        var metadata = JsonNode.Parse("""{"pdfPage":{"sourceOwnerPageId":"page-pdf-owner","sourceAssetName":"original.pdf"},"future":{"keep":true}}""")!.AsObject();
+        var content = System.Text.Encoding.UTF8.GetBytes("""
+            {"objects":[{"assetName":"preview.png","sourceAssetName":"source.png"},{"sourceAssetName":"original.pdf"},{"assetName":"file.bin"}],"futureField":"kept"}
+            """);
+        File.WriteAllBytes(originalPath, PageFileFormat.Compose(original.Id, "a0", metadata, content));
+        var copy = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(originalPath)!, "A-Copy.mojian");
+        File.Copy(originalPath, copy);
+
+        var after = store.LoadLibrary().ActiveNotebook;
+        var adopted = after.Sections[0].Pages.Single(page => page.Title == "A-Copy");
+        Assert.NotEqual(original.Id, adopted.Id);
+        Assert.Equal(original.Id, PageFileFormat.ReadHead(originalPath).Id);
+        Assert.Equal(pdfOwner, PageFileFormat.ReadHead(copy).Page!["pdfPage"]!["sourceOwnerPageId"]!.GetValue<string>());
+        Assert.Equal("pdf", File.ReadAllText(store.ResolveAsset(book.Id, adopted.Id, "original.pdf")));
+        foreach (var (name, text) in assetBytes)
+        {
+            Assert.Equal(text, File.ReadAllText(store.ResolveAsset(book.Id, adopted.Id, name)));
+            Assert.Equal(text, File.ReadAllText(store.ResolveAsset(book.Id, original.Id, name)));
+        }
+        Assert.True(JsonNode.Parse(File.ReadAllText(copy))!["page"]!["future"]!["keep"]!.GetValue<bool>());
+        Assert.Equal("kept", JsonNode.Parse(File.ReadAllText(copy))!["content"]!["futureField"]!.GetValue<string>());
+        Assert.Equal(adopted.Id, new WorkspaceStore(temp.Path).LoadLibrary().ActiveNotebook.Sections[0].Pages
+            .Single(page => page.Title == "A-Copy").Id);
+    }
+
+    [Fact]
+    public void ExternalCopy_MissingResourceDefersOnlyCopyAndRetriesAfterAssetArrives()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, library) = Seeded(temp.Path);
+        var book = library.ActiveNotebook;
+        var original = book.Sections[0].Pages[0];
+        var source = store.GetPageDocumentPath(book.Id, original.Id);
+        var copy = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(source)!, "A-Copy.mojian");
+        var asset = store.ResolveAsset(book.Id, original.Id, "missing.png");
+        File.WriteAllBytes(copy, PageFileFormat.Compose(original.Id, "a0", new JsonObject(),
+            System.Text.Encoding.UTF8.GetBytes("""{"objects":[{"assetName":"missing.png"}]}""")));
+
+        var deferredLibrary = store.LoadLibrary();
+        var deferred = deferredLibrary.ActiveNotebook;
+        Assert.DoesNotContain(deferred.Sections[0].Pages, page => page.Title == "A-Copy");
+        Assert.Equal(original.Id, PageFileFormat.ReadHead(copy).Id);
+        var scan = NativeSyncStorage.EnumerateItems(temp.Path).ToArray();
+        Assert.Contains(scan, item => item.Path.EndsWith("/A-Copy.mojian") && item.Failure!.Contains("missing.png"));
+        Assert.Contains(scan, item => item.Path.EndsWith("/" + original.Title + ".mojian") && item.Failure == null);
+
+        deferred.AddSection("Unrelated");
+        Assert.True(store.SaveLibrary(deferredLibrary));
+        Assert.True(Directory.Exists(System.IO.Path.Combine(temp.Path, book.Title, "Unrelated")));
+        var renamed = deferredLibrary.CopyForSave();
+        renamed.ActiveNotebook.Sections[0].Title = "Rejected folder rename";
+        var blockedRename = Assert.Throws<IOException>(() => store.SaveLibrary(renamed));
+        Assert.Contains("文件夹有复制页等待附件同步", blockedRename.Message);
+        var deleted = deferredLibrary.CopyForSave();
+        var owner = deleted.ActiveNotebook.Sections[0];
+        Assert.NotNull(deleted.ActiveNotebook.DeletePage(owner.Id, original.Id));
+        var blockedDeletion = Assert.Throws<IOException>(() => store.CommitDeletion(deleted, book.Id, [original.Id]));
+        Assert.Contains("该页有副本等待附件同步", blockedDeletion.Message);
+        Assert.True(File.Exists(source));
+        Assert.Equal(original.Id, PageFileFormat.ReadHead(copy).Id);
+
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(asset)!);
+        File.WriteAllText(asset, "arrived");
+        Assert.True(store.HasExternalChanges);
+        var adopted = store.LoadLibrary().ActiveNotebook.Sections[0].Pages.Single(page => page.Title == "A-Copy");
+        Assert.NotEqual(original.Id, adopted.Id);
+        Assert.Equal("arrived", File.ReadAllText(store.ResolveAsset(book.Id, adopted.Id, "missing.png")));
+    }
+
+    [Fact]
+    public void ExternalCopy_RecoverInterruptedPublicationBeforeSync()
+    {
+        using var temp = new TemporaryDirectory();
+        var (store, _) = Seeded(temp.Path);
+        const string adoptionRoot = ".mojian/duplicate-adoption";
+        const string id = "page-00000000000000000000000000000001";
+        var receipt = System.IO.Path.Combine(temp.Path, adoptionRoot, id);
+        Directory.CreateDirectory(receipt);
+        var asset = store.ResolveAsset("unused", id, "external.dat");
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(asset)!);
+        File.WriteAllText(asset, "preserved");
+
+        Assert.Throws<IOException>(() => NativeSyncStorage.EnumerateItems(temp.Path).ToList());
+        store.LoadLibrary();
+        Assert.False(Directory.Exists(receipt));
+        Assert.False(File.Exists(asset));
+        Assert.Equal("preserved", File.ReadAllText(System.IO.Path.Combine(temp.Path, ".mojian/duplicate-recovery", id, "published-assets", "external.dat")));
+        Assert.DoesNotContain(NativeSyncStorage.EnumerateItems(temp.Path), item => item.Path.Contains(id));
+    }
+
     private sealed class TemporaryDirectory : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), ".agents", "mojian-win-tests", Guid.NewGuid().ToString("N"));

@@ -1406,11 +1406,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool NavigateToPage(string notebookId, string pageId)
     {
-        SaveFocusedDocument();
-        if (!_library.SelectNotebook(notebookId)) return false;
-        var notebook = _library.ActiveNotebook;
+        var notebook = _library.Notebooks.FirstOrDefault(item => item.Id == notebookId);
+        if (notebook == null) return false;
         var page = notebook.FindPage(pageId, out var owner);
         if (page == null || owner == null) return false;
+        SaveFocusedDocument();
+        _library.SelectNotebook(notebookId);
         notebook.FocusedSectionId = owner.Id;
         notebook.SelectedPageSectionId = owner.Id;
         notebook.SelectedPageId = page.Id;
@@ -1418,6 +1419,16 @@ public sealed partial class MainViewModel : ObservableObject
         SaveLibrary();
         RefreshNavigation();
         NotifyAllWorkspaceProperties();
+        return true;
+    }
+
+    internal bool NavigateToLink(MojianLink link)
+    {
+        if (link.PageId is { } pageId) return NavigateToPage(link.NotebookId, pageId);
+        var notebook = _library.Notebooks.FirstOrDefault(item => item.Id == link.NotebookId);
+        if (notebook == null || (link.SectionId != notebook.Id && notebook.FindSection(link.SectionId) == null)) return false;
+        if (link.SectionId == notebook.Id) SelectNotebook(notebook.Id);
+        else SelectSection(link.SectionId);
         return true;
     }
 

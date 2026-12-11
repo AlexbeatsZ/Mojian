@@ -1,6 +1,8 @@
 package com.meta.inklab
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,35 +14,69 @@ object FolderNames {
     const val PAGE_EXTENSION = ".mojian"
     const val DESCRIPTOR = ".mojian-folder.json"
     const val HIDDEN_ROOT = ".mojian"
+    internal const val DUPLICATE_ADOPTION = "duplicate-adoption"
     private val fullWidth = mapOf('\\' to '＼', '/' to '／', ':' to '：', '*' to '＊', '?' to '？',
         '"' to '＂', '<' to '＜', '>' to '＞', '|' to '｜')
-    private val reserved = Regex("^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\..*)?$", RegexOption.IGNORE_CASE)
+    private val reserved = Regex("^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\\.|$)", RegexOption.IGNORE_CASE)
+    private val temporaryPart = Regex("\\.tmp-|-sync-conflict-", RegexOption.IGNORE_CASE)
+    private val temporaryEnd = Regex("\\.(tmp|previous)$", RegexOption.IGNORE_CASE)
+    private val excluded = setOf("_migration", "_backup", "_backups", "desktop.ini", "thumbs.db")
+    private val dedup = Regex("^(.*) \\(([0-9]+)\\)$")
 
     fun storable(title: String?): String {
         val builder = StringBuilder()
-        var index = 0
         val text = title.orEmpty()
+        var index = 0
         while (index < text.length) {
             val codePoint = text.codePointAt(index)
             index += Character.charCount(codePoint)
             if (codePoint < 0x20 || codePoint == 0x7f) continue
             val mapped = if (codePoint < 0x10000) fullWidth[codePoint.toChar()] else null
-            if (mapped != null) builder.append(mapped) else builder.appendCodePoint(codePoint)
+            if (mapped != null) builder.append(mapped)
+            else builder.appendCodePoint(if (codePoint in 0xd800..0xdfff) 0xfffd else codePoint)
         }
         var name = builder.toString().trim()
         if (name.startsWith('.')) name = "．" + name.substring(1)
-        if (name.endsWith('.')) name = name.dropLast(1) + "．"
-        if (name.isEmpty()) name = "无标题"
-        if (reserved.matches(name)) name += "_"
-        val count = name.codePointCount(0, name.length)
-        return if (count > 120) name.substring(0, name.offsetByCodePoints(0, 120)).trim() else name
+        reserved.find(name)?.let { name = name.substring(0, it.value.length) + "_" + name.substring(it.value.length) }
+        name = temporaryPart.replace(name) { "_" + it.value.substring(1) }
+        if (name.lowercase() in excluded) name = "_$name"
+        return fit(name.ifEmpty { "无标题" }, "")
+    }
+
+    // Fit the complete component, including its extension and collision suffix. The UTF-8
+    // budget leaves nine bytes for the hidden .previous file on 255-byte filesystems.
+    private fun fit(base: String, affix: String): String {
+        var units = affix.length
+        var bytes = affix.toByteArray(Charsets.UTF_8).size
+        var end = 0
+        var count = 0
+        while (end < base.length && count < 120) {
+            val cp = base.codePointAt(end)
+            val width = Character.charCount(cp)
+            val encoded = when {
+                cp <= 0x7f -> 1
+                cp <= 0x7ff -> 2
+                cp <= 0xffff -> 3
+                else -> 4
+            }
+            if (units + width > 240 || bytes + encoded > 246) break
+            end += width
+            units += width
+            bytes += encoded
+            count++
+        }
+        var name = base.substring(0, end).trimEnd()
+        if (name.endsWith('.')) name = name.dropLast(1) + if (bytes + 2 <= 246 && units <= 240) "．" else "_"
+        name = temporaryEnd.replace(name, "_$1")
+        return name
     }
 
     /** Explorer-style de-duplication, case-insensitive across pages and folders of one parent. */
     fun unique(base: String, suffix: String, taken: MutableSet<String>): String {
         var n = 1
         while (true) {
-            val candidate = (if (n == 1) base else "$base ($n)") + suffix
+            val affix = if (n == 1) suffix else " ($n)$suffix"
+            val candidate = fit(base, affix) + affix
             if (taken.add(candidate.lowercase())) return candidate
             n++
         }
@@ -50,10 +86,12 @@ object FolderNames {
     fun represents(name: String, title: String?, suffix: String = ""): Boolean {
         if (!name.endsWith(suffix)) return false
         val stem = name.dropLast(suffix.length)
-        val storable = storable(title)
-        if (stem == storable) return true
-        val match = Regex("^(.*) \\((\\d+)\\)$").matchEntire(stem) ?: return false
-        return match.groupValues[1] == storable && match.groupValues[2].toInt() >= 2
+        if (stem == title) return true // A name read from disk must survive an unrelated structure edit.
+        val base = storable(title)
+        if (name == fit(base, suffix) + suffix) return true
+        val match = dedup.matchEntire(stem) ?: return false
+        val n = match.groupValues[2].toIntOrNull() ?: return false
+        return n >= 2 && match.groupValues[1] == fit(base, " ($n)$suffix")
     }
 }
 
@@ -200,6 +238,8 @@ class FolderLibrary(val root: File) {
         val folderMeta = mutableMapOf<String, String>()   // folder id -> descriptor extras text
         val pageOwner = mutableMapOf<String, String>()    // page id -> notebook id
         internal val pageObjects = mutableMapOf<String, JSONObject>()
+        internal val deferredDuplicates = mutableMapOf<String, String>()
+        internal val deferredDuplicateOwners = mutableSetOf<String>()
         internal val duplicates = mutableListOf<Pair<String, String>>()
     }
 
@@ -237,28 +277,44 @@ class FolderLibrary(val root: File) {
     private fun readIndex(): JSONObject {
         val next = Index()
         val notebooks = readFolders("", next, null)
-        resolveDuplicates(next, index)
+        if (next.duplicates.isNotEmpty() || duplicateAdoptions.list()?.isNotEmpty() == true || deferredDuplicateFile(root).exists()) {
+            recoverDuplicateAdoptions(next)
+            resolveDuplicates(next, index)
+            val deferred = JSONObject(next.deferredDuplicates)
+            val file = deferredDuplicateFile(root)
+            if (deferred.length() == 0) {
+                if (file.exists()) check(file.delete()) { "无法清理复制页等待记录" }
+            } else if (readDeferredDuplicates(root) != next.deferredDuplicates) {
+                NativeSyncFiles.atomic(file) { temporary ->
+                    java.io.FileOutputStream(temporary).use { output ->
+                        output.write(deferred.toString().toByteArray(Charsets.UTF_8))
+                        output.fd.sync()
+                    }
+                }
+            }
+        }
         index = next
         indexed = true
         return JSONObject().put("version", 2).put("notebooks", JSONArray().apply {
-            notebooks.forEach { put(notebookJson(it)) }
+            notebooks.forEach { put(notebookJson(it, next)) }
         })
     }
 
     private class FolderRead(val id: String, val name: String, val relative: String, val extras: JSONObject,
         val folders: List<FolderRead>, val pages: List<JSONObject>)
 
-    private fun notebookJson(folder: FolderRead): JSONObject = copyInto(JSONObject(), folder.extras)
+    private fun notebookJson(folder: FolderRead, index: Index): JSONObject = copyInto(JSONObject(), folder.extras)
         .put("id", folder.id).put("title", folder.name).put("sections", JSONArray().apply {
-            if (folder.pages.isNotEmpty()) put(JSONObject().put("id", folder.id).put("title", folder.name)
-                .put("pages", JSONArray().apply { folder.pages.forEach(::put) }).put("children", JSONArray()))
-            folder.folders.forEach { put(sectionJson(it)) }
+            val pages = folder.pages.filter { it.getString("id") in index.pages }
+            if (pages.isNotEmpty()) put(JSONObject().put("id", folder.id).put("title", folder.name)
+                .put("pages", JSONArray().apply { pages.forEach(::put) }).put("children", JSONArray()))
+            folder.folders.forEach { put(sectionJson(it, index)) }
         })
 
-    private fun sectionJson(folder: FolderRead): JSONObject = copyInto(JSONObject(), folder.extras)
+    private fun sectionJson(folder: FolderRead, index: Index): JSONObject = copyInto(JSONObject(), folder.extras)
         .put("id", folder.id).put("title", folder.name)
-        .put("children", JSONArray().apply { folder.folders.forEach { put(sectionJson(it)) } })
-        .put("pages", JSONArray().apply { folder.pages.forEach(::put) })
+        .put("children", JSONArray().apply { folder.folders.forEach { put(sectionJson(it, index)) } })
+        .put("pages", JSONArray().apply { folder.pages.filter { it.getString("id") in index.pages }.forEach(::put) })
 
     private fun copyInto(target: JSONObject, source: JSONObject): JSONObject {
         source.keys().forEach { target.put(it, source.get(it)) }
@@ -343,8 +399,9 @@ class FolderLibrary(val root: File) {
             val firstPath = index.pages.getValue(originalId)
             val copyPage = index.pageObjects.getValue(copyPath)
             val copyId = copyPage.getString("id")
-            val copyWins = previous.pages[originalId]?.let { it == copyPath }
-                ?: (created(absolute(copyPath)) < created(absolute(firstPath)))
+            val known = previous.pages[originalId]
+            val copyWins = if (known == copyPath || known == firstPath) known == copyPath
+                else created(absolute(copyPath)) < created(absolute(firstPath))
             val loserPath = if (copyWins) firstPath else copyPath
             if (copyWins) {
                 index.pageObjects.getValue(firstPath).put("id", copyId); copyPage.put("id", originalId)
@@ -357,9 +414,112 @@ class FolderLibrary(val root: File) {
             }
             val loser = absolute(loserPath)
             val head = PageFileFormat.readHead(loser)
-            rewriteHead(loser, copyId, head.sortKey.orEmpty(), head.page ?: JSONObject())
+            val metadata = head.page ?: JSONObject()
+            val content = loser.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject).optJSONObject("content") ?: JSONObject()
+            val pdf = metadata.optJSONObject("pdfPage")
+            val pdfSource = pdf?.optString("sourceAssetName").orEmpty()
+            val pdfOwner = pdf?.optString("sourceOwnerPageId").orEmpty().ifBlank { originalId }
+            val missing = missingDuplicateAsset(originalId, metadata, content)
+            if (missing != null) {
+                index.deferredDuplicates[loserPath] = missing
+                index.deferredDuplicateOwners += originalId
+                pdf?.optString("sourceOwnerPageId")?.takeIf { it.isNotBlank() }?.let { index.deferredDuplicateOwners += it }
+                listOf(index.pages, index.pageMeta, index.keys, index.pageOwner).forEach { it.remove(copyId) }
+                continue
+            }
+            if (pdf?.optString("sourceOwnerPageId") == originalId) pdf.put("sourceOwnerPageId", copyId)
+            val sharedSource = pdfSource.takeIf { pdfOwner != originalId && it.isNotBlank() &&
+                SharedWorkspaceCodec.items(content.optJSONArray("objects")).any { item -> item.optString("sourceAssetName") == it } }
+                ?.let { File(assetDirectory(pdfOwner), PageContentRepository.safeId(it)) }
+            adoptDuplicateAssets(originalId, copyId, sharedSource) {
+                atomicJson(loser, PageFileFormat.compose(copyId, head.sortKey.orEmpty(), metadata, content))
+                FolderMutationJournal.syncDirectory(loser.parentFile!!)
+            }
+            val page = index.pageObjects.getValue(loserPath)
+            copyInto(page, metadata)
+            index.pageMeta[copyId] = metadata.toString()
         }
         index.duplicates.clear()
+    }
+
+    private fun missingDuplicateAsset(id: String, metadata: JSONObject, content: JSONObject): String? {
+        fun missing(owner: String, name: String): String? {
+            if (name.isBlank()) return null
+            val asset = File(assetDirectory(owner), PageContentRepository.safeId(name))
+            return asset.relativeTo(root).invariantSeparatorsPath.takeUnless {
+                java.nio.file.Files.isRegularFile(asset.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+        }
+        val pdf = metadata.optJSONObject("pdfPage")
+        val source = pdf?.optString("sourceAssetName").orEmpty()
+        val owner = pdf?.optString("sourceOwnerPageId").orEmpty().ifBlank { id }
+        for (item in SharedWorkspaceCodec.items(content.optJSONArray("objects"))) {
+            missing(id, item.optString("assetName", ""))?.let { return it }
+            val imageSource = item.optString("sourceAssetName", "")
+            missing(if (imageSource == source) owner else id, imageSource)?.let { return it }
+        }
+        return if (source.isNotBlank()) missing(owner, source) else missing(id, metadata.optString("pdfSourceAssetName", ""))
+    }
+
+    internal fun deferredDuplicateReady(): Boolean = index.deferredDuplicates.values.any {
+        java.nio.file.Files.isRegularFile(absolute(it).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    }
+
+    private val duplicateAdoptions get() = File(root, "${FolderNames.HIDDEN_ROOT}/${FolderNames.DUPLICATE_ADOPTION}")
+
+    // A receipt is a private directory named for the new id. Assets move as a whole before the
+    // page's id changes. A restart can distinguish committed copies from interrupted ones by id.
+    private fun adoptDuplicateAssets(originalId: String, copyId: String, sharedSource: File?, writeHead: () -> Unit) {
+        val source = assetDirectory(originalId)
+        if (!source.isDirectory && sharedSource == null) {
+            writeHead()
+            return
+        }
+        val target = assetDirectory(copyId)
+        val receipt = File(duplicateAdoptions, copyId)
+        check(!target.exists() && receipt.mkdirs()) { "无法暂存复制页的附件" }
+        val staged = File(receipt, "assets")
+        check(staged.mkdir())
+        FolderMutationJournal.syncDirectory(duplicateAdoptions.parentFile!!)
+        FolderMutationJournal.syncDirectory(duplicateAdoptions)
+        val ownedFiles = if (source.isDirectory) source.listFiles()?.toList()
+            ?: throw java.io.IOException("无法读取复制页的附件") else emptyList()
+        val files = (ownedFiles.filter { Files.isRegularFile(it.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) } +
+            listOfNotNull(sharedSource)).distinctBy { it.name }
+        files.forEach { file ->
+            java.io.FileOutputStream(File(staged, file.name)).use { output ->
+                file.inputStream().use { it.copyTo(output) }
+                output.fd.sync()
+            }
+        }
+        FolderMutationJournal.syncDirectory(staged)
+        renameAdoptionEntry(staged, target)
+        writeHead()
+        if (receipt.delete()) FolderMutationJournal.syncDirectory(duplicateAdoptions)
+    }
+
+    private fun recoverDuplicateAdoptions(index: Index) {
+        duplicateAdoptions.listFiles()?.forEach { receipt ->
+            val id = receipt.name
+            if (!receipt.isDirectory || !id.matches(Regex("page-[a-f0-9]{32}"))) return@forEach
+            val target = assetDirectory(id)
+            if (id !in index.pages && target.exists()) {
+                // Preserve interrupted assets outside sync, including any files added externally.
+                renameAdoptionEntry(target, File(receipt, "published-assets"))
+            }
+            if (!receipt.delete()) {
+                val recovery = File(duplicateAdoptions.parentFile, "duplicate-recovery")
+                check(recovery.isDirectory || recovery.mkdirs()) { "无法创建复制页附件恢复目录" }
+                FolderMutationJournal.syncDirectory(recovery.parentFile!!)
+                renameAdoptionEntry(receipt, File(recovery, id))
+            } else FolderMutationJournal.syncDirectory(duplicateAdoptions)
+        }
+    }
+
+    private fun renameAdoptionEntry(from: File, to: File) {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        FolderMutationJournal.syncDirectory(to.parentFile!!)
+        if (from.parentFile != to.parentFile) FolderMutationJournal.syncDirectory(from.parentFile!!)
     }
 
     private fun created(file: File): Long = runCatching {
@@ -397,6 +557,8 @@ class FolderLibrary(val root: File) {
                 index = Index().apply {
                     folders.putAll(before.folders); pages.putAll(before.pages); keys.putAll(before.keys)
                     pageMeta.putAll(before.pageMeta); folderMeta.putAll(before.folderMeta); pageOwner.putAll(before.pageOwner)
+                    deferredDuplicates.putAll(before.deferredDuplicates)
+                    deferredDuplicateOwners.addAll(before.deferredDuplicateOwners)
                 }
                 try {
                     applyIndex(library, FolderMutationJournal(root), beforeDelete, afterWrite)
@@ -425,8 +587,6 @@ class FolderLibrary(val root: File) {
             placements += Placement(id, notebook.getString("title"), false, null, id, notebook)
             SharedWorkspaceCodec.items(notebook.optJSONArray("sections")).forEach { addSection(it, id, id) }
         }
-        val wanted = placements.map { it.id }.toSet()
-
         val keys = mutableMapOf<String, String>()
         placements.groupBy { it.parent to it.isPage }.values.forEach { siblings ->
             keys += FractionalIndex.assign(siblings.map { it.id }, index.keys)
@@ -436,6 +596,8 @@ class FolderLibrary(val root: File) {
         placements.groupBy { it.parent }.forEach { (parent, items) ->
             val parentRelative = if (parent == null) "" else index.folders[parent]
             val taken = mutableSetOf(FolderNames.DESCRIPTOR.lowercase())
+            index.deferredDuplicates.keys.filter { it.substringBeforeLast('/', "") == parentRelative }
+                .forEach { taken += it.substringAfterLast('/').lowercase() }
             val decided = items.map { item ->
                 val suffix = if (item.isPage) FolderNames.PAGE_EXTENSION else ""
                 val current = currentRelative(item)
@@ -450,6 +612,25 @@ class FolderLibrary(val root: File) {
         val byId = placements.associateBy { it.id }
         fun finalRelative(item: Placement): String = if (item.parent == null) names.getValue(item.id)
             else combine(finalRelative(byId.getValue(item.parent)), names.getValue(item.id))
+
+        // Reject a newly overlong descendant before touching any existing file.
+        placements.forEach { item ->
+            val relative = finalRelative(item)
+            if (relative != currentRelative(item)) {
+                val itemPath = if (item.isPage) relative else combine(relative, FolderNames.DESCRIPTOR)
+                check(itemPath.length < 1000) { "笔记目录层级过深，无法同步：$relative" }
+            }
+        }
+
+        val wanted = placements.map { it.id }.toSet()
+        check(index.deferredDuplicateOwners.none { it in index.pages && it !in wanted }) {
+            "该页有副本等待附件同步，请同步后重新加载再删除"
+        }
+        check(index.deferredDuplicates.keys.none { pending ->
+            index.folders.any { (id, path) ->
+                pending.startsWith("$path/") && (id !in wanted || finalRelative(byId.getValue(id)) != path)
+            }
+        }) { "此文件夹有复制页等待附件同步，请同步后重新加载再试" }
 
         journal.run {
             val assetOwners = placements.mapNotNull { it.json.optJSONObject("pdfPage")?.optString("sourceOwnerPageId") }.toSet()
@@ -576,7 +757,10 @@ class FolderLibrary(val root: File) {
             else File(root, "${FolderNames.HIDDEN_ROOT}/previous/$relative.previous")
     }
 
-    fun temporaryFile(file: File): File = File(root, "${FolderNames.HIDDEN_ROOT}/tmp/${file.name}.${java.util.UUID.randomUUID()}.tmp")
+    fun temporaryPrefix(file: File): String = "write-${file.name.hashCode().toUInt().toString(16)}."
+
+    fun temporaryFile(file: File): File =
+        File(root, "${FolderNames.HIDDEN_ROOT}/tmp/${temporaryPrefix(file)}${java.util.UUID.randomUUID()}.tmp")
 
     private fun atomicText(file: File, text: String) = atomicWrite(file) { it.write(text) }
     private fun atomicJson(file: File, json: JSONObject) = atomicWrite(file) { WorkspaceJson.write(json, it) }
@@ -598,6 +782,15 @@ class FolderLibrary(val root: File) {
     private fun safe(id: String) = runCatching { PageContentRepository.safeId(id) }.isSuccess
 
     companion object {
+        private fun deferredDuplicateFile(root: File) = File(root, "${FolderNames.HIDDEN_ROOT}/deferred-duplicates.json")
+
+        internal fun readDeferredDuplicates(root: File): Map<String, String> {
+            val file = deferredDuplicateFile(root)
+            if (!file.isFile) return emptyMap()
+            val json = NativeSyncFiles.read(file)
+            return json.keys().asSequence().associateWith(json::getString)
+        }
+
         fun newId(prefix: String) = "$prefix-${java.util.UUID.randomUUID().toString().replace("-", "")}"
     }
 }

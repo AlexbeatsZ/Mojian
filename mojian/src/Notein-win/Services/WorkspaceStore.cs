@@ -32,6 +32,8 @@ public sealed class WorkspaceStore
         public Dictionary<string, string> FolderMeta { get; } = new();    // folder id -> descriptor extras JSON
         public Dictionary<string, string> PageOwner { get; } = new();     // page id -> notebook id
         public Dictionary<string, NotePage> PageObjects { get; } = new(); // relative page file -> loaded page
+        public Dictionary<string, string> DeferredDuplicates { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> DeferredDuplicateOwners { get; } = new(StringComparer.Ordinal);
         public List<(string Path, string OriginalId)> Duplicates { get; } = new();
 
         public Index CopyForMutation()
@@ -39,6 +41,8 @@ public sealed class WorkspaceStore
             var copy = new Index();
             Copy(Folders, copy.Folders); Copy(Pages, copy.Pages); Copy(Keys, copy.Keys);
             Copy(PageMeta, copy.PageMeta); Copy(PageRaw, copy.PageRaw); Copy(FolderMeta, copy.FolderMeta); Copy(PageOwner, copy.PageOwner);
+            Copy(DeferredDuplicates, copy.DeferredDuplicates);
+            copy.DeferredDuplicateOwners.UnionWith(DeferredDuplicateOwners);
             return copy;
 
             static void Copy(Dictionary<string, string> source, Dictionary<string, string> destination)
@@ -87,7 +91,7 @@ public sealed class WorkspaceStore
     /// <summary>True when an observed page changed or another device added, moved or renamed library items.</summary>
     public bool HasExternalChanges
     {
-        get { lock (_sync) return _observedFiles.Any(pair => pair.Value != Stamp(pair.Key)) || (_structure != null && _structure != StructureSignature()); }
+        get { lock (_sync) return _index.DeferredDuplicates.Values.Any(name => File.Exists(Absolute(name))) || _observedFiles.Any(pair => pair.Value != Stamp(pair.Key)) || (_structure != null && _structure != StructureSignature()); }
     }
 
     public void ForgetInactivePages(params PageDocument?[] documents)
@@ -156,7 +160,9 @@ public sealed class WorkspaceStore
         WorkspaceDeletionTransaction.RecoverInterrupted(RootDirectory);
         var index = new Index();
         var folders = ReadFolders(string.Empty, index, notebookId: null);
+        RecoverDuplicateAdoptions(index);
         ResolveDuplicates(index, _index);
+        SaveDeferredDuplicates(index);
         var notebooks = folders.Select(folder => ToNotebook(folder, index)).ToList();
         if (notebooks.Count == 0)
         {
@@ -285,7 +291,7 @@ public sealed class WorkspaceStore
 
     /// <summary>
     /// Two files carrying one page id: the file the previous index knew keeps it (otherwise the older file); the other
-    /// copy is written back under its new id, so navigation, assets and sync never follow the copy.
+    /// copy gets its own id and page-owned assets. Existing links and shared-source owners retain the original id.
     /// </summary>
     private void ResolveDuplicates(Index index, Index previous)
     {
@@ -294,10 +300,11 @@ public sealed class WorkspaceStore
             var firstPath = index.Pages[originalId];
             var copyPage = index.PageObjects[copyPath];
             var copyId = copyPage.Id;
-            var copyWins = previous.Pages.TryGetValue(originalId, out var known)
+            var known = previous.Pages.GetValueOrDefault(originalId);
+            var copyWins = known == copyPath || known == firstPath
                 ? known == copyPath
                 : File.GetCreationTimeUtc(Absolute(copyPath)) < File.GetCreationTimeUtc(Absolute(firstPath));
-            var (loserPath, loserId) = copyWins ? (firstPath, copyId) : (copyPath, copyId);
+            var loserPath = copyWins ? firstPath : copyPath;
             if (copyWins)
             {
                 var firstPage = index.PageObjects[firstPath];
@@ -308,9 +315,135 @@ public sealed class WorkspaceStore
             }
             var loser = Absolute(loserPath);
             var head = PageFileFormat.ReadHead(loser);
-            AtomicWrite(loser, PageFileFormat.Compose(loserId, head.SortKey ?? string.Empty, head.Page ?? new JsonObject(), PageFileFormat.ReadContent(File.ReadAllBytes(loser)).Span));
+            var metadata = head.Page ?? new JsonObject();
+            var content = PageFileFormat.ReadContent(File.ReadAllBytes(loser));
+            if (MissingDuplicateAsset(originalId, metadata, content, out var sharedSource) is { } missing)
+            {
+                index.DeferredDuplicates[loserPath] = missing;
+                index.DeferredDuplicateOwners.Add(originalId);
+                if (metadata["pdfPage"] is JsonObject deferredPdf && deferredPdf["sourceOwnerPageId"] is JsonValue sourceOwner &&
+                    sourceOwner.TryGetValue<string>(out var sourceOwnerId) && !string.IsNullOrWhiteSpace(sourceOwnerId))
+                    index.DeferredDuplicateOwners.Add(sourceOwnerId);
+                foreach (var map in new[] { index.Pages, index.PageMeta, index.PageRaw, index.Keys, index.PageOwner })
+                    map.Remove(copyId);
+                continue;
+            }
+            if (metadata["pdfPage"] is JsonObject pdf && pdf["sourceOwnerPageId"] is JsonValue owner &&
+                owner.TryGetValue<string>(out var ownerId) && ownerId == originalId)
+            {
+                pdf["sourceOwnerPageId"] = copyId;
+                var page = index.PageObjects[loserPath];
+                page.AdditionalData ??= new();
+                page.AdditionalData["pdfPage"] = JsonSerializer.SerializeToElement(pdf);
+                index.PageMeta[copyId] = PageMetadata(page).ToJsonString(CompactOptions);
+            }
+            index.PageRaw[copyId] = metadata.ToJsonString(CompactOptions);
+            AdoptDuplicateAssets(originalId, copyId, sharedSource, () =>
+                AtomicWrite(loser, PageFileFormat.Compose(copyId, head.SortKey ?? string.Empty, metadata, content.Span), keepCurrentUntilMove: true));
         }
         index.Duplicates.Clear();
+    }
+
+    private string? MissingDuplicateAsset(string id, JsonObject metadata, ReadOnlyMemory<byte> content, out string? sharedSource)
+    {
+        sharedSource = null;
+        static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        var pdf = metadata["pdfPage"] as JsonObject;
+        var source = Text(pdf?["sourceAssetName"]);
+        var owner = Text(pdf?["sourceOwnerPageId"]) is { Length: > 0 } sourceOwner ? sourceOwner : id;
+        string? Missing(string owner, string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            var asset = Path.Combine(AssetDirectory(owner), SafeAssetName(name));
+            return File.Exists(asset) && !File.GetAttributes(asset).HasFlag(FileAttributes.ReparsePoint)
+                ? null : Path.GetRelativePath(RootDirectory, asset).Replace('\\', '/');
+        }
+
+        using var document = JsonDocument.Parse(content);
+        if (document.RootElement.TryGetProperty("objects", out var objects) && objects.ValueKind == JsonValueKind.Array)
+            foreach (var item in objects.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object)
+                    foreach (var field in new[] { "assetName", "sourceAssetName" })
+                    {
+                        if (!item.TryGetProperty(field, out var name) || name.ValueKind != JsonValueKind.String) continue;
+                        var assetName = name.GetString();
+                        var assetOwner = field == "sourceAssetName" && assetName == source ? owner : id;
+                        if (Missing(assetOwner, assetName) is { } missing) return missing;
+                        if (assetOwner != id && assetName is { Length: > 0 })
+                            sharedSource = Path.Combine(AssetDirectory(assetOwner), SafeAssetName(assetName));
+                    }
+        return string.IsNullOrWhiteSpace(source) ? Missing(id, Text(metadata["pdfSourceAssetName"])) : Missing(owner, source);
+    }
+
+    private void SaveDeferredDuplicates(Index index)
+    {
+        var path = NativeSyncStorage.DeferredDuplicatePath(RootDirectory);
+        if (index.DeferredDuplicates.Count == 0)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            return;
+        }
+        var previous = NativeSyncStorage.ReadDeferredDuplicates(RootDirectory);
+        if (previous.Count != index.DeferredDuplicates.Count ||
+            index.DeferredDuplicates.Any(pair => previous.GetValueOrDefault(pair.Key) != pair.Value))
+            NativeSyncStorage.Save(path, index.DeferredDuplicates);
+    }
+
+    private string DuplicateAdoptions => Path.Combine(HiddenDirectory, FolderNames.DuplicateAdoption);
+
+    // The private receipt is named for the new id. Publish one complete asset directory before
+    // the page head. On restart the durable page id determines whether the assets belong to it.
+    private void AdoptDuplicateAssets(string originalId, string copyId, string? sharedSource, Action writeHead)
+    {
+        var source = AssetDirectory(originalId);
+        if (!Directory.Exists(source) && sharedSource == null)
+        {
+            writeHead();
+            return;
+        }
+        var target = AssetDirectory(copyId);
+        var receipt = Path.Combine(DuplicateAdoptions, copyId);
+        if (Directory.Exists(target) || Directory.Exists(receipt)) throw new IOException("复制页附件目标已存在。");
+        Directory.CreateDirectory(DuplicateAdoptions);
+        var preliminary = Path.Combine(HiddenDirectory, "tmp", copyId);
+        Directory.CreateDirectory(preliminary);
+        WorkspaceFolderMutation.DurableMove(preliminary, receipt);
+        var staged = Directory.CreateDirectory(Path.Combine(receipt, "assets")).FullName;
+        var files = Directory.Exists(source)
+            ? new DirectoryInfo(source).EnumerateFiles().Where(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            : Enumerable.Empty<FileInfo>();
+        if (sharedSource != null) files = files.Append(new FileInfo(sharedSource));
+        foreach (var asset in files.DistinctBy(file => file.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            using var input = asset.OpenRead();
+            using var output = new FileStream(Path.Combine(staged, asset.Name), FileMode.CreateNew);
+            input.CopyTo(output);
+            output.Flush(flushToDisk: true);
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        WorkspaceFolderMutation.DurableMove(staged, target);
+        writeHead();
+        Directory.Delete(receipt);
+    }
+
+    private void RecoverDuplicateAdoptions(Index index)
+    {
+        if (!Directory.Exists(DuplicateAdoptions)) return;
+        foreach (var receipt in Directory.EnumerateDirectories(DuplicateAdoptions))
+        {
+            var id = Path.GetFileName(receipt);
+            if (!id.StartsWith("page-", StringComparison.Ordinal) || !Guid.TryParseExact(id[5..], "N", out _)) continue;
+            var assets = AssetDirectory(id);
+            // Preserve interrupted assets outside sync, including files added externally after a crash.
+            if (!index.Pages.ContainsKey(id) && Directory.Exists(assets))
+                WorkspaceFolderMutation.DurableMove(assets, Path.Combine(receipt, "published-assets"));
+            if (Directory.EnumerateFileSystemEntries(receipt).Any())
+            {
+                var recovery = Directory.CreateDirectory(Path.Combine(HiddenDirectory, "duplicate-recovery")).FullName;
+                WorkspaceFolderMutation.DurableMove(receipt, Path.Combine(recovery, id));
+            }
+            else Directory.Delete(receipt);
+        }
     }
 
     /// <summary>Items without a valid key sort after keyed items by name; their keys are written on the next save.</summary>
@@ -325,14 +458,17 @@ public sealed class WorkspaceStore
     {
         var notebook = new NotebookWorkspace { Id = folder.Id, Title = folder.Name, AdditionalData = Extras(folder.Extras) };
         notebook.Sections = folder.Folders.Select(ToSection).ToList();
-        if (folder.Pages.Count > 0)
-            notebook.Sections.Insert(0, new SectionNode(folder.Id, folder.Name, folder.Pages.Select(item => item.Page)));
+        var pages = VisiblePages(folder).ToList();
+        if (pages.Count > 0)
+            notebook.Sections.Insert(0, new SectionNode(folder.Id, folder.Name, pages));
         return notebook;
 
+        IEnumerable<NotePage> VisiblePages(FolderRead read) => read.Pages.Select(item => item.Page)
+            .Where(page => index.Pages.ContainsKey(page.Id));
         SectionNode ToSection(FolderRead section) => new()
         {
             Id = section.Id, Title = section.Name, AdditionalData = Extras(section.Extras),
-            Pages = section.Pages.Select(item => item.Page).ToList(),
+            Pages = VisiblePages(section).ToList(),
             Children = section.Folders.Select(ToSection).ToList(),
         };
     }
@@ -449,8 +585,6 @@ public sealed class WorkspaceStore
             foreach (var page in section.Pages) placements.Add(new Placement(page.Id, page.Title, true, section.Id, owner, page));
             foreach (var child in section.Children) AddSection(child, section.Id, owner);
         }
-        var wanted = placements.Select(item => item.Id).ToHashSet();
-
         // Names and keys per parent. An item keeps its current name while that name still represents its title.
         var finalPaths = new Dictionary<string, string>();
         var keys = new Dictionary<string, string>();
@@ -461,6 +595,10 @@ public sealed class WorkspaceStore
         foreach (var parentGroup in placements.GroupBy(item => item.Parent))
         {
             var taken = new HashSet<string>(StringComparer.Ordinal) { FolderNames.Descriptor.ToLowerInvariant() };
+            var parentPath = parentGroup.Key == null ? string.Empty : _index.Folders.GetValueOrDefault(parentGroup.Key);
+            foreach (var pending in _index.DeferredDuplicates.Keys)
+                if (Path.GetDirectoryName(pending)?.Replace('\\', '/') == parentPath)
+                    taken.Add(Path.GetFileName(pending).ToLowerInvariant());
             var decided = new List<(Placement Item, string? Name)>();
             foreach (var item in parentGroup)
             {
@@ -476,6 +614,23 @@ public sealed class WorkspaceStore
 
         var byId = placements.ToDictionary(item => item.Id);
         string FinalRelative(Placement item) => item.Parent == null ? finalPaths[item.Id] : Combine(FinalRelative(byId[item.Parent]), finalPaths[item.Id]);
+        // Reject a newly overlong descendant before touching any existing file.
+        foreach (var item in placements)
+        {
+            var relative = FinalRelative(item);
+            var length = relative.Length + (item.IsPage ? 0 : FolderNames.Descriptor.Length + 1);
+            if (relative != CurrentRelative(item) && length >= 1000)
+                throw new IOException($"笔记目录层级过深，无法同步：{relative}");
+        }
+
+        var wanted = byId.Keys.ToHashSet();
+        if (_index.DeferredDuplicateOwners.Any(id => _index.Pages.ContainsKey(id) && !wanted.Contains(id)))
+            throw new IOException("该页有副本等待附件同步，请同步后重新加载再删除。");
+        if (_index.DeferredDuplicates.Keys.Any(pending => _index.Folders.Any(folder =>
+            pending.StartsWith(folder.Value + "/", StringComparison.Ordinal) &&
+            (!byId.TryGetValue(folder.Key, out var item) || FinalRelative(item) != folder.Value))))
+            throw new IOException("此文件夹有复制页等待附件同步，请同步后重新加载再试。");
+
         var before = _index;
         var observed = _observedFiles.ToArray();
         var localVersions = _localVersions.ToDictionary(pair => pair.Key, pair => new HashSet<string?>(pair.Value));
@@ -734,7 +889,9 @@ public sealed class WorkspaceStore
         if (_indexed) return;
         var index = new Index();
         ReadFolders(string.Empty, index, notebookId: null);
+        RecoverDuplicateAdoptions(index);
         ResolveDuplicates(index, _index);
+        SaveDeferredDuplicates(index);
         _index = index;
         _indexed = true;
     }
@@ -1031,14 +1188,17 @@ public sealed class WorkspaceStore
     public static void AtomicWrite(string path, string content)
         => AtomicWrite(path, Encoding.UTF8.GetBytes(content));
 
-    public static void AtomicWrite(string path, ReadOnlySpan<byte> content)
+    public static void AtomicWrite(string path, ReadOnlySpan<byte> content) => AtomicWrite(path, content, keepCurrentUntilMove: false);
+
+    private static void AtomicWrite(string path, ReadOnlySpan<byte> content, bool keepCurrentUntilMove)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var previous = PreviousPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
         // The temporary file sits beside the previous copy so a crash never leaves visible clutter in a notebook.
-        var temporary = Path.Combine(Path.GetDirectoryName(previous)!, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
-        if (Path.GetPathRoot(temporary) != Path.GetPathRoot(path)) temporary = path + $".{Guid.NewGuid():N}.tmp";
+        var temporaryName = $".mojian-{Guid.NewGuid():N}.tmp";
+        var temporary = Path.Combine(Path.GetDirectoryName(previous)!, temporaryName);
+        if (Path.GetPathRoot(temporary) != Path.GetPathRoot(path)) temporary = Path.Combine(Path.GetDirectoryName(path)!, temporaryName);
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -1046,7 +1206,12 @@ public sealed class WorkspaceStore
                 stream.Write(content);
                 stream.Flush(flushToDisk: true);
             }
-            ReplaceWithRetry(temporary, path, previous);
+            if (keepCurrentUntilMove)
+            {
+                if (File.Exists(path)) File.Copy(path, previous, overwrite: true);
+                WorkspaceFolderMutation.DurableMove(temporary, path, replaceExisting: true);
+            }
+            else ReplaceWithRetry(temporary, path, previous);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

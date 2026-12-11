@@ -284,6 +284,11 @@ end-to-end encryption or simultaneous handwriting merge. Monitor storage capacit
 protocol tests and build results do not establish public TLS/proxy reachability or physical
 Android acceptance; record those layers independently in the delivery log.
 
+A file-manager copy waiting for an attachment uses the ordinary failed-path hold. Its acknowledged
+server entry is retained and its own path is skipped while independent pages and assets synchronize.
+An interrupted copy publication must recover during the library read before the next outgoing scan.
+See [Folder library](folder-library.md#file-manager-copies-windows--android).
+
 ### Dependency groups and durable review (0.7.44)
 
 The local and remote indexes link each page with its assets and any shared PDF

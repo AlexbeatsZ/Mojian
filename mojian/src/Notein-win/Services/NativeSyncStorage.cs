@@ -68,7 +68,7 @@ internal static class NativeSyncStorage
     internal static void Write(string target, byte[] bytes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = Path.Combine(Path.GetDirectoryName(target)!, $".mojian-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -90,7 +90,7 @@ internal static class NativeSyncStorage
     internal static void CopyDurable(string source, string target)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = Path.Combine(Path.GetDirectoryName(target)!, $".mojian-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -105,6 +105,15 @@ internal static class NativeSyncStorage
         for (var directory = new DirectoryInfo(root); directory != null; directory = directory.Parent)
             if (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("同步目录不能经过链接或目录联接");
     }
+    internal static string DeferredDuplicatePath(string root) =>
+        Path.Combine(root, FolderNames.HiddenRoot, "deferred-duplicates.json");
+
+    internal static Dictionary<string, string> ReadDeferredDuplicates(string root)
+    {
+        var path = DeferredDuplicatePath(root);
+        return File.Exists(path) ? Read<Dictionary<string, string>>(path) : new();
+    }
+
     /// <summary>One item below the library root; <c>Failure</c> explains why it is skipped (Syncthing's failed items).</summary>
     internal sealed record Item(string Path, bool Directory, string? Failure);
 
@@ -112,8 +121,15 @@ internal static class NativeSyncStorage
     /// Every library item, folders included. Links, nested Syncthing folders and unreadable entries are reported as
     /// failed items and skipped; they never stop the rest of the library from synchronizing.
     /// </summary>
-    internal static IEnumerable<Item> EnumerateItems(string root, string relative = "")
+    internal static IEnumerable<Item> EnumerateItems(string root, string relative = "", Dictionary<string, string>? deferredDuplicates = null)
     {
+        if (relative.Length == 0)
+        {
+            var adoptions = Path.Combine(root, FolderNames.HiddenRoot, FolderNames.DuplicateAdoption);
+            if (Directory.Exists(adoptions) && Directory.EnumerateFileSystemEntries(adoptions).Any())
+                throw new IOException("复制页接纳尚未完成，请重新加载笔记库后同步。");
+        }
+        deferredDuplicates ??= ReadDeferredDuplicates(root);
         string[] entries;
         string? unreadable = null;
         try { entries = Directory.EnumerateFileSystemEntries(System.IO.Path.Combine(root, relative)).ToArray(); }
@@ -124,6 +140,11 @@ internal static class NativeSyncStorage
             var name = System.IO.Path.GetFileName(entry);
             var path = relative.Length == 0 ? name : relative + "/" + name;
             if (IsExcluded(path)) continue;
+            if (deferredDuplicates.TryGetValue(path, out var asset))
+            {
+                yield return new(path, false, $"复制页等待附件同步：{asset}");
+                continue;
+            }
             FileAttributes? attributes = null;
             string? failure = null;
             try { attributes = File.GetAttributes(entry); }
@@ -134,7 +155,7 @@ internal static class NativeSyncStorage
             if (directory && (File.Exists(System.IO.Path.Combine(entry, ".stfolder")) || Directory.Exists(System.IO.Path.Combine(entry, ".stfolder"))))
             { yield return new(path, true, "此文件夹由 Syncthing 管理，已跳过"); continue; }
             yield return new(path, directory, Failure(path, directory));
-            if (directory) foreach (var child in EnumerateItems(root, path)) yield return child;
+            if (directory) foreach (var child in EnumerateItems(root, path, deferredDuplicates)) yield return child;
         }
     }
 

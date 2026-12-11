@@ -127,6 +127,16 @@ class NotebookWorkspace(
     fun page(sectionId: String, pageId: String): NotePage? =
         findSection(sectionId)?.pages?.firstOrNull { it.id == pageId }
 
+    internal fun pageLocation(pageId: String, sectionHint: String): Pair<SectionNode, NotePage>? {
+        val hint = if (sectionHint == id) rootPagesSection() else findSection(sectionHint)
+        hint?.pages?.firstOrNull { it.id == pageId }?.let { return hint to it }
+        for (section in allSections()) {
+            val page = section.pages.firstOrNull { it.id == pageId } ?: continue
+            return section to page
+        }
+        return null
+    }
+
     fun pagesInSectionTree(sectionId: String): List<NotePage> {
         val root = findSection(sectionId) ?: return emptyList()
         val result = mutableListOf<NotePage>()

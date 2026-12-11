@@ -8,24 +8,37 @@ import path from 'node:path';
 import { keysAfter } from './fractional-index.mjs';
 
 const FULL_WIDTH = { '\\': '＼', '/': '／', ':': '：', '*': '＊', '?': '？', '"': '＂', '<': '＜', '>': '＞', '|': '｜' };
-const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\.|$)/i;
+const EXCLUDED = new Set(['_migration', '_backup', '_backups', 'desktop.ini', 'thumbs.db']);
 export const PAGE_EXTENSION = '.mojian';
 export const FOLDER_DESCRIPTOR = '.mojian-folder.json';
 
 /** The storable name for a title; every client applies exactly these rules. */
 export function storableName(title) {
   let name = [...String(title ?? '')].filter(ch => ch.charCodeAt(0) >= 0x20 && ch !== '\u007f').map(ch => FULL_WIDTH[ch] ?? ch).join('').trim();
-  name = name.replace(/^\./, '．').replace(/\.$/, '．');
-  if (!name) name = '无标题';
-  if (RESERVED.test(name)) name += '_';
-  const chars = [...name];
-  return chars.length > 120 ? chars.slice(0, 120).join('').trim() : name;
+  name = name.toWellFormed().replace(/^\./, '．').replace(RESERVED, '$&_').replace(/\.tmp-|-sync-conflict-/gi, match => '_' + match.slice(1));
+  if (EXCLUDED.has(name.toLowerCase())) name = '_' + name;
+  return fitName(name || '无标题', '');
+}
+
+function fitName(base, affix) {
+  let name = '', bytes = Buffer.byteLength(affix), count = 0;
+  for (const scalar of base) {
+    const width = Buffer.byteLength(scalar);
+    if (count === 120 || name.length + scalar.length + affix.length > 240 || bytes + width > 246) break;
+    name += scalar;
+    bytes += width;
+    count++;
+  }
+  name = name.trimEnd().replace(/\.$/, bytes + 2 <= 246 ? '．' : '_');
+  return name.replace(/\.(tmp|previous)$/i, '_$1');
 }
 
 /** Explorer-style de-duplication inside one folder, case-insensitive across pages and folders. */
-function uniqueName(base, suffix, taken) {
+export function uniqueName(base, suffix, taken) {
   for (let n = 1; ; n++) {
-    const candidate = (n === 1 ? base : `${base} (${n})`) + suffix;
+    const affix = n === 1 ? suffix : ` (${n})${suffix}`;
+    const candidate = fitName(base, affix) + affix;
     if (!taken.has(candidate.toLowerCase())) { taken.add(candidate.toLowerCase()); return candidate; }
   }
 }
@@ -34,6 +47,10 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const pick = (object, omitted) => Object.fromEntries(Object.entries(object).filter(([key]) => !omitted.includes(key)));
 const stable = value => JSON.stringify(value, (key, nested) => nested && typeof nested === 'object' && !Array.isArray(nested)
   ? Object.fromEntries(Object.keys(nested).sort().map(name => [name, nested[name]])) : nested);
+
+function checkPath(relative) {
+  if (relative.length >= 1000) throw new Error(`Folder-library path exceeds the sync limit: ${relative}`);
+}
 
 async function exists(file) { try { await fs.access(file); return true; } catch { return false; } }
 
@@ -48,6 +65,7 @@ export async function convert(source, output) {
   const listed = new Set();
 
   const writeFolder = async (directory, item, sortKey, omitted, relative) => {
+    checkPath(`${relative}/${FOLDER_DESCRIPTOR}`);
     await fs.mkdir(directory, { recursive: true });
     // Navigation (expansion, focus, selection) is device-local and never enters a synchronized descriptor.
     await writeJson(path.join(directory, FOLDER_DESCRIPTOR), { version: 3, id: item.id, sortKey,
@@ -72,6 +90,7 @@ export async function convert(source, output) {
       // `page` holds directory metadata, `content` the editable page; each is rewritten on its own.
       const document = { version: 3, id: page.id, sortKey: pageKeys[index], page: pick(page, ['id', 'title']),
         content: pick(content, ['version', 'notebookId', 'pageId']) };
+      checkPath(path.relative(output, path.join(directory, name)));
       await writeJson(path.join(directory, name), document);
       report.pages.push({ id: page.id, notebook: notebook.id, title: page.title, path: `${relative}/${name}`, source: path.relative(source, contentFile) });
     }
@@ -115,6 +134,7 @@ export async function convert(source, output) {
       const name = uniqueName(storableName(title), PAGE_EXTENSION, pageTaken);
       const document = { version: 3, id, sortKey: keys[index], page: { createdAt: content.updatedAt, updatedAt: content.updatedAt, appearance: { sheetCount: 1 } },
         content: pick(content, ['version', 'notebookId', 'pageId']) };
+      checkPath(path.relative(output, path.join(directory, name)));
       await writeJson(path.join(directory, name), document);
       report.orphanPages.push(path.relative(source, path.join(pages, file)));
       report.pages.push({ id, notebook: notebook.id, title, path: `${notebookFolder}/${sectionName}/${name}`, source: path.relative(source, path.join(pages, file)), unfiled: true });

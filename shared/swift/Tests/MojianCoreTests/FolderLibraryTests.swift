@@ -14,6 +14,20 @@ final class FolderLibraryTests: XCTestCase {
     func testNamesAndOrderKeysMatchTheSharedFixture() throws {
         let fixture = try JSON.read(Data(contentsOf: shared.appendingPathComponent("fixtures/folder-library.json")))
         for item in fixture["names"].array { XCTAssertEqual(FolderNames.storable(item["title"].string), item["name"].string, item["title"].string) }
+        for item in fixture["generatedPaths"].array {
+            let unit = item["text"].string
+            let title = String(repeating: unit, count: Int(item["repeat"].number()))
+            let suffix = item["suffix"].string
+            var occupied = Set<String>()
+            for (index, count) in item["expectedStemRepeats"].array.enumerated() {
+                let name = FolderNames.unique(FolderNames.storable(title), suffix: suffix, taken: &occupied)
+                let expected = String(repeating: unit, count: Int(count.number())) + (index == 0 ? "" : " (\(index + 1))") + suffix
+                XCTAssertEqual(name, expected)
+                XCTAssertLessThanOrEqual(name.utf16.count, 240)
+                XCTAssertLessThanOrEqual((name + ".previous").utf8.count, 255)
+                XCTAssertTrue(FolderNames.represents(name, title: title, suffix: suffix))
+            }
+        }
         var previous: String?
         for key in fixture["sequence"].array.map(\.string) {
             XCTAssertEqual(FractionalIndex.between(previous, nil), key); previous = key

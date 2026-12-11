@@ -157,7 +157,7 @@ internal object NativeSyncFiles {
 
     fun atomic(file: File, write: (File) -> Unit) {
         check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs()) { "无法创建同步目录" }
-        val temporary = File(file.parentFile, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
+        val temporary = File(file.parentFile, ".mojian-${java.util.UUID.randomUUID()}.tmp")
         try {
             write(temporary)
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

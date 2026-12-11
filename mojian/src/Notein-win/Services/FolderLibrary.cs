@@ -15,6 +15,7 @@ public static class FolderNames
     public const string PageExtension = ".mojian";
     public const string Descriptor = ".mojian-folder.json";
     public const string HiddenRoot = ".mojian";
+    internal const string DuplicateAdoption = "duplicate-adoption";
     public const string AssetsRoot = ".mojian/assets";
 
     private static readonly Dictionary<char, char> FullWidth = new()
@@ -22,7 +23,13 @@ public static class FolderNames
         ['\\'] = '＼', ['/'] = '／', [':'] = '：', ['*'] = '＊', ['?'] = '？',
         ['"'] = '＂', ['<'] = '＜', ['>'] = '＞', ['|'] = '｜',
     };
-    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\.|$)", IgnoreCase);
+    private static readonly Regex TemporaryPart = new(@"\.tmp-|-sync-conflict-", IgnoreCase);
+    private static readonly Regex TemporaryEnd = new(@"\.(tmp|previous)$", IgnoreCase);
+    private static readonly Regex Dedup = new(@"^(.*) \(([0-9]+)\)$", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
+        { "_migration", "_backup", "_backups", "desktop.ini", "thumbs.db" };
 
     /// <summary>The file or folder name that stores a title on every supported file system.</summary>
     public static string Storable(string? title)
@@ -35,11 +42,30 @@ public static class FolderNames
         }
         var name = builder.ToString().Trim();
         if (name.StartsWith('.')) name = "．" + name[1..];
-        if (name.EndsWith('.')) name = name[..^1] + "．";
-        if (name.Length == 0) name = "无标题";
-        if (Reserved.IsMatch(name)) name += "_";
-        var runes = name.EnumerateRunes().ToArray();
-        return runes.Length > 120 ? string.Concat(runes.Take(120).Select(rune => rune.ToString())).Trim() : name;
+        var reserved = Reserved.Match(name);
+        if (reserved.Success) name = name.Insert(reserved.Length, "_");
+        name = TemporaryPart.Replace(name, match => "_" + match.Value[1..]);
+        if (Excluded.Contains(name)) name = "_" + name;
+        return Fit(name.Length == 0 ? "无标题" : name, string.Empty);
+    }
+
+    // Fit the complete component. Leave nine bytes for the hidden .previous file.
+    private static string Fit(string baseName, string affix)
+    {
+        var bytes = Encoding.UTF8.GetByteCount(affix);
+        var end = 0;
+        var count = 0;
+        foreach (var rune in baseName.EnumerateRunes())
+        {
+            if (count == 120 || end + rune.Utf16SequenceLength + affix.Length > 240 ||
+                bytes + rune.Utf8SequenceLength > 246) break;
+            end += rune.Utf16SequenceLength;
+            bytes += rune.Utf8SequenceLength;
+            count++;
+        }
+        var name = baseName[..end].TrimEnd();
+        if (name.EndsWith('.')) name = name[..^1] + (bytes + 2 <= 246 ? "．" : "_");
+        return TemporaryEnd.Replace(name, "_$1");
     }
 
     /// <summary>Explorer-style de-duplication, case-insensitive across pages and folders of one parent.</summary>
@@ -47,7 +73,8 @@ public static class FolderNames
     {
         for (var n = 1; ; n++)
         {
-            var candidate = (n == 1 ? baseName : $"{baseName} ({n})") + suffix;
+            var affix = n == 1 ? suffix : $" ({n}){suffix}";
+            var candidate = Fit(baseName, affix) + affix;
             if (takenLowercase.Add(candidate.ToLowerInvariant())) return candidate;
         }
     }
@@ -57,10 +84,12 @@ public static class FolderNames
     {
         if (!name.EndsWith(suffix, StringComparison.Ordinal)) return false;
         var stem = name[..^suffix.Length];
-        var storable = Storable(title);
-        if (stem == storable) return true;
-        var match = Regex.Match(stem, @"^(.*) \((\d+)\)$");
-        return match.Success && match.Groups[1].Value == storable && int.Parse(match.Groups[2].Value) >= 2;
+        if (stem == title) return true; // Preserve existing names read from disk.
+        var baseName = Storable(title);
+        if (name == Fit(baseName, suffix) + suffix) return true;
+        var match = Dedup.Match(stem);
+        return match.Success && int.TryParse(match.Groups[2].Value, out var n) && n >= 2 &&
+            match.Groups[1].Value == Fit(baseName, $" ({n}){suffix}");
     }
 
     public static bool IsHidden(string name) => name.StartsWith('.');

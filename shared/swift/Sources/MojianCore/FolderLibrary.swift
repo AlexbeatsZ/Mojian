@@ -19,22 +19,36 @@ public enum FolderNames {
         }
         var name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.hasPrefix(".") { name = "．" + name.dropFirst() }
-        if name.hasSuffix(".") { name = name.dropLast() + "．" }
-        if name.isEmpty { name = "无标题" }
-        if name.range(of: "^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\..*)?$", options: [.regularExpression, .caseInsensitive]) != nil { name += "_" }
-        let scalars = Array(name.unicodeScalars)
-        if scalars.count > 120 {
-            var cut = String.UnicodeScalarView(); cut.append(contentsOf: scalars[0..<120])
-            return String(cut).trimmingCharacters(in: .whitespacesAndNewlines)
+        name = name.replacingOccurrences(of: "^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\\.|$)", with: "$1_",
+                                         options: [.regularExpression, .caseInsensitive])
+        name = name.replacingOccurrences(of: "(?:\\.(tmp-)|-(sync-conflict-))", with: "_$1$2",
+                                         options: [.regularExpression, .caseInsensitive])
+        if ["_migration", "_backup", "_backups", "desktop.ini", "thumbs.db"].contains(name.lowercased()) { name = "_" + name }
+        return fit(name.isEmpty ? "无标题" : name, affix: "")
+    }
+
+    private static func fit(_ base: String, affix: String) -> String {
+        var prefix = String.UnicodeScalarView()
+        var units = affix.utf16.count, bytes = affix.utf8.count
+        for scalar in base.unicodeScalars.prefix(120) {
+            let text = String(scalar)
+            if units + text.utf16.count > 240 || bytes + text.utf8.count > 246 { break }
+            prefix.append(scalar)
+            units += text.utf16.count
+            bytes += text.utf8.count
         }
-        return name
+        while let last = prefix.last, CharacterSet.whitespacesAndNewlines.contains(last) { prefix.removeLast() }
+        var name = String(prefix)
+        if name.hasSuffix(".") { name = String(name.dropLast()) + (bytes + 2 <= 246 ? "．" : "_") }
+        return name.replacingOccurrences(of: "\\.(tmp|previous)$", with: "_$1", options: [.regularExpression, .caseInsensitive])
     }
 
     /// Explorer-style de-duplication, case-insensitive across the pages and folders of one parent.
     public static func unique(_ base: String, suffix: String, taken: inout Set<String>) -> String {
         var n = 1
         while true {
-            let candidate = (n == 1 ? base : "\(base) (\(n))") + suffix
+            let affix = n == 1 ? suffix : " (\(n))" + suffix
+            let candidate = fit(base, affix: affix) + affix
             if taken.insert(candidate.lowercased()).inserted { return candidate }
             n += 1
         }
@@ -43,11 +57,11 @@ public enum FolderNames {
     /// True when `name` already stores `title`, possibly with a de-duplication suffix.
     public static func represents(_ name: String, title: String?, suffix: String = "") -> Bool {
         guard name.hasSuffix(suffix) else { return false }
-        let stem = String(name.dropLast(suffix.count)), wanted = storable(title)
-        if stem == wanted { return true }
-        guard let match = stem.range(of: " \\((\\d+)\\)$", options: .regularExpression) else { return false }
-        let number = Int(stem[match].dropFirst(2).dropLast()) ?? 0
-        return String(stem[..<match.lowerBound]) == wanted && number >= 2
+        let stem = String(name.dropLast(suffix.count)), base = storable(title)
+        if stem == title || name == fit(base, affix: suffix) + suffix { return true }
+        guard let match = stem.range(of: " \\(([0-9]+)\\)$", options: .regularExpression),
+              let number = Int32(stem[match].dropFirst(2).dropLast()), number >= 2 else { return false }
+        return String(stem[..<match.lowerBound]) == fit(base, affix: " (\(number))" + suffix)
     }
 }
 
@@ -635,7 +649,7 @@ public final class FolderLibrary: @unchecked Sendable {
         try atomic(PageFileFormat.compose(id: id, sortKey: sortKey, page: page, content: content), to: file)
     }
 
-    public func temporaryURL(_ file: URL) -> URL { url("\(FolderNames.hiddenRoot)/tmp/\(file.lastPathComponent).\(UUID().uuidString).tmp") }
+    public func temporaryURL(_ file: URL) -> URL { url("\(FolderNames.hiddenRoot)/tmp/\(UUID().uuidString).tmp") }
 
     /// Durable replace that keeps the replaced bytes as the previous version.
     public func atomic(_ data: Data, to file: URL, keepPrevious: Bool = true) throws {

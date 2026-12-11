@@ -46,6 +46,12 @@ Obsidian): the file system is the hierarchy, a page is a file named by its title
 - Names that the file system or other devices cannot store (`\ / : * ? " < > |`, trailing space or
   dot, reserved Windows names) are replaced by the visually closest full-width characters when a
   title is entered; duplicate titles in one folder get ` (2)`, ` (3)`… as on Windows Explorer.
+- New names retain at most 120 Unicode scalars of the title and fit the complete component,
+  including the deduplication suffix and `.mojian`, in 240 UTF-16 units and 246 UTF-8 bytes.
+  The UTF-8 margin fits the local `.previous` suffix within a 255-byte component. Temporary
+  writes use short names. Adding or moving an item fails before touching files if its new
+  relative path or folder descriptor would reach 1,000 UTF-16 units. Existing names stay in place
+  on unrelated edits. The server and clients retain the existing wire policy and old tombstones.
 - `activeNotebookId` and other navigation stay device-local, as before.
 
 ## Synchronization
@@ -89,6 +95,29 @@ Journal bytes are flushed before their atomic rename. Android also flushes chang
 the Android 16 emulator shared-storage FUSE path passed a real process-termination test. Windows
 requests same-volume write-through renames. The process-interruption tests exercise these operations;
 durability across hardware power loss still depends on the volume honoring those operations.
+
+## File-manager copies (Windows / Android)
+
+The previously indexed path (or the oldest observed path on the first load) keeps the old
+page ID. Each other `.mojian` file gets an independent ID and a byte copy of the original
+page's assets. Image sources and attachments are checked before publishing the page ID.
+A PDF source owned by the original page becomes owned by the copy. A PDF source shared
+with another page keeps that owner's ID. When a page object reads that shared PDF by filename,
+the copy also stores the source in its own asset directory for the object. Other metadata and
+content carry forward.
+
+A copy with a missing known attachment remains in its original file and appears as a
+failed path in native sync. The existing page and independent sync paths stay available.
+The writer reserves the copy's file name and defers moves or deletes that would affect it
+or its asset owner while the attachment is missing. A reload after its missing attachment
+appears retries adoption.
+
+Only a duplicate triggers asset preparation. A device-local receipt under
+`.mojian/duplicate-adoption` stages the assets and blocks native sync until the library
+reopens and recovers. Android flushes the directory entries and Windows requests write-through
+for the same-volume renames. The new page head commits the ID after the assets are in place.
+If the head was never published, recovery preserves any staged or orphaned assets under
+`.mojian/duplicate-recovery`. The original page and its assets stay in place.
 
 ## Migration (v2 → v3)
 

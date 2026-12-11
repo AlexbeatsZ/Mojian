@@ -128,6 +128,11 @@ public partial class MainWindow : Window
     {
         switch (msg)
         {
+            case MojianLinkActivation.CopyDataMessage:
+                if (MojianLinkActivation.Read(lParam) is not { } link) return IntPtr.Zero;
+                Dispatcher.BeginInvoke(() => OpenMojianLink(link));
+                handled = true;
+                return new IntPtr(1);
             case WmNcHitTest:
                 if (IsOverMaximizeCaption(lParam))
                 {
@@ -384,12 +389,18 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) == true) File.Copy(source, dialog.FileName, overwrite: true);
     }
 
+    internal void OpenMojianLink(MojianLink link)
+    {
+        if (!ViewModel.NavigateToLink(link))
+            MessageBox.Show(this, "链接的页面或文件夹已不存在。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     private void CopyOwningPageLink(NoteCanvas canvas)
     {
         if (canvas.Document == null) return;
         var notebook = ViewModel.ActiveWorkspace;
         var page = notebook.FindPage(canvas.Document.PageId, out var owner);
-        if (page != null && owner != null) Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{owner.Id}/page/{page.Id}");
+        if (page != null && owner != null) Clipboard.SetText(new MojianLink(notebook.Id, owner.Id, page.Id).Encode());
     }
 
     private void OnAddSectionMenuClick(object sender, RoutedEventArgs e)
@@ -486,7 +497,7 @@ public partial class MainWindow : Window
         }
         mergeMenu.IsEnabled = mergeMenu.Items.Count > 0;
         menu.Items.Add(mergeMenu);
-        AddMenuItem(menu, "复制指向文件夹的链接", () => Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{section.Id}"));
+        AddMenuItem(menu, "复制指向文件夹的链接", () => Clipboard.SetText(new MojianLink(notebook.Id, section.Id).Encode()));
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "新建子文件夹", () =>
         {
@@ -520,7 +531,7 @@ public partial class MainWindow : Window
         AddMenuItem(menu, "复制", () => _pageNavigationClipboard = new PageNavigationClipboard(notebook.Id, row.SectionId, page.Id, false));
         var paste = AddMenuItem(menu, "粘贴", () => PastePageAfter(row.SectionId, page.Id));
         paste.IsEnabled = _pageNavigationClipboard?.NotebookId == notebook.Id;
-        AddMenuItem(menu, "复制指向页面的链接", () => Clipboard.SetText($"mojian://notebook/{notebook.Id}/section/{row.SectionId}/page/{page.Id}"));
+        AddMenuItem(menu, "复制指向页面的链接", () => Clipboard.SetText(new MojianLink(notebook.Id, row.SectionId, page.Id).Encode()));
 
         var moveOrCopy = new MenuItem { Header = "移动或复制…" };
         var moveMenu = new MenuItem { Header = "移动到" };

@@ -30,6 +30,7 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => WriteCrashLog("AppDomain", args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { WriteCrashLog("Task", args.Exception); args.SetObserved(); };
+        var link = e.Args.Select(MojianLink.Parse).FirstOrDefault(target => target != null);
         _instance = new Mutex(true, "Local\\Mojian.Desktop." + Environment.UserName, out _ownsInstance);
         if (!_ownsInstance)
         {
@@ -38,17 +39,18 @@ public partial class App : Application
             {
                 ShowWindowAsync(existing.MainWindowHandle, 9);
                 SetForegroundWindow(existing.MainWindowHandle);
+                if (link != null) MojianLinkActivation.Send(existing.MainWindowHandle, link);
             }
             Shutdown();
             return;
         }
         base.OnStartup(e);
         PenFeedback.Install();
-        try { new MainWindow().Show(); }
-        catch (FirstReceiveRequiredException pending) { new FirstReceiveWindow(pending.Root, () => new MainWindow().Show()).Show(); }
+        try { ShowEditor(new MainWindow(), link); }
+        catch (FirstReceiveRequiredException pending) { new FirstReceiveWindow(pending.Root, () => ShowEditor(new MainWindow(), link)).Show(); }
         catch (WorkspaceLibraryMissingException missing)
         {
-            if (!OpenChosenWorkspace(missing)) Shutdown(-1);
+            if (!OpenChosenWorkspace(missing, link)) Shutdown(-1);
         }
         catch (Exception error)
         {
@@ -58,17 +60,23 @@ public partial class App : Application
         }
     }
 
+    private static void ShowEditor(MainWindow window, MojianLink? link)
+    {
+        if (link != null) window.Loaded += (_, _) => window.OpenMojianLink(link);
+        window.Show();
+    }
+
     private static void ShowLoadFailure(Exception error) =>
         MessageBox.Show($"无法安全打开笔记，已停止加载。\n{error.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error);
 
     // The remembered workspace stays untouched; only an explicitly chosen folder may be opened or seeded.
-    private static bool OpenChosenWorkspace(WorkspaceLibraryMissingException missing)
+    private static bool OpenChosenWorkspace(WorkspaceLibraryMissingException missing, MojianLink? link)
     {
         if (MessageBox.Show($"{missing.Message}\n\n是否选择其他笔记目录？", "墨笺", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return false;
         var dialog = new OpenFolderDialog { Title = "选择墨笺工作区", Multiselect = false };
         if (dialog.ShowDialog() != true) return false;
-        try { new MainWindow(new MainViewModel(dialog.FolderName, null)).Show(); return true; }
+        try { ShowEditor(new MainWindow(new MainViewModel(dialog.FolderName, null)), link); return true; }
         catch (Exception error)
         {
             ShowLoadFailure(error);

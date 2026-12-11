@@ -65,8 +65,14 @@ ribbon. `屏幕剪辑` and `页面模板` are intentionally omitted.
   A page object never depends on the picker URI remaining available.
 - A file attachment is a compact link object backed by an embedded asset. Tapping it opens the
   embedded copy through a read-only `FileProvider` URI.
-- A note link stores only notebook, section, and page IDs plus a display title. It is intentionally
-  not an embedded copy and may become unresolved when moved outside its library.
+- A note link stores notebook, section, and page IDs plus a display title. Page links and
+  Android's page clipboard resolve the page by ID in the same notebook after a folder move.
+  The original folder ID is a location hint. Moving outside that notebook can invalidate a
+  link. Copied addresses use `mojian://open/notebook/<id>/section/<id>[/page/<id>]`.
+  Both clients also parse the earlier `mojian://notebook/<id>/section/<id>[/page/<id>]` format.
+  Android handles URI activation through its manifest. Windows accepts the URI as a launch
+  argument and forwards it to the open editor in a running instance. Windows shell activation
+  requires a separate protocol registration.
 - A PDF printout keeps the original PDF asset and creates one PNG-backed image object per rendered
   page. It therefore behaves like a batch image insertion while preserving the source PDF in the
   private package.

@@ -1,0 +1,34 @@
+{
+  "valid": [
+    {
+      "notebook": "book-a",
+      "section": "folder.a",
+      "page": "page_a",
+      "canonical": "mojian://open/notebook/book-a/section/folder.a/page/page_a",
+      "legacy": "mojian://notebook/book-a/section/folder.a/page/page_a"
+    },
+    {
+      "notebook": "book-a",
+      "section": "empty-folder",
+      "page": null,
+      "canonical": "mojian://open/notebook/book-a/section/empty-folder",
+      "legacy": "mojian://notebook/book-a/section/empty-folder"
+    },
+    {
+      "notebook": "book-a",
+      "section": "book-a",
+      "page": null,
+      "canonical": "mojian://open/notebook/book-a/section/book-a",
+      "legacy": "mojian://notebook/book-a/section/book-a"
+    }
+  ],
+  "invalid": [
+    "https://open/notebook/a/section/b",
+    "mojian://open/notebook/a/section/b/page/",
+    "mojian://open/notebook/a/section/b/",
+    "mojian://open/notebook/a/section/b?q=1",
+    "mojian://notebook/a/section/%2E%2E",
+    "mojian://notebook/a/section//b",
+    "mojian://open/notebook/a/section/b/other/p"
+  ]
+}
