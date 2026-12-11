@@ -144,7 +144,13 @@ Content hashes are cached using file identity, modification time and length. New
 are verified while copying immutable staged blobs; the initial scan still reads the whole
 library. Same-size edits that deliberately preserve every cache key are outside this shortcut's
 detection contract. Mutation barriers invalidate an in-progress local snapshot instead of
-publishing an inconsistent library during multi-file navigation/deletion operations.
+publishing an inconsistent library during multi-file navigation/deletion operations. Windows
+and Android also check the pending folder mutation journal on disk, so the epoch cannot admit a
+scan or publish a prepared snapshot after an interrupted write even when no mutation is active.
+Apply local folder recovery first when opening a workspace. Incoming publication checks the same
+journal under the workspace gate. When an open workspace is locked for recovery, publishing
+outgoing snapshots and editing remain paused until the repository reload succeeds. The journal
+and its cleanup/archive paths are device-local and excluded from sync.
 
 ## Commit, deletion and uncertain requests
 

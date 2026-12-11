@@ -206,9 +206,11 @@ public sealed partial class MainViewModel : ObservableObject
     }
     public bool HasSaveError => SaveStateText.StartsWith("保存失败", StringComparison.Ordinal) || SaveStateText.StartsWith("删除失败", StringComparison.Ordinal);
     private bool _nativeSyncRecoveryRequired;
+    private bool _structureRecoveryRequired;
+    internal bool StructureRecoveryRequired => _structureRecoveryRequired || WorkspaceFolderMutation.RecoveryRequired(_store.RootDirectory);
     public bool NativeSyncRecoveryRequired { get => _nativeSyncRecoveryRequired; private set => SetField(ref _nativeSyncRecoveryRequired, value); }
     private bool HasPendingContentChanges => PrimaryDocument?.HasPendingContentChanges == true || SecondaryDocument?.HasPendingContentChanges == true;
-    public bool CanApplyNativeSync => !NativeSyncRecoveryRequired && !HasPendingContentChanges && _pageSaves.IsIdle && !_pageSaves.HasFailures && !HasSaveError && SaveStateText != "正在保存…";
+    public bool CanApplyNativeSync => !StructureRecoveryRequired && !NativeSyncRecoveryRequired && !HasPendingContentChanges && _pageSaves.IsIdle && !_pageSaves.HasFailures && !HasSaveError && SaveStateText != "正在保存…";
     public bool TryApplyNativeSync(Action apply, Func<bool> editorIdle) => _workspaceUiGate.TryRun(
         () => CanApplyNativeSync && editorIdle(),
         () =>
@@ -231,12 +233,45 @@ public sealed partial class MainViewModel : ObservableObject
         {
             recover();
             if (!RefreshSharedWorkspace(force: true)) throw new IOException("本地接收尚未完整重新加载，编辑保持锁定。");
+            _structureRecoveryRequired = false;
+            NativeSyncMutationEpoch.ForRoot(_store.RootDirectory).SetRecoveryReloadPending(false);
             NativeSyncRecoveryRequired = false;
         }
     });
+    internal bool TryRecoverFolderStructure()
+    {
+        LockIfStructureRecoveryRequired();
+        return _workspaceUiGate.TryRun(() => _structureRecoveryRequired, () =>
+        {
+            var epoch = NativeSyncMutationEpoch.ForRoot(_store.RootDirectory);
+            using var mutation = epoch.BeginMutation();
+            lock (WorkspaceFileGate.ForRoot(_store.RootDirectory))
+            {
+                _store.RecoverFolderStructure();
+                // Incoming recovery owns the editor lock and reload when both journals are pending.
+                if (File.Exists(Path.Combine(_store.RootDirectory, ".mojian-sync", "incoming.json")))
+                {
+                    _structureRecoveryRequired = false;
+                    return;
+                }
+                if (!RefreshSharedWorkspace(force: true)) throw new IOException("笔记目录尚未完整重新加载，编辑保持锁定。");
+                _structureRecoveryRequired = false;
+                epoch.SetRecoveryReloadPending(false);
+                NativeSyncRecoveryRequired = false;
+            }
+        });
+    }
+    private void LockIfStructureRecoveryRequired()
+    {
+        if (!StructureRecoveryRequired) return;
+        _structureRecoveryRequired = true;
+        NativeSyncMutationEpoch.ForRoot(_store.RootDirectory).SetRecoveryReloadPending(true);
+        NativeSyncRecoveryRequired = true;
+    }
     private void RequireRecoveredWorkspace()
     {
-        if (NativeSyncRecoveryRequired) throw new IOException("同步接收尚未完整恢复，已暂停编辑和保存。");
+        LockIfStructureRecoveryRequired();
+        if (NativeSyncRecoveryRequired) throw new IOException("笔记库尚未完整恢复，已暂停编辑和保存。");
     }
     public event Action? LocalSaveCompleted;
     private string _nativeSyncStatus = "原生同步未启用";
@@ -683,6 +718,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (workspaceRoot == null && !string.IsNullOrWhiteSpace(_preferences.WorkspaceRoot) && !Directory.Exists(root))
             throw new WorkspaceLibraryMissingException(root, $"上次使用的笔记目录已不存在，已停止加载，不会在原路径新建笔记库：{root}");
         _store = new WorkspaceStore(root);
+        _store.RecoverFolderStructure();
         RecoverNativeSyncBeforeOpen(_store.RootDirectory);
         RetireLegacyLayoutBeforeOpen(_store.RootDirectory);
         try { _library = _store.LoadLibrary(); }
@@ -881,11 +917,11 @@ public sealed partial class MainViewModel : ObservableObject
                 y += height;
             }
             _store.SavePage(document);
-            _store.SaveLibrary(candidate);
+            SaveFolderStructure(candidate);
         }
         catch
         {
-            _store.DeletePageData(document.NotebookId, document.PageId);
+            if (!StructureRecoveryRequired) _store.DeletePageData(document.NotebookId, document.PageId);
             throw;
         }
         _library = candidate;
@@ -990,7 +1026,7 @@ public sealed partial class MainViewModel : ObservableObject
                 SaveSettings();
                 var candidate = _library.CopyForSave();
                 rename(find(candidate)!, name);
-                var changed = _store.SaveLibrary(candidate);
+                var changed = SaveFolderStructure(candidate);
                 rename(live, name);
                 if (changed) LocalSaveCompleted?.Invoke();
             }
@@ -1060,11 +1096,12 @@ public sealed partial class MainViewModel : ObservableObject
                 _store.CopyPageData(notebookId, source, notebookId, target);
                 copied.Add(target);
             }
-            _store.SaveLibrary(candidate);
+            SaveFolderStructure(candidate);
         }
         catch
         {
-            foreach (var target in copied) _store.DeletePageData(notebookId, target);
+            if (!StructureRecoveryRequired)
+                foreach (var target in copied) _store.DeletePageData(notebookId, target);
             throw;
         }
         var published = candidate.Notebooks.Single(notebook => notebook.Id == notebookId);
@@ -1114,7 +1151,12 @@ public sealed partial class MainViewModel : ObservableObject
     private void CommitDeletion(NotebookLibrary candidate, string notebookId, IReadOnlyCollection<string>? pages = null)
     {
         try { _store.CommitDeletion(candidate, notebookId, pages); }
-        catch { SaveStateText = "删除失败，内容已保留，请重试"; throw; }
+        catch
+        {
+            LockIfStructureRecoveryRequired();
+            SaveStateText = "删除失败，内容已保留，请重试";
+            throw;
+        }
         _library = candidate;
         if (PrimaryDocument is { } primary && candidate.Notebooks.FirstOrDefault(item => item.Id == primary.NotebookId)?.FindPage(primary.PageId, out _) == null) PrimaryDocument = null;
         if (SecondaryDocument is { } secondary && candidate.Notebooks.FirstOrDefault(item => item.Id == secondary.NotebookId)?.FindPage(secondary.PageId, out _) == null) SecondaryDocument = null;
@@ -1268,6 +1310,7 @@ public sealed partial class MainViewModel : ObservableObject
         _searchCancellation?.Cancel();
         SearchResults.Clear();
         var nextStore = new WorkspaceStore(rootDirectory);
+        nextStore.RecoverFolderStructure();
         RecoverNativeSyncBeforeOpen(nextStore.RootDirectory);
         var nextLibrary = nextStore.LoadLibrary();
         var nextSettings = nextStore.LoadSettings();
@@ -1315,7 +1358,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool RefreshSharedWorkspace(bool force = false)
     {
-        if (NativeSyncRecoveryRequired && !force) return false;
+        if (!force && (StructureRecoveryRequired || NativeSyncRecoveryRequired)) return false;
         if ((!force && !_store.HasExternalChanges) || HasPendingContentChanges || !_pageSaves.IsIdle || _pageSaves.HasFailures) return false;
         var notebookId = ActiveWorkspace.Id;
         var primaryId = PrimaryDocument?.PageId;
@@ -1984,7 +2027,17 @@ public sealed partial class MainViewModel : ObservableObject
         SaveSettings();
         if (!_store.LibraryHasChanges(_library)) return;
         _pageSaves.Flush();
-        if (_store.SaveLibrary(_library)) LocalSaveCompleted?.Invoke();
+        if (SaveFolderStructure(_library)) LocalSaveCompleted?.Invoke();
+    }
+
+    private bool SaveFolderStructure(NotebookLibrary candidate)
+    {
+        try { return _store.SaveLibrary(candidate); }
+        catch
+        {
+            LockIfStructureRecoveryRequired();
+            throw;
+        }
     }
 
     private bool MigrateWorkspaceSettings()

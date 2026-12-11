@@ -216,6 +216,7 @@ class FolderLibrary(val root: File) {
     fun pagePath(pageId: String): File? { ensureIndex(); return index.pages[pageId]?.let(::absolute) }
 
     fun ensureIndex() {
+        FolderMutationJournal.requireReady(root)
         if (indexed) return
         read()
     }
@@ -225,8 +226,15 @@ class FolderLibrary(val root: File) {
         root.listFiles()?.any { it.isDirectory && !it.name.startsWith('.') && File(it, FolderNames.DESCRIPTOR).isFile } == true
 
     /** The canonical library: `{"version":2,"notebooks":[…]}` with pages carrying their head metadata. */
-    @Synchronized
-    fun read(): JSONObject {
+    fun read(): JSONObject = LocalMutationEpoch.forWorkspace(root).begin().use {
+        synchronized(FolderMutationJournal.gate(root)) {
+            FolderMutationJournal.recover(root)
+            FolderMutationJournal.cleanup(root)
+            readIndex()
+        }
+    }
+
+    private fun readIndex(): JSONObject {
         val next = Index()
         val notebooks = readFolders("", next, null)
         resolveDuplicates(next, index)
@@ -380,10 +388,28 @@ class FolderLibrary(val root: File) {
 
     private class Placement(val id: String, val title: String, val isPage: Boolean, val parent: String?, val owner: String, val json: JSONObject)
 
-    /** Turns [library] (canonical JSON) into folder operations; [writeContent] supplies new page content. */
-    @Synchronized
+    /** Publishes a complete folder-library edit and rolls back an interrupted edit before the next read. */
     fun apply(library: JSONObject, beforeDelete: (File) -> Unit = {}, afterWrite: (File, String?) -> Unit = { _, _ -> }) {
-        ensureIndex()
+        LocalMutationEpoch.forWorkspace(root).begin().use {
+            synchronized(FolderMutationJournal.gate(root)) {
+                ensureIndex()
+                val before = index
+                index = Index().apply {
+                    folders.putAll(before.folders); pages.putAll(before.pages); keys.putAll(before.keys)
+                    pageMeta.putAll(before.pageMeta); folderMeta.putAll(before.folderMeta); pageOwner.putAll(before.pageOwner)
+                }
+                try {
+                    applyIndex(library, FolderMutationJournal(root), beforeDelete, afterWrite)
+                } catch (error: Exception) {
+                    index = before
+                    throw error
+                }
+            }
+        }
+    }
+
+    private fun applyIndex(library: JSONObject, journal: FolderMutationJournal, beforeDelete: (File) -> Unit,
+                           afterWrite: (File, String?) -> Unit) {
         val placements = mutableListOf<Placement>()
         fun addSection(section: JSONObject, parent: String, owner: String) {
             // The top folder's direct-page adapter shares its id; it never creates an extra physical folder.
@@ -400,25 +426,6 @@ class FolderLibrary(val root: File) {
             SharedWorkspaceCodec.items(notebook.optJSONArray("sections")).forEach { addSection(it, id, id) }
         }
         val wanted = placements.map { it.id }.toSet()
-
-        for ((id, relative) in index.pages.filterKeys { it !in wanted }) {
-            val file = absolute(relative)
-            if (file.isFile) { beforeDelete(file); file.delete() }
-            assetDirectory(id).deleteRecursively()
-            index.pages.remove(id); index.pageMeta.remove(id); index.keys.remove(id); index.pageOwner.remove(id)
-        }
-        // A removed folder is only renamed aside here: pages and sections moved out of it (a merge, a move before a
-        // delete) still live inside it. What remains is deleted once every kept item is in place.
-        val removedFolders = mutableListOf<File>()
-        for ((id, relative) in index.folders.filterKeys { it !in wanted }.entries.sortedByDescending { it.value.length }) {
-            index.folders.remove(id); index.folderMeta.remove(id); index.keys.remove(id)
-            val folder = absolute(relative)
-            if (!folder.isDirectory) continue
-            val aside = File(folder.parentFile, ".mojian-remove-${java.util.UUID.randomUUID()}")
-            check(folder.renameTo(aside)) { "无法移除 ${folder.name}" }
-            moveIndex(relative, aside.relativeTo(root).invariantSeparatorsPath, false)
-            removedFolders += aside
-        }
 
         val keys = mutableMapOf<String, String>()
         placements.groupBy { it.parent to it.isPage }.values.forEach { siblings ->
@@ -444,43 +451,69 @@ class FolderLibrary(val root: File) {
         fun finalRelative(item: Placement): String = if (item.parent == null) names.getValue(item.id)
             else combine(finalRelative(byId.getValue(item.parent)), names.getValue(item.id))
 
-        // Two-phase moves through hidden temporary names: swaps and moves into renamed parents never collide.
-        val staged = mutableSetOf<String>()
-        placements.filter { currentRelative(it)?.let { current -> current != finalRelative(it) } == true }
-            .sortedByDescending { currentRelative(it)!!.length }.forEach { item ->
-                val current = absolute(currentRelative(item)!!)
-                val temporary = File(current.parentFile, ".mojian-move-${java.util.UUID.randomUUID()}")
-                check(current.renameTo(temporary)) { "无法移动 ${current.name}" }
-                moveIndex(currentRelative(item)!!, temporary.relativeTo(root).invariantSeparatorsPath, item.isPage)
-                staged += item.id
+        journal.run {
+            val assetOwners = placements.mapNotNull { it.json.optJSONObject("pdfPage")?.optString("sourceOwnerPageId") }.toSet()
+            val originalPages = index.pages.toMap()
+            for ((id, relative) in index.pages.filterKeys { it !in wanted }) {
+                val file = absolute(relative)
+                if (file.isFile) { beforeDelete(file); journal.remove(file) }
+                if (id !in assetOwners) journal.remove(assetDirectory(id))
+                index.pages.remove(id); index.pageMeta.remove(id); index.keys.remove(id); index.pageOwner.remove(id)
             }
-        for (item in placements) {
-            val target = absolute(finalRelative(item))
-            if (!item.isPage) {
-                if (item.id in staged) check(absolute(index.folders.getValue(item.id)).renameTo(target)) { "无法移动 ${target.name}" }
-                else if (!target.isDirectory) check(target.mkdirs()) { "无法创建 ${target.name}" }
-                moveIndex(index.folders[item.id] ?: finalRelative(item), finalRelative(item), false)
-                index.folders[item.id] = finalRelative(item)
-                val extras = descriptorExtras(item.json)
-                val descriptor = File(target, FolderNames.DESCRIPTOR)
-                if (!descriptor.isFile || index.keys[item.id] != keys[item.id] || index.folderMeta[item.id] != extras.toString()) {
-                    val json = JSONObject().put("version", 3).put("id", item.id).put("sortKey", keys.getValue(item.id))
-                    copyInto(json, extras)
-                    atomicText(descriptor, json.toString(2))
-                }
-                index.folderMeta[item.id] = extras.toString()
-            } else {
-                if (item.id in staged) {
-                    val source = absolute(index.pages.getValue(item.id))
-                    check(source.renameTo(target)) { "无法移动 ${target.name}" }
-                    afterWrite(target, source.path)
-                    index.pages[item.id] = finalRelative(item)
-                }
-                writePageHead(item, target, keys.getValue(item.id), afterWrite)
+            // A removed folder is only renamed aside here: pages and sections moved out of it (a merge, a move before a
+            // delete) still live inside it. What remains is deleted once every kept item is in place.
+            val removedFolders = mutableListOf<File>()
+            for ((id, relative) in index.folders.filterKeys { it !in wanted }.entries.sortedByDescending { it.value.length }) {
+                index.folders.remove(id); index.folderMeta.remove(id); index.keys.remove(id)
+                val folder = absolute(relative)
+                if (!folder.isDirectory) continue
+                val aside = journal.stage(folder)
+                moveIndex(relative, aside.relativeTo(root).invariantSeparatorsPath, false)
+                removedFolders += aside
             }
-            index.keys[item.id] = keys.getValue(item.id)
+
+            // Descendants with the same parent and name follow that directory's rename without a separate move.
+            val staged = mutableSetOf<String>()
+            placements.filter { item ->
+                currentRelative(item)?.let { current ->
+                    val parent = item.parent?.let(index.folders::get) ?: ""
+                    current.substringBeforeLast('/', "") != parent || current.substringAfterLast('/') != names.getValue(item.id)
+                } == true
+            }
+                .sortedByDescending { currentRelative(it)!!.length }.forEach { item ->
+                    val current = absolute(currentRelative(item)!!)
+                    val temporary = journal.stage(current)
+                    moveIndex(currentRelative(item)!!, temporary.relativeTo(root).invariantSeparatorsPath, item.isPage)
+                    staged += item.id
+                }
+            for (item in placements) {
+                val target = absolute(finalRelative(item))
+                if (!item.isPage) {
+                    if (item.id in staged) journal.move(absolute(index.folders.getValue(item.id)), target)
+                    else if (item.id !in index.folders) journal.createFolder(target)
+                    moveIndex(index.folders[item.id] ?: finalRelative(item), finalRelative(item), false)
+                    index.folders[item.id] = finalRelative(item)
+                    val extras = descriptorExtras(item.json)
+                    val descriptor = File(target, FolderNames.DESCRIPTOR)
+                    if (!descriptor.isFile || index.keys[item.id] != keys[item.id] || index.folderMeta[item.id] != extras.toString()) {
+                        val json = JSONObject().put("version", 3).put("id", item.id).put("sortKey", keys.getValue(item.id))
+                        copyInto(json, extras)
+                        journal.replace(descriptor, previousFile(descriptor)) { it.write(json.toString(2)) }
+                    }
+                    index.folderMeta[item.id] = extras.toString()
+                } else {
+                    if (item.id in staged) {
+                        val source = absolute(index.pages.getValue(item.id))
+                        journal.move(source, target)
+                        index.pages[item.id] = finalRelative(item)
+                    }
+                    originalPages[item.id]?.takeIf { it != finalRelative(item) }?.let { afterWrite(target, absolute(it).path) }
+                    writePageHead(item, target, keys.getValue(item.id), journal, afterWrite)
+                }
+                index.keys[item.id] = keys.getValue(item.id)
+            }
+            journal.archiveUnmanagedContents(removedFolders)
         }
-        removedFolders.filter { it.exists() }.forEach { it.deleteRecursively() }
     }
 
     private fun descriptorExtras(json: JSONObject) = JSONObject(json.toString()).apply {
@@ -490,25 +523,32 @@ class FolderLibrary(val root: File) {
 
     private fun pageMetadata(page: JSONObject) = JSONObject(page.toString()).apply { remove("id"); remove("title") }
 
-    private fun writePageHead(item: Placement, target: File, key: String, afterWrite: (File, String?) -> Unit) {
+    private fun writePageHead(item: Placement, target: File, key: String, journal: FolderMutationJournal,
+                              afterWrite: (File, String?) -> Unit) {
         val meta = pageMetadata(item.json)
         index.pageOwner[item.id] = item.owner
-        if (target.isFile && item.id in index.pages) {
+        if (item.id in index.pages) {
+            check(target.isFile) { "页面文件已移除：${target.path}" }
             val stored = index.pageMeta[item.id]?.let(::JSONObject)
             val unchanged = stored != null && WorkspaceJson.fingerprint(stored) == WorkspaceJson.fingerprint(meta)
             if (unchanged && index.keys[item.id] == key) return
             // The head is rewritten around the content on disk now, so another device's strokes are never replaced.
             val file = target.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
             val content = file.optJSONObject("content") ?: JSONObject()
-            atomicJson(target, PageFileFormat.compose(item.id, key, if (unchanged) stored!! else meta, content))
+            journal.replace(target, previousFile(target)) { writer ->
+                WorkspaceJson.write(PageFileFormat.compose(item.id, key, if (unchanged) stored!! else meta, content), writer)
+            }
             afterWrite(target, null)
             if (!unchanged) index.pageMeta[item.id] = meta.toString()
         } else {
+            check(!target.exists()) { "页面位置已被其他文件占用：${target.path}" }
             val pending = pendingFile(item.id)
             val content = if (pending.isFile) pending.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
                 else JSONObject().put("version", 2).put("notebookId", item.owner).put("pageId", item.id).put("strokes", JSONArray()).put("objects", JSONArray())
-            atomicJson(target, PageFileFormat.compose(item.id, key, meta, content))
-            pending.delete()
+            journal.replace(target, previousFile(target)) { writer ->
+                WorkspaceJson.write(PageFileFormat.compose(item.id, key, meta, content), writer)
+            }
+            journal.remove(pending)
             index.pages[item.id] = target.relativeTo(root).invariantSeparatorsPath
             index.pageMeta[item.id] = meta.toString()
             // The page now lives in the library file: an open document follows it, also one loaded before

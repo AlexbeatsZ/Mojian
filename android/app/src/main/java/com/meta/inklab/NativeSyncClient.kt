@@ -129,6 +129,7 @@ class NativeSyncClient(
         var lockStream: java.io.RandomAccessFile? = null
         var fileLock: java.nio.channels.FileLock? = null
         try {
+            FolderMutationJournal.requireReady(root)
             transport.beginPass()
             NativeSyncConfiguration.requireDedicatedBoundary(root)
             check(directory.isDirectory || directory.mkdirs())
@@ -551,25 +552,28 @@ class NativeSyncClient(
             checkCancelled(cancelled)
             var executed = false
             val applied = applyOnIdle {
-                check(!executed) { "接收操作不能重复执行" }
-                NativeSyncConfiguration.requireDedicatedBoundary(root)
-                val publish = runnable + rollback
-                publish.forEach { item ->
-                    NativeSyncFiles.safeFile(root, item.path)
-                    // HyperOS can rewrite a replaced file's mtime later; only a content change blocks replay.
-                    if (NativeSyncFiles.isBlob(item.actual))
-                        check(generation(item.target) == item.generation || NativeSyncFiles.hash(item.target) == item.actual) { "接收前本地文件发生变化，保留日志等待重试" }
+                synchronized(FolderMutationJournal.gate(root)) {
+                    FolderMutationJournal.requireReady(root)
+                    check(!executed) { "接收操作不能重复执行" }
+                    NativeSyncConfiguration.requireDedicatedBoundary(root)
+                    val publish = runnable + rollback
+                    publish.forEach { item ->
+                        NativeSyncFiles.safeFile(root, item.path)
+                        // HyperOS can rewrite a replaced file's mtime later; only a content change blocks replay.
+                        if (NativeSyncFiles.isBlob(item.actual))
+                            check(generation(item.target) == item.generation || NativeSyncFiles.hash(item.target) == item.actual) { "接收前本地文件发生变化，保留日志等待重试" }
+                    }
+                    publishIncoming(publish)
+                    movePrepared(nextState, stateFile)
+                    checkpoint.putAll(acknowledged)
+                    completeConflictReview(settled)
+                    if (remaining.isEmpty()) check(incomingFile.delete()) { "无法清理接收日志" }
+                    else NativeSyncFiles.atomicJson(incomingFile, journal.put("files", JSONObject().apply {
+                        remaining.forEach { path -> put(path, files.getJSONObject(path)) }
+                    }).put("reviewPaths", JSONArray(deferredReview)))
+                    if (remaining.isNotEmpty()) movePrepared(incomingFile, deferredFile)
+                    executed = true
                 }
-                publishIncoming(publish)
-                movePrepared(nextState, stateFile)
-                checkpoint.putAll(acknowledged)
-                completeConflictReview(settled)
-                if (remaining.isEmpty()) check(incomingFile.delete()) { "无法清理接收日志" }
-                else NativeSyncFiles.atomicJson(incomingFile, journal.put("files", JSONObject().apply {
-                    remaining.forEach { path -> put(path, files.getJSONObject(path)) }
-                }).put("reviewPaths", JSONArray(deferredReview)))
-                if (remaining.isNotEmpty()) movePrepared(incomingFile, deferredFile)
-                executed = true
             }
             check(applied == executed) { "空闲接收回调必须同步执行操作或返回 false" }
             if (!applied) {

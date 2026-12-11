@@ -24,6 +24,8 @@ internal class NativeSyncHashCache(private val hashFile: (File) -> String? = Nat
      * other devices cannot store, non-page files and files still being written are failed items; they never stop the scan.
      */
     fun scan(root: File, cancelled: () -> Boolean = { false }, @Suppress("UNUSED_PARAMETER") rejectSyncthing: Boolean = false): Map<String, String> {
+        val mutations = LocalMutationEpoch.forWorkspace(root)
+        val epoch = mutations.capture() ?: throw java.io.IOException("本地目录正在修改或等待恢复")
         val result = linkedMapOf<String, String>()
         val failed = linkedMapOf<String, String>()
         val base = root.toPath()
@@ -78,6 +80,10 @@ internal class NativeSyncHashCache(private val hashFile: (File) -> String? = Nat
         // Two live names that differ only by case cannot coexist on the server or on other devices.
         result.keys.groupBy { it.lowercase(Locale.ROOT) }.values.filter { it.size > 1 }.forEach { names ->
             names.forEach { name -> failed[name] = "与 ${names.filter { it != name }.joinToString("、")} 只差大小写，其他设备无法同时保存"; result.remove(name) }
+        }
+        if (mutations.capture() != epoch) {
+            entries.clear()
+            throw java.io.IOException("本地目录在扫描期间发生变化")
         }
         entries.keys.retainAll(result.keys)
         failures = failed

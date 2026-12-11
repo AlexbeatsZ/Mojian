@@ -17,12 +17,13 @@ including an image's original source asset. Enumerating files already present in
 folder cannot detect a referenced file that has not arrived yet. Refuse the copy before creating
 target content when any of these referenced names is missing.
 
-`NavigationMutation` publishes the library before physical deletion cleanup. Until publication
-succeeds, the previous library and clipboard state can be restored and source files remain.
-Cleanup rechecks references/generation and skips files still owned by surviving pages. A cleanup
-failure can leave unreferenced files; it must not delete still-referenced content. This is not a
-cross-device transaction with Syncthing. Windows uses a separate recoverable deletion journal
-because its existing deletion route stages files before index publication.
+`NavigationMutation` publishes the library before its post-commit cleanup. The v3 folder writer
+moves affected page files and assets into the local structural journal and retains them until the commit
+point. Before commit, both file data and navigation state can be restored. If rollback is still pending,
+the editor switches to the workspace recovery screen and the retry reloads the repository before
+opening the notes. Cleanup rechecks references and generation and skips assets still owned by surviving
+pages. See [local structure transactions](folder-library.md#local-structure-transactions-windows-and-android)
+for the shared Windows and Android disk contract.
 
 Clear-page follows the same save-before-cleanup order: first flush current content, then persist
 the cleared document, and only after success delete assets not retained by immutable page

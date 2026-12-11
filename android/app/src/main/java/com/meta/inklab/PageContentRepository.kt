@@ -61,27 +61,47 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         if (shared(next) == shared(source)) return false
         synchronized(this) {
             check(librarySource === source) { "笔记库已重新加载，请重试操作" }
-            check(!libraryChanged()) { "笔记库已在另一台设备更新，请重新加载后编辑" }
             localMutations.begin().use {
-                folder.apply(next, beforeDelete = { file ->
-                    // Removing a page whose bytes changed under this device would discard another version: keep it for review.
-                    if (observed.containsKey(file.path) && !unchanged(file, observed[file.path], verifyContent = true)) {
-                        editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
-                        onEditorConflict?.invoke()
+                synchronized(FolderMutationJournal.gate(root)) {
+                    FolderMutationJournal.requireReady(root)
+                    check(!libraryChanged()) { "笔记库已在另一台设备更新，请重新加载后编辑" }
+                    val writes = linkedMapOf<File, String?>()
+                    folder.apply(next, beforeDelete = { file ->
+                        // Preserve a displaced version for conflict review.
+                        if (observed.containsKey(file.path) && !unchanged(file, observed[file.path], verifyContent = true)) {
+                            editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
+                            onEditorConflict?.invoke()
+                        }
+                    }, afterWrite = { file, movedFrom ->
+                        if (movedFrom != null || file !in writes) writes[file] = movedFrom
+                    })
+                    // Snapshot the old map keys before remapping the whole batch. Two pages can swap paths.
+                    val moving = writes.values.filterNotNull()
+                    val priorObservations = moving.filter(observed::containsKey).associateWith(observed::remove)
+                    val priorIdentities = moving.mapNotNull { old -> identities.remove(old)?.let { old to it } }.toMap()
+                    val priorDocuments = moving.mapNotNull { old -> loadedPages.remove(old)?.let { old to it } }.toMap()
+                    for ((file, movedFrom) in writes) {
+                        val path = file.path
+                        if (movedFrom != null) {
+                            // A page loaded before it had a file already has an observation, with a null stamp.
+                            if (movedFrom in priorObservations) observed[path] = priorObservations[movedFrom]
+                            priorIdentities[movedFrom]?.let { identities[path] = it }
+                            priorDocuments[movedFrom]?.let { loadedPages[path] = it }
+                        }
+                        if (path !in observed) continue
+                        val stamp = stamp(file)
+                        val physical = physical(file)
+                        val old = identities[path]
+                        val hash = if (physical != null && physical == old?.physical) old.hash
+                            else runCatching { hashFile(file) }.getOrNull()
+                        if (hash != null) remember(file, hash, physical, stamp, observed[path])
+                        observed[path] = stamp
+                        loadedPages[path]?.get()?.diskStamp = stamp
                     }
-                }, afterWrite = { file, movedFrom ->
-                    // This store's own head rewrite or move: the page bytes stay this device's version.
-                    // containsKey, not the value: a page loaded before its file existed is observed as null.
-                    movedFrom?.let { from -> if (observed.containsKey(from)) observed[file.path] = observed.remove(from); identities.remove(from)?.let { identities[file.path] = it }
-                        loadedPages.remove(from)?.let { loadedPages[file.path] = it } }
-                    val stamp = stamp(file)
-                    hashFile(file)?.let { hash -> remember(file, hash, physical(file), stamp, observed[file.path]) }
-                    if (observed.containsKey(file.path)) observed[file.path] = stamp
-                    loadedPages[file.path]?.get()?.diskStamp = stamp
-                })
+                    librarySource = next
+                    libraryIdentity = folder.signature()
+                }
             }
-            librarySource = next
-            libraryIdentity = folder.signature()
             return true
         }
     }
@@ -179,6 +199,10 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
 
     @Synchronized
     fun save(document: PageInsertDocument) {
+        synchronized(FolderMutationJournal.gate(root)) { savePage(document) }
+    }
+
+    private fun savePage(document: PageInsertDocument) {
         val file = pageFile(document.notebookId, document.pageId)
         // A page file this store never read (e.g. written by the library for a new page) is not a reason to refuse:
         // the comparison below keeps any real content found there for review.
@@ -325,26 +349,30 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     }
 
     /** Publish asset bytes only after the complete stream is durable. */
-    fun writeAsset(notebookId: String, pageId: String, name: String, write: (java.io.OutputStream) -> Unit): File {
-        localMutations.begin().use {
-            val target = File(assetDirectory(notebookId, pageId), safeId(name))
-            check(!target.exists()) { "Asset already exists" }
-            val temporary = File(target.path + ".${java.util.UUID.randomUUID()}.tmp")
-            try {
-                java.io.FileOutputStream(temporary).use { stream ->
-                    val buffered = java.io.BufferedOutputStream(stream, 256 * 1024)
-                    write(buffered); buffered.flush(); stream.fd.sync()
-                }
-                java.nio.file.Files.move(temporary.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            } finally { temporary.delete() }
-            return target
+    fun writeAsset(notebookId: String, pageId: String, name: String, write: (java.io.OutputStream) -> Unit): File =
+        synchronized(FolderMutationJournal.gate(root)) {
+            localMutations.begin().use {
+                val target = File(assetDirectory(notebookId, pageId), safeId(name))
+                check(!target.exists()) { "Asset already exists" }
+                val temporary = File(target.path + ".${java.util.UUID.randomUUID()}.tmp")
+                try {
+                    java.io.FileOutputStream(temporary).use { stream ->
+                        val buffered = java.io.BufferedOutputStream(stream, 256 * 1024)
+                        write(buffered); buffered.flush(); stream.fd.sync()
+                    }
+                    java.nio.file.Files.move(temporary.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } finally { temporary.delete() }
+                target
+            }
         }
-    }
 
     /** The page's file in the folder library, or its staged content before the page joins the library. */
     fun pageFile(notebookId: String, pageId: String): File = folder.pagePath(pageId) ?: folder.pendingFile(pageId)
 
-    fun assetDirectory(notebookId: String, pageId: String): File = folder.assetDirectory(pageId).apply { mkdirs() }
+    fun assetDirectory(notebookId: String, pageId: String): File {
+        FolderMutationJournal.requireReady(root)
+        return folder.assetDirectory(pageId).apply { mkdirs() }
+    }
 
     fun notebookDirectory(notebookId: String): File = folder.index.folders[notebookId]?.let { File(root, it) } ?: File(root, ".mojian/missing/$notebookId")
 

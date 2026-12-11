@@ -58,6 +58,38 @@ descendants in one batch); the page ids inside stay the same, so open pages and 
 Path policy accepts `.mojian/assets/<page-id>/<name>`, `.mojian-folder.json` and `*.mojian` below
 any folder, plus folders. One invalid item is a failed item shown in the UI; others keep syncing.
 
+## Local structure transactions (Windows and Android)
+
+New folder-library writes record each same-volume move in `.mojian/structure-transaction/pending`
+before mutating canonical paths. Each record carries a source and a destination. Windows also records
+a file's volume, file identifier and size. Android records a streaming content digest only for freshly
+generated files which rollback could discard. The digest is computed while writing the file, and is
+stable across remounts and the delayed mtime changes observed on HyperOS. Existing Android page
+contents do not need to be read for a rename: rollback moves the bytes back and stops if their old path
+is occupied. A folder rename carries unchanged descendants in one move. Page assets keep their IDs and paths.
+
+A change prepares rewritten files in the journal and moves old bytes to the ordinary `.mojian/previous`
+location as part of the same transaction. Deleted pages and assets are moved before commit, including
+assets nested under the page's ID. A surviving PDF page's source-owner assets stay in place. Moved
+children are installed before committed folder cleanup. Files outside Mojian's managed set in a removed
+folder are retained under `.mojian/structure-recovery`, together with the managed deletion recovery
+copies Windows already retained. Android removes staged deleted data after successful publication.
+Cleanup removes only entries in its saved list and preserves later unlisted files.
+
+Once all moves are complete, renaming `pending` to `cleanup-<id>` is the commit point. Before it, a
+failure reverses recorded moves in reverse order. Recovery also accepts a step whose move never
+happened or was already undone, so another interruption while undoing can be retried. Paths are
+relative to the workspace and cannot traverse a link, a retired v2 path, or the sync checkpoint.
+An occupied restore path or identity mismatch keeps the journal and blocks new writes and outgoing
+scans. Interactive editing resumes after local recovery and repository reload. Windows still reads
+its older deletion journals using the existing v2-retirement rules. Old unjournaled
+`.mojian-move-*` files lack destination/ownership information and the new recovery does not guess.
+
+Journal bytes are flushed before their atomic rename. Android also flushes changed directories;
+the Android 16 emulator shared-storage FUSE path passed a real process-termination test. Windows
+requests same-volume write-through renames. The process-interruption tests exercise these operations;
+durability across hardware power loss still depends on the volume honoring those operations.
+
 ## Migration (v2 → v3)
 
 No compatibility reader is kept (user rule): the canonical library is migrated once.

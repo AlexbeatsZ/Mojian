@@ -168,6 +168,7 @@ public sealed class NativeSyncClient : IDisposable
 
     public Dictionary<string, SyncFile> Scan()
     {
+        WorkspaceFolderMutation.RequireReady(_root);
         return ScanStable() ?? throw new IOException("本地变更事务进行中，请稍后重试");
     }
 
@@ -305,6 +306,7 @@ public sealed class NativeSyncClient : IDisposable
         if (!await _running.WaitAsync(0, cancellation).ConfigureAwait(false)) return false;
         try
         {
+            WorkspaceFolderMutation.RequireReady(_root);
             RequireDedicatedWorkspace(_root);
             if (!HasPendingIncoming && File.Exists(DeferredPath)) ResumeIncoming();
             if (!HasPendingIncoming) return true;
@@ -432,6 +434,7 @@ public sealed class NativeSyncClient : IDisposable
     {
         try
         {
+            WorkspaceFolderMutation.RequireReady(_root);
             RequireDedicatedWorkspace(_root);
             if (!HasPendingIncoming && File.Exists(DeferredPath)) ResumeIncoming();
             if (HasPendingIncoming && !await ApplyIncoming(applyOnIdle, cancellation, allowIdleDeferral: true).ConfigureAwait(false)) return false;
@@ -670,6 +673,7 @@ public sealed class NativeSyncClient : IDisposable
 
     private async Task<bool> ApplyIncomingCore(Func<Action, Task<bool>> applyOnIdle, CancellationToken cancellation, bool allowIdleDeferral)
     {
+        WorkspaceFolderMutation.RequireReady(_root);
         var plan = NativeSyncStorage.Read<NativeSyncIncoming>(IncomingPath);
         if (plan.WorkspaceId != _state.WorkspaceId || plan.Revision < 0 || plan.Revision > 9007199254740991L || plan.Files == null || plan.Files.Count == 0 ||
             plan.Files.Any(pair => !ValidPath(pair.Key) || pair.Value == null || pair.Value.Target == null || !NativeSyncStorage.ValidHash(pair.Value.ExpectedHash)))
@@ -786,6 +790,7 @@ public sealed class NativeSyncClient : IDisposable
                 lock (WorkspaceFileGate.ForRoot(_root))
                 {
                     cancellation.ThrowIfCancellationRequested();
+                    WorkspaceFolderMutation.RequireReady(_root);
                     using var mutation = _localMutations.BeginMutation();
                     NativeSyncStorage.NoLinks(_root);
                     RejectSyncthingAncestors(_root);

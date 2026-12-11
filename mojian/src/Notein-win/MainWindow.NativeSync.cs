@@ -64,6 +64,13 @@ public partial class MainWindow
         _nativeSyncForeground = foreground;
         try
         {
+            if (ViewModel.StructureRecoveryRequired)
+            {
+                var recovered = ViewModel.TryRecoverFolderStructure();
+                ViewModel.NativeSyncStatus = recovered && !ViewModel.NativeSyncRecoveryRequired
+                    ? "笔记目录已恢复" : "笔记库恢复未完成，编辑已锁定";
+                return;
+            }
             var configuration = NativeSyncConfiguration.Load(store.RootDirectory);
             if (!configuration.Enabled && !ViewModel.NativeSyncRecoveryRequired) { ResetNativeSyncClient(); ViewModel.NativeSyncStatus = "原生同步未启用"; return; }
             var key = (store, configuration.Endpoint, configuration.Token,

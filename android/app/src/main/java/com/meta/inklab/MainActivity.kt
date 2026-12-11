@@ -583,6 +583,9 @@ class MainActivity : Activity() {
             check(root.canonicalFile.toPath().startsWith(filesDir.canonicalFile.toPath()) || hasSharedStorageAccess()) {
                 "共享文件夹需要 Android 11 或更高版本，并允许墨笺访问共享笔记文件夹"
             }
+            LocalMutationEpoch.forWorkspace(root).begin().use {
+                synchronized(FolderMutationJournal.gate(root)) { FolderMutationJournal.recover(root) }
+            }
             if (File(root, ".mojian-sync/incoming.json").isFile) {
                 val configuration = NativeSyncConfiguration.load(this, root)
                 val recovery = NativeSyncClient(root, configuration.endpoint, configuration.token)
@@ -822,16 +825,26 @@ class MainActivity : Activity() {
                 refreshSharedWorkspace(true, failOnError = true)
             }
         } catch (error: Exception) {
-            workspaceLoaded = false
-            nativeSyncController.pause()
-            mainHandler.removeCallbacks(syncRefresh)
-            mainHandler.removeCallbacks(saveSharedContent)
-            pageLoads.cancel()
-            boundPageKey = null
-            pageSessions.clear()
-            showWorkspaceLoadFailure(error)
+            lockWorkspaceForRecovery(error)
             throw error
         }
+        return true
+    }
+
+    private fun lockWorkspaceForRecovery(error: Exception) {
+        workspaceLoaded = false
+        nativeSyncController.pause()
+        mainHandler.removeCallbacks(syncRefresh)
+        mainHandler.removeCallbacks(saveSharedContent)
+        pageLoads.cancel()
+        boundPageKey = null
+        pageSessions.clear()
+        showWorkspaceLoadFailure(error)
+    }
+
+    private fun lockWorkspaceForStructureRecovery(error: Exception): Boolean {
+        if (!FolderMutationJournal.recoveryRequired(pageContentRepository.root)) return false
+        lockWorkspaceForRecovery(error)
         return true
     }
 
@@ -2768,7 +2781,10 @@ class MainActivity : Activity() {
         var libraryChanged = false
         if(saveLibrary && ::pageContentRepository.isInitialized && pageContentRepository.isShared) {
             try { libraryChanged = pageContentRepository.saveLibrary(notebookLibrary) }
-            catch (error: Exception) { Toast.makeText(this,error.message,Toast.LENGTH_LONG).show(); return false }
+            catch (error: Exception) {
+                if (!lockWorkspaceForStructureRecovery(error)) Toast.makeText(this, error.message, Toast.LENGTH_LONG).show()
+                return false
+            }
         }
         getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE)
             .edit()
@@ -5173,6 +5189,7 @@ class MainActivity : Activity() {
                     notebookLibrary = checkNotNull(NotebookLibrary.fromJson(before))
                     pageNavigationClipboard = clipboardBefore
                 }
+                if (lockWorkspaceForStructureRecovery(error)) return false
                 Toast.makeText(this, "页面操作失败：${error.message}", Toast.LENGTH_LONG).show()
             } finally {
                 navigationMutation = null

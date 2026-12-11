@@ -100,6 +100,8 @@
   never silently recreated. Old migration-path recovery and historical counts are in monthly logs.
 - Incoming partial sync locks editing until journal replay AND repository reload complete.
   Preserve recovery/conflict files and source PDFs; never clear a journal to silence an error.
+- Android/Windows v3 folder moves and deletions use a local reversible journal. Recover it before
+  incoming replay, scanning or opening the editor. Read folder-library.md for the commit boundary.
 - Device theme/default template/print settings are local; imported presentation never rewrites source.
 
 # Active Work

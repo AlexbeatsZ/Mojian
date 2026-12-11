@@ -7,13 +7,15 @@ public sealed class NativeSyncMutationEpoch
 {
     private static readonly ConcurrentDictionary<string, NativeSyncMutationEpoch> Workspaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
+    private readonly string _root;
     private long _epoch;
     private int _active;
+    private bool _recoveryReloadPending;
 
-    private NativeSyncMutationEpoch() { }
+    private NativeSyncMutationEpoch(string root) => _root = root;
 
     public static NativeSyncMutationEpoch ForRoot(string root) => Workspaces.GetOrAdd(
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), _ => new NativeSyncMutationEpoch());
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), path => new NativeSyncMutationEpoch(path));
 
     public IDisposable BeginMutation()
     {
@@ -27,16 +29,26 @@ public sealed class NativeSyncMutationEpoch
 
     public long? Capture()
     {
-        lock (_gate) return _active == 0 ? _epoch : null;
+        lock (_gate) return _active == 0 && !_recoveryReloadPending && !WorkspaceFolderMutation.RecoveryRequired(_root) ? _epoch : null;
     }
 
     public bool PublishIfUnchanged(long expected, Action publish)
     {
         lock (_gate)
         {
-            if (_active != 0 || _epoch != expected) return false;
+            if (_active != 0 || _epoch != expected || _recoveryReloadPending || WorkspaceFolderMutation.RecoveryRequired(_root)) return false;
             publish();
             return true;
+        }
+    }
+
+    internal void SetRecoveryReloadPending(bool pending)
+    {
+        lock (_gate)
+        {
+            if (_recoveryReloadPending == pending) return;
+            _recoveryReloadPending = pending;
+            _epoch++;
         }
     }
 

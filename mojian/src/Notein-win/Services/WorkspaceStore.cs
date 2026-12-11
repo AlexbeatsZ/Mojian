@@ -33,6 +33,19 @@ public sealed class WorkspaceStore
         public Dictionary<string, string> PageOwner { get; } = new();     // page id -> notebook id
         public Dictionary<string, NotePage> PageObjects { get; } = new(); // relative page file -> loaded page
         public List<(string Path, string OriginalId)> Duplicates { get; } = new();
+
+        public Index CopyForMutation()
+        {
+            var copy = new Index();
+            Copy(Folders, copy.Folders); Copy(Pages, copy.Pages); Copy(Keys, copy.Keys);
+            Copy(PageMeta, copy.PageMeta); Copy(PageRaw, copy.PageRaw); Copy(FolderMeta, copy.FolderMeta); Copy(PageOwner, copy.PageOwner);
+            return copy;
+
+            static void Copy(Dictionary<string, string> source, Dictionary<string, string> destination)
+            {
+                foreach (var pair in source) destination.Add(pair.Key, pair.Value);
+            }
+        }
     }
 
     private static string? PageStamp(string path) => Stamp(path) is { } stamp ? $"{stamp.Length}:{stamp.Modified}" : null;
@@ -130,8 +143,16 @@ public sealed class WorkspaceStore
         lock (_sync) return LoadLibraryCore();
     }
 
+    internal void RecoverFolderStructure()
+    {
+        using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
+        lock (_sync) WorkspaceFolderMutation.Recover(RootDirectory);
+    }
+
     private NotebookLibrary LoadLibraryCore()
     {
+        WorkspaceFolderMutation.Recover(RootDirectory);
+        WorkspaceFolderMutation.Cleanup(RootDirectory);
         WorkspaceDeletionTransaction.RecoverInterrupted(RootDirectory);
         var index = new Index();
         var folders = ReadFolders(string.Empty, index, notebookId: null);
@@ -340,17 +361,19 @@ public sealed class WorkspaceStore
         return saved;
     }
 
-    /// <param name="structureChecked">The deletion transaction checked the structure before moving its files aside.</param>
-    private bool SaveLibraryCore(NotebookLibrary library, bool structureChecked = false)
+    private bool SaveLibraryCore(NotebookLibrary library)
     {
-        WriteNavigation(library);
+        WorkspaceFolderMutation.RequireReady(RootDirectory);
         var snapshot = Snapshot(library);
-        if (snapshot == _snapshot) return false;
-        if (!structureChecked && _structure != null && _structure != StructureSignature())
+        if (snapshot != _snapshot && _structure != null && _structure != StructureSignature())
             throw new IOException("笔记库已在另一台设备更新，已阻止覆盖。请等待同步完成并重新加载笔记库。");
+        if (snapshot == _snapshot) { WriteNavigation(library); return false; }
         Apply(library);
         _snapshot = snapshot;
         _structure = StructureSignature();
+        try { WriteNavigation(library); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { System.Diagnostics.Trace.TraceWarning($"笔记目录已保存，本机导航未保存：{error.Message}"); }
         return true;
     }
 
@@ -359,8 +382,11 @@ public sealed class WorkspaceStore
     public void ValidateLibraryUnchanged()
     {
         lock (_sync)
+        {
+            WorkspaceFolderMutation.RequireReady(RootDirectory);
             if (_structure != null && _structure != StructureSignature())
                 throw new IOException("笔记库已在另一台设备更新，已阻止覆盖。请等待同步完成并重新加载笔记库。");
+        }
     }
 
     /// <summary>Synchronized library state: titles, order and metadata, without device-local navigation.</summary>
@@ -425,31 +451,6 @@ public sealed class WorkspaceStore
         }
         var wanted = placements.Select(item => item.Id).ToHashSet();
 
-        // Pages and folders removed from the library (their files were already moved by a deletion transaction
-        // when the user deleted them; anything left is removed here).
-        foreach (var (id, relative) in _index.Pages.Where(pair => !wanted.Contains(pair.Key)).ToArray())
-        {
-            var path = Absolute(relative);
-            if (File.Exists(path)) { if (PreserveExternalChange(path)) _conflictPending = true; File.Delete(path); }
-            ForgetPath(path);
-            var assets = AssetDirectory(id);
-            if (Directory.Exists(assets)) Directory.Delete(assets, recursive: true);
-            _index.Pages.Remove(id); _index.PageMeta.Remove(id); _index.Keys.Remove(id); _index.PageOwner.Remove(id);
-        }
-        // A removed folder is only renamed aside here: pages and sections moved out of it (a merge, a move before a
-        // delete) still live inside it. What remains is deleted once every kept item is in place.
-        var removedFolders = new List<string>();
-        foreach (var (id, relative) in _index.Folders.Where(pair => !wanted.Contains(pair.Key)).OrderByDescending(pair => pair.Value.Length).ToArray())
-        {
-            _index.Folders.Remove(id); _index.FolderMeta.Remove(id); _index.Keys.Remove(id);
-            var path = Absolute(relative);
-            if (!Directory.Exists(path)) continue;
-            var aside = Path.Combine(Path.GetDirectoryName(path)!, $".mojian-remove-{Guid.NewGuid():N}");
-            Directory.Move(path, aside);
-            MoveIndexPrefix(relative, Path.GetRelativePath(RootDirectory, aside).Replace('\\', '/'), false);
-            removedFolders.Add(aside);
-        }
-
         // Names and keys per parent. An item keeps its current name while that name still represents its title.
         var finalPaths = new Dictionary<string, string>();
         var keys = new Dictionary<string, string>();
@@ -460,7 +461,6 @@ public sealed class WorkspaceStore
         foreach (var parentGroup in placements.GroupBy(item => item.Parent))
         {
             var taken = new HashSet<string>(StringComparer.Ordinal) { FolderNames.Descriptor.ToLowerInvariant() };
-            var parentRelative = parentGroup.Key == null ? string.Empty : null;
             var decided = new List<(Placement Item, string? Name)>();
             foreach (var item in parentGroup)
             {
@@ -474,49 +474,102 @@ public sealed class WorkspaceStore
                 finalPaths[item.Id] = name ?? FolderNames.Unique(FolderNames.Storable(item.Title), item.IsPage ? FolderNames.PageExtension : string.Empty, taken);
         }
 
-        // Moves happen in two phases (to a hidden temporary name, then into place top-down), so renames that swap
-        // names or move a folder into a renamed parent never collide.
-        string FinalRelative(Placement item) => item.Parent == null ? finalPaths[item.Id] : Combine(FinalRelative(placements.First(parent => parent.Id == item.Parent)), finalPaths[item.Id]);
-        var moving = placements.Where(item => CurrentRelative(item) is { } current && current != FinalRelative(item)).ToList();
-        var staged = new Dictionary<string, string>();
-        foreach (var item in moving.OrderByDescending(item => CurrentRelative(item)!.Length))
+        var byId = placements.ToDictionary(item => item.Id);
+        string FinalRelative(Placement item) => item.Parent == null ? finalPaths[item.Id] : Combine(FinalRelative(byId[item.Parent]), finalPaths[item.Id]);
+        var before = _index;
+        var observed = _observedFiles.ToArray();
+        var localVersions = _localVersions.ToDictionary(pair => pair.Key, pair => new HashSet<string?>(pair.Value));
+        var versionHashes = _versionHashes.ToArray();
+        var transaction = new WorkspaceFolderMutation(RootDirectory);
+        _index = before.CopyForMutation();
+        try
         {
-            var current = Absolute(CurrentRelative(item)!);
-            var temporary = Path.Combine(Path.GetDirectoryName(current)!, $".mojian-move-{Guid.NewGuid():N}");
-            if (item.IsPage) File.Move(current, temporary); // a move keeps the bytes on disk: nothing to guard
-            else Directory.Move(current, temporary);
-            staged[item.Id] = temporary;
-            MoveIndexPrefix(CurrentRelative(item)!, Path.GetRelativePath(RootDirectory, temporary).Replace('\\', '/'), item.IsPage);
-        }
-        foreach (var item in placements)
-        {
-            var target = Absolute(FinalRelative(item));
-            if (!item.IsPage)
+            transaction.Run(() =>
             {
-                if (staged.TryGetValue(item.Id, out var from)) { Directory.Move(CurrentAbsolute(item)!, target); }
-                else if (!Directory.Exists(target)) Directory.CreateDirectory(target);
-                MoveIndexPrefix(CurrentRelative(item) ?? FinalRelative(item), FinalRelative(item), false);
-                _index.Folders[item.Id] = FinalRelative(item);
-                var extras = item.Item switch { NotebookWorkspace notebook => notebook.AdditionalData, SectionNode section => section.AdditionalData, _ => null };
-                var extrasJson = JsonSerializer.Serialize(extras ?? new Dictionary<string, JsonElement>(), CompactOptions);
-                var descriptor = Path.Combine(target, FolderNames.Descriptor);
-                if (!File.Exists(descriptor) || !_index.Keys.TryGetValue(item.Id, out var oldKey) || oldKey != keys[item.Id] ||
-                    !_index.FolderMeta.TryGetValue(item.Id, out var oldExtras) || oldExtras != extrasJson)
+                var assetOwners = placements.Select(item => (item.Item as NotePage)?.AdditionalData?.GetValueOrDefault("pdfPage"))
+                    .Where(value => value?.ValueKind == JsonValueKind.Object && value.Value.TryGetProperty("sourceOwnerPageId", out var owner) && owner.ValueKind == JsonValueKind.String)
+                    .Select(value => value!.Value.GetProperty("sourceOwnerPageId").GetString()).ToHashSet();
+                foreach (var (id, relative) in _index.Pages.Where(pair => !wanted.Contains(pair.Key)).ToArray())
                 {
-                    var json = new JsonObject { ["version"] = 3, ["id"] = item.Id, ["sortKey"] = keys[item.Id] };
-                    foreach (var pair in JsonNode.Parse(extrasJson)!.AsObject().ToArray()) json[pair.Key] = pair.Value?.DeepClone();
-                    AtomicWrite(descriptor, json.ToJsonString(JsonOptions));
+                    var path = Absolute(relative);
+                    if (File.Exists(path)) { if (PreserveExternalChange(path)) _conflictPending = true; transaction.ArchiveDeleted(path); }
+                    ForgetPath(path);
+                    var assets = AssetDirectory(id);
+                    if (!assetOwners.Contains(id)) transaction.ArchiveDeleted(assets);
+                    _index.Pages.Remove(id); _index.PageMeta.Remove(id); _index.PageRaw.Remove(id); _index.Keys.Remove(id); _index.PageOwner.Remove(id);
                 }
-                _index.FolderMeta[item.Id] = extrasJson;
-            }
-            else
-            {
-                if (staged.ContainsKey(item.Id)) { var source = CurrentAbsolute(item)!; File.Move(source, target); ForgetPath(source); _index.Pages[item.Id] = FinalRelative(item); }
-                WritePageHead((NotePage)item.Item, item.Owner!, target, keys[item.Id]);
-            }
-            _index.Keys[item.Id] = keys[item.Id];
+                // A removed folder is only renamed aside here: pages and sections moved out of it (a merge, a move before a
+                // delete) still live inside it. What remains is deleted once every kept item is in place.
+                var removedFolders = new List<string>();
+                foreach (var (id, relative) in _index.Folders.Where(pair => !wanted.Contains(pair.Key)).OrderByDescending(pair => pair.Value.Length).ToArray())
+                {
+                    _index.Folders.Remove(id); _index.FolderMeta.Remove(id); _index.Keys.Remove(id);
+                    var path = Absolute(relative);
+                    if (!Directory.Exists(path)) continue;
+                    var aside = transaction.Stage(path);
+                    MoveIndexPrefix(relative, Path.GetRelativePath(RootDirectory, aside).Replace('\\', '/'), false);
+                    removedFolders.Add(aside);
+                }
+
+                // Descendants with the same parent and name follow that directory's rename without a separate move.
+                var moving = placements.Where(item => CurrentRelative(item) is { } current &&
+                    (Path.GetDirectoryName(current)?.Replace('\\', '/') != (ParentRelativeOf(item, null) ?? string.Empty) ||
+                     Path.GetFileName(current) != finalPaths[item.Id])).ToList();
+                var staged = new HashSet<string>();
+                foreach (var item in moving.OrderByDescending(item => CurrentRelative(item)!.Length))
+                {
+                    var current = Absolute(CurrentRelative(item)!);
+                    var temporary = transaction.Stage(current);
+                    staged.Add(item.Id);
+                    MoveIndexPrefix(CurrentRelative(item)!, Path.GetRelativePath(RootDirectory, temporary).Replace('\\', '/'), item.IsPage);
+                }
+                foreach (var item in placements)
+                {
+                    var target = Absolute(FinalRelative(item));
+                    if (!item.IsPage)
+                    {
+                        if (staged.Contains(item.Id)) transaction.Move(CurrentAbsolute(item)!, target);
+                        else if (!_index.Folders.ContainsKey(item.Id)) transaction.CreateFolder(target);
+                        MoveIndexPrefix(CurrentRelative(item) ?? FinalRelative(item), FinalRelative(item), false);
+                        _index.Folders[item.Id] = FinalRelative(item);
+                        var extras = item.Item switch { NotebookWorkspace notebook => notebook.AdditionalData, SectionNode section => section.AdditionalData, _ => null };
+                        var extrasJson = JsonSerializer.Serialize(extras ?? new Dictionary<string, JsonElement>(), CompactOptions);
+                        var descriptor = Path.Combine(target, FolderNames.Descriptor);
+                        if (!File.Exists(descriptor) || !_index.Keys.TryGetValue(item.Id, out var oldKey) || oldKey != keys[item.Id] ||
+                            !_index.FolderMeta.TryGetValue(item.Id, out var oldExtras) || oldExtras != extrasJson)
+                        {
+                            var json = new JsonObject { ["version"] = 3, ["id"] = item.Id, ["sortKey"] = keys[item.Id] };
+                            foreach (var pair in JsonNode.Parse(extrasJson)!.AsObject().ToArray()) json[pair.Key] = pair.Value?.DeepClone();
+                            transaction.Replace(descriptor, PreviousPath(descriptor), Encoding.UTF8.GetBytes(json.ToJsonString(JsonOptions)));
+                        }
+                        _index.FolderMeta[item.Id] = extrasJson;
+                    }
+                    else
+                    {
+                        if (staged.Contains(item.Id))
+                        {
+                            transaction.Move(CurrentAbsolute(item)!, target);
+                            MoveIndexPrefix(CurrentRelative(item)!, FinalRelative(item), true);
+                        }
+                        WritePageHead((NotePage)item.Item, item.Owner!, target, keys[item.Id], transaction);
+                    }
+                    _index.Keys[item.Id] = keys[item.Id];
+                }
+                transaction.ArchiveUnmanagedContents(removedFolders);
+
+            });
         }
-        foreach (var aside in removedFolders.Where(Directory.Exists)) Directory.Delete(aside, recursive: true);
+        catch
+        {
+            _index = before;
+            _observedFiles.Clear();
+            foreach (var pair in observed) _observedFiles.Add(pair.Key, pair.Value);
+            _localVersions.Clear();
+            foreach (var pair in localVersions) _localVersions.Add(pair.Key, pair.Value);
+            _versionHashes.Clear();
+            foreach (var pair in versionHashes) _versionHashes.Add(pair.Key, pair.Value);
+            throw;
+        }
 
         string? CurrentRelative(Placement item) => item.IsPage ? _index.Pages.GetValueOrDefault(item.Id) : _index.Folders.GetValueOrDefault(item.Id);
         string? CurrentAbsolute(Placement item) => CurrentRelative(item) is { } relative ? Absolute(relative) : null;
@@ -539,35 +592,38 @@ public sealed class WorkspaceStore
     {
         if (_observedFiles.Remove(from, out var stamp)) _observedFiles[to] = stamp;
         if (_localVersions.Remove(from, out var versions)) _localVersions[to] = versions;
+        if (_versionHashes.Remove(from, out var hashes)) _versionHashes[to] = hashes;
     }
 
-    private void ForgetPath(string path) { _observedFiles.Remove(path); _localVersions.Remove(path); }
+    private void ForgetPath(string path) { _observedFiles.Remove(path); _localVersions.Remove(path); _versionHashes.Remove(path); }
 
     /// <summary>Creates a new page file (using staged content) or rewrites an existing page's head when it changed.</summary>
-    private void WritePageHead(NotePage page, string notebookId, string path, string key)
+    private void WritePageHead(NotePage page, string notebookId, string path, string key, WorkspaceFolderMutation transaction)
     {
         var meta = PageMetadata(page);
         var metaJson = meta.ToJsonString(CompactOptions);
         _index.PageOwner[page.Id] = notebookId;
-        if (File.Exists(path) && _index.Pages.ContainsKey(page.Id))
+        if (_index.Pages.ContainsKey(page.Id))
         {
+            if (!File.Exists(path)) throw new IOException($"页面文件已移除：{path}");
             if (_index.PageMeta.GetValueOrDefault(page.Id) == metaJson && _index.Keys.GetValueOrDefault(page.Id) == key) return;
             var before = PageStamp(path);
             var bytes = File.ReadAllBytes(path);
             // Metadata changed: write the normalized form; an unchanged head keeps its stored bytes.
             var head = _index.PageMeta.GetValueOrDefault(page.Id) == metaJson ? StoredHead(page.Id) : meta;
-            AtomicWrite(path, PageFileFormat.Compose(page.Id, key, head, PageFileFormat.ReadContent(bytes).Span));
+            transaction.Replace(path, PreviousPath(path), PageFileFormat.Compose(page.Id, key, head, PageFileFormat.ReadContent(bytes).Span));
             RememberLocalVersion(path, before);
             _index.PageRaw[page.Id] = head.ToJsonString(CompactOptions);
         }
         else
         {
+            if (File.Exists(path) || Directory.Exists(path)) throw new IOException($"页面位置已被其他文件占用：{path}");
             var pending = PendingPath(page.Id);
             var pendingStamp = PageStamp(pending);
             var content = File.Exists(pending) ? File.ReadAllBytes(pending)
                 : JsonSerializer.SerializeToUtf8Bytes(new PageDocument(notebookId, page.Id), PageJsonOptions);
-            AtomicWrite(path, PageFileFormat.Compose(page.Id, key, meta, content));
-            if (File.Exists(pending)) File.Delete(pending);
+            transaction.Replace(path, PreviousPath(path), PageFileFormat.Compose(page.Id, key, meta, content));
+            transaction.Remove(pending);
             // The open document saved while staged is this device's version of the library file.
             RememberLocalVersion(path, pendingStamp);
             if (_localVersions.Remove(pending, out var staged)) _localVersions[path].UnionWith(staged);
@@ -674,6 +730,7 @@ public sealed class WorkspaceStore
     /// <summary>Page access before the first library load (exports, tools) builds the id-to-path index on demand.</summary>
     private void EnsureIndex()
     {
+        WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (_indexed) return;
         var index = new Index();
         ReadFolders(string.Empty, index, notebookId: null);
@@ -806,24 +863,8 @@ public sealed class WorkspaceStore
 
     public void CommitDeletion(NotebookLibrary library, string notebookId, IReadOnlyCollection<string>? pageIds = null)
     {
-        using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
-        lock (_sync)
-        {
-            ValidateLibraryUnchanged();
-            var files = new List<string>();
-            var removedPages = pageIds ?? _index.PageOwner.Where(pair => pair.Value == notebookId).Select(pair => pair.Key).ToArray();
-            foreach (var pageId in removedPages)
-            {
-                if (_index.Pages.TryGetValue(pageId, out var relative)) files.Add(Absolute(relative));
-                var assets = AssetDirectory(pageId);
-                if (Directory.Exists(assets)) files.AddRange(Directory.EnumerateFiles(assets, "*", SearchOption.AllDirectories));
-            }
-            if (pageIds == null && _index.Folders.TryGetValue(notebookId, out var notebookFolder))
-                files.AddRange(Directory.EnumerateFiles(Absolute(notebookFolder), "*", SearchOption.AllDirectories));
-            foreach (var path in files.Distinct()) if (PreserveExternalChange(path)) _conflictPending = true;
-            WorkspaceDeletionTransaction.Execute(RootDirectory, files.Distinct(), () => SaveLibraryCore(library, structureChecked: true));
-        }
-        RaisePendingConflicts();
+        // Directory edits and data removal now use the same v3 transaction, including merges and renames.
+        SaveLibrary(library);
     }
 
     /// <summary>A file a crashed deletion moved aside is restored only while its page or folder still exists.</summary>
@@ -858,6 +899,7 @@ public sealed class WorkspaceStore
 
     private string ImportAssetCore(string notebookId, string pageId, string sourcePath)
     {
+        WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (!File.Exists(sourcePath)) throw new FileNotFoundException("找不到要插入的文件。", sourcePath);
         var assetName = $"asset-{Guid.NewGuid():N}{SafeExtension(Path.GetExtension(sourcePath))}";
         var destination = ResolveAsset(notebookId, pageId, assetName);
@@ -878,6 +920,7 @@ public sealed class WorkspaceStore
         using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
         lock (_sync)
         {
+            WorkspaceFolderMutation.RequireReady(RootDirectory);
             var assetName = $"asset-{Guid.NewGuid():N}{SafeExtension(extension)}";
             AtomicWrite(ResolveAsset(notebookId, pageId, assetName), bytes);
             return assetName;
@@ -932,6 +975,7 @@ public sealed class WorkspaceStore
     /// <summary>Removes content that never became a library page (failed creation or copy rollback).</summary>
     private void DeletePageDataCore(string pageId)
     {
+        WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (File.Exists(PendingPath(pageId))) File.Delete(PendingPath(pageId));
         if (!_index.Pages.ContainsKey(pageId) && Directory.Exists(AssetDirectory(pageId))) Directory.Delete(AssetDirectory(pageId), recursive: true);
     }
