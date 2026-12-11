@@ -105,10 +105,11 @@ class NativeSyncClient(
     }
 
     fun recoverIncoming(applyOnIdle: (() -> Unit) -> Boolean = { action -> action(); true }, cancelled: () -> Boolean = { false }): Boolean {
-        if (!hasPendingIncoming && deferredFile.exists()) resumeIncoming()
-        if (!hasPendingIncoming) return true
         if (!running.compareAndSet(false, true)) return false
         try {
+            FolderMutationJournal.requireReady(root)
+            if (!hasPendingIncoming && deferredFile.exists()) resumeIncoming()
+            if (!hasPendingIncoming) return true
             NativeSyncConfiguration.requireDedicatedBoundary(root)
             java.io.RandomAccessFile(File(directory, "client.lock"), "rw").use { stream ->
                 val lock = stream.channel.tryLock() ?: return false

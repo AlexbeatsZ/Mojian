@@ -24,11 +24,9 @@ internal class NativeSyncHashCache(private val hashFile: (File) -> String? = Nat
      * other devices cannot store, non-page files and files still being written are failed items; they never stop the scan.
      */
     fun scan(root: File, cancelled: () -> Boolean = { false }, @Suppress("UNUSED_PARAMETER") rejectSyncthing: Boolean = false): Map<String, String> {
+        FolderMutationJournal.requireReady(root)
         val mutations = LocalMutationEpoch.forWorkspace(root)
         val epoch = mutations.capture() ?: throw java.io.IOException("本地目录正在修改或等待恢复")
-        check(File(root, "${FolderNames.HIDDEN_ROOT}/${FolderNames.DUPLICATE_ADOPTION}").list()?.isNotEmpty() != true) {
-            "复制页接纳尚未完成，请重新加载笔记库后同步"
-        }
         val deferredDuplicates = FolderLibrary.readDeferredDuplicates(root)
         val result = linkedMapOf<String, String>()
         val failed = linkedMapOf<String, String>()

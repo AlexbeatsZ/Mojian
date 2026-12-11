@@ -119,13 +119,20 @@ internal class FolderMutationJournal(private val root: File) {
         } catch (_: java.nio.file.NoSuchFileException) {
             false
         }
-        fun recoveryRequired(root: File): Boolean = exists(pending(root))
+        internal fun adoptionRecoveryRequired(root: File): Boolean {
+            val directory = File(root, "${FolderNames.HIDDEN_ROOT}/${FolderNames.DUPLICATE_ADOPTION}")
+            if (!exists(directory)) return false
+            return Files.newDirectoryStream(directory.toPath()).use { it.iterator().hasNext() }
+        }
+
+        fun recoveryRequired(root: File): Boolean = exists(pending(root)) || adoptionRecoveryRequired(root)
         fun requireReady(root: File) {
-            if (recoveryRequired(root)) throw IOException("笔记目录恢复未完成，请保留 ${pending(root).path}")
+            if (exists(pending(root))) throw IOException("笔记目录恢复未完成，请保留 ${pending(root).path}")
+            if (adoptionRecoveryRequired(root)) throw IOException("复制页接纳尚未完成，请重新加载笔记库")
         }
 
         fun recover(root: File) {
-            if (!recoveryRequired(root)) return
+            if (!exists(pending(root))) return
             val pending = checked(root, pending(root))
             val records = Files.newDirectoryStream(pending.toPath(), "*.json").use { entries ->
                 entries.filter { stepName.matches(it.fileName.toString()) }

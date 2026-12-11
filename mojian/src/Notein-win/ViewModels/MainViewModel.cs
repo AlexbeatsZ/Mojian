@@ -1358,7 +1358,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool RefreshSharedWorkspace(bool force = false)
     {
-        if (!force && (StructureRecoveryRequired || NativeSyncRecoveryRequired)) return false;
+        if (!force)
+        {
+            LockIfStructureRecoveryRequired();
+            if (NativeSyncRecoveryRequired) return false;
+        }
         if ((!force && !_store.HasExternalChanges) || HasPendingContentChanges || !_pageSaves.IsIdle || _pageSaves.HasFailures) return false;
         var notebookId = ActiveWorkspace.Id;
         var primaryId = PrimaryDocument?.PageId;
@@ -1366,7 +1370,9 @@ public sealed partial class MainViewModel : ObservableObject
         var primaryNotebookId = PrimaryDocument?.NotebookId;
         var secondaryNotebookId = SecondaryDocument?.NotebookId;
         var localNavigation = WorkspaceNavigation.Capture(_library);
-        var fresh = _store.LoadLibrary();
+        NotebookLibrary fresh;
+        try { fresh = _store.LoadLibrary(); }
+        catch { LockIfStructureRecoveryRequired(); throw; }
         localNavigation.Restore(fresh, PagePaneMode);
         _library = fresh;
         if (fresh.Notebooks.Any(item => item.Id == notebookId)) fresh.ActiveNotebookId = notebookId;

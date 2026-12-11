@@ -114,16 +114,23 @@ internal sealed class WorkspaceFolderMutation(string root)
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    internal static bool RecoveryRequired(string root) => Exists(Pending(root));
+    internal static bool AdoptionRecoveryRequired(string root)
+    {
+        var directory = Path.Combine(root, FolderNames.HiddenRoot, FolderNames.DuplicateAdoption);
+        return Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any();
+    }
+
+    internal static bool RecoveryRequired(string root) => Exists(Pending(root)) || AdoptionRecoveryRequired(root);
 
     internal static void RequireReady(string root)
     {
-        if (RecoveryRequired(root)) throw new IOException($"笔记目录恢复未完成，请保留 {Pending(root)}");
+        if (Exists(Pending(root))) throw new IOException($"笔记目录恢复未完成，请保留 {Pending(root)}");
+        if (AdoptionRecoveryRequired(root)) throw new IOException("复制页接纳尚未完成，请重新加载笔记库。");
     }
 
     internal static void Recover(string root)
     {
-        if (!RecoveryRequired(root)) return;
+        if (!Exists(Pending(root))) return;
         var pending = Checked(root, Pending(root));
         foreach (var record in Directory.EnumerateFiles(pending, "*.json").Where(path => StepName.IsMatch(Path.GetFileName(path))).OrderDescending(StringComparer.Ordinal))
         {

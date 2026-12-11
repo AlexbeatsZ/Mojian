@@ -1,6 +1,7 @@
 package com.meta.inklab
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.json.JSONArray
 import org.json.JSONObject
@@ -224,12 +225,35 @@ class FolderLibraryContractsTest {
         val receipt = File(root, ".mojian/duplicate-adoption/$id").apply { mkdirs() }
         val assets = folder.assetDirectory(id).apply { mkdirs() }
         File(assets, "unpublished.png").writeText("orphan")
-        assertThrows(IllegalStateException::class.java) { NativeSyncHashCache().scan(root) }
+        assertThrows(IOException::class.java) { NativeSyncHashCache().scan(root) }
         folder.read()
         assertFalse(receipt.exists())
         assertFalse(assets.exists())
         assertEquals("orphan", File(root, ".mojian/duplicate-recovery/$id/published-assets/unpublished.png").readText())
         assertTrue(NativeSyncHashCache().scan(root).keys.none { it.contains(id) })
+    }
+
+    @Test fun pendingAdoptionBlocksWritesThroughAnExistingRepositoryUntilReload() = withRoot { root ->
+        val repo = PageContentRepository(root)
+        val seed = SharedWorkspaceCodec.encodeLibrary(NotebookLibrary.sample(), JSONObject().put("version", 2))
+        repo.folder.apply(seed)
+        val book = repo.loadLibrary().activeNotebook()
+        val page = book.allSections().first { it.pages.isNotEmpty() }.pages.first()
+        val live = repo.load(book.id, page.id)
+        val source = repo.pageFile(book.id, page.id)
+        val original = source.readBytes()
+        val id = "page-00000000000000000000000000000001"
+        val receipt = File(root, ".mojian/duplicate-adoption/$id").apply { mkdirs() }
+        assertThrows(IOException::class.java) { repo.save(live) }
+        assertThrows(IOException::class.java) { repo.writeAsset(book.id, page.id, "blocked.dat") { it.write(1) } }
+        assertArrayEquals(original, source.readBytes())
+        assertTrue(receipt.isDirectory)
+        assertNull(LocalMutationEpoch.forWorkspace(root).capture())
+
+        repo.loadLibrary()
+        assertFalse(receipt.exists())
+        repo.save(repo.load(book.id, page.id))
+        assertTrue(repo.writeAsset(book.id, page.id, "ready.dat") { it.write(1) }.isFile)
     }
 
     private fun withRoot(test: (File) -> Unit) {

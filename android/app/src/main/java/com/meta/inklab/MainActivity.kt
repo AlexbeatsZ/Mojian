@@ -576,9 +576,7 @@ class MainActivity : Activity() {
             check(root.canonicalFile.toPath().startsWith(filesDir.canonicalFile.toPath()) || hasSharedStorageAccess()) {
                 "共享文件夹需要 Android 11 或更高版本，并允许墨笺访问共享笔记文件夹"
             }
-            LocalMutationEpoch.forWorkspace(root).begin().use {
-                synchronized(FolderMutationJournal.gate(root)) { FolderMutationJournal.recover(root) }
-            }
+            pageContentRepository.folder.recoverBeforeIncoming()
             if (File(root, ".mojian-sync/incoming.json").isFile) {
                 val configuration = NativeSyncConfiguration.load(this, root)
                 val recovery = NativeSyncClient(root, configuration.endpoint, configuration.token)

@@ -275,11 +275,27 @@ class FolderLibrary(val root: File) {
         }
     }
 
+    internal fun recoverBeforeIncoming() {
+        LocalMutationEpoch.forWorkspace(root).begin().use {
+            synchronized(FolderMutationJournal.gate(root)) {
+                FolderMutationJournal.recover(root)
+                recoverRecordedAdoptions()
+                if (FolderMutationJournal.adoptionRecoveryRequired(root)) {
+                    val existing = Index()
+                    readFolders("", existing, null)
+                    recoverDuplicateAdoptions(existing)
+                }
+                FolderMutationJournal.requireReady(root)
+            }
+        }
+    }
+
     private fun readIndex(): JSONObject {
         val next = Index()
         val notebooks = readFolders("", next, null)
         if (next.duplicates.isNotEmpty() || duplicateAdoptions.list()?.isNotEmpty() == true || deferredDuplicateFile(root).exists()) {
             recoverDuplicateAdoptions(next)
+            FolderMutationJournal.requireReady(root)
             resolveDuplicates(next, index)
             val deferred = JSONObject(next.deferredDuplicates)
             val file = deferredDuplicateFile(root)

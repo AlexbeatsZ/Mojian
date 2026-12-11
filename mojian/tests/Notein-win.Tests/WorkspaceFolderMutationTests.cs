@@ -167,6 +167,50 @@ public class WorkspaceFolderMutationTests
     }
 
     [Fact]
+    public void PendingAdoptionBlocksExistingStoreAndIncomingUntilRecoveryAndReload()
+    {
+        using var temp = new TemporaryDirectory();
+        var root = Path.Combine(temp.Path, "workspace");
+        var vm = new MainViewModel(root, new PreferencesStore(Path.Combine(temp.Path, "preferences.json")));
+        var page = vm.PrimaryDocument!;
+        var file = vm.Store.GetPageDocumentPath(page.NotebookId, page.PageId);
+        var before = File.ReadAllBytes(file);
+        var receipt = Path.Combine(root, ".mojian", "duplicate-adoption", "page-00000000000000000000000000000001");
+        Directory.CreateDirectory(receipt);
+        Assert.Throws<IOException>(() => vm.Store.WritePageSnapshot(page));
+        Assert.Throws<IOException>(() => vm.Store.WriteAsset(page.NotebookId, page.PageId, ".png", [1, 2]));
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.False(vm.RefreshSharedWorkspace());
+        Assert.True(vm.NativeSyncRecoveryRequired);
+        Assert.Null(NativeSyncMutationEpoch.ForRoot(root).Capture());
+
+        File.WriteAllText(Path.Combine(root, ".mojian-native-workspace"), Guid.NewGuid().ToString("N"));
+        var syncFolder = Directory.CreateDirectory(Path.Combine(root, ".mojian-sync")).FullName;
+        var incoming = Path.Combine(syncFolder, "deferred-incoming.json");
+        var state = new NativeSyncState { Endpoint = "http://127.0.0.1:1/", WorkspaceId = Guid.NewGuid().ToString("N") };
+        NativeSyncStorage.Save(Path.Combine(syncFolder, "state.json"), state);
+        NativeSyncStorage.Save(incoming, new NativeSyncIncoming(state.WorkspaceId, 1,
+            new() { ["Remote folder"] = new(null, new(NativeSyncIdentity.Directory, 1)) }));
+        using var sync = NativeSyncClient.ForLocalRecovery(root);
+        Assert.False(sync.RecoverPendingIncoming());
+        Assert.Contains("复制页接纳尚未完成", sync.Status);
+        Assert.True(File.Exists(incoming));
+        Assert.False(File.Exists(Path.Combine(syncFolder, "incoming.json")));
+        Assert.False(Directory.Exists(Path.Combine(root, "Remote folder")));
+
+        Assert.True(vm.TryRecoverFolderStructure());
+        Assert.False(Directory.Exists(receipt));
+        Assert.False(vm.NativeSyncRecoveryRequired);
+        Assert.Equal(page.PageId, vm.PrimaryDocument!.PageId);
+        Assert.NotNull(NativeSyncMutationEpoch.ForRoot(root).Capture());
+        vm.Store.WritePageSnapshot(vm.PrimaryDocument);
+        var asset = vm.Store.WriteAsset(page.NotebookId, page.PageId, ".png", [1, 2]);
+        Assert.True(File.Exists(vm.Store.ResolveAsset(page.NotebookId, page.PageId, asset)));
+        Assert.True(sync.RecoverPendingIncoming());
+        Assert.True(Directory.Exists(Path.Combine(root, "Remote folder")));
+    }
+
+    [Fact]
     public void SwappedPagesAndMovedChildSurviveDeletedParent()
     {
         using var temp = new TemporaryDirectory();

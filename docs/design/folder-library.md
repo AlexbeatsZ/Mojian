@@ -113,8 +113,10 @@ or its asset owner while the attachment is missing. A reload after its missing a
 appears retries adoption.
 
 Only a duplicate triggers asset preparation. A device-local receipt under
-`.mojian/duplicate-adoption` stages the assets and blocks native sync until the library
-reopens and recovers. Android flushes the directory entries and Windows requests write-through
+`.mojian/duplicate-adoption` stages the assets and uses the local structure recovery barrier for
+page writes, asset writes and incoming/outgoing sync. Reopening recovers structure moves first,
+then duplicate receipts, before incoming replay and the full library reload. Android flushes the
+directory entries and Windows requests write-through
 for the same-volume renames. The receipt stores the copied file and its prior backup before either
 visible name changes. The prepared current and previous files both carry the copy's new ID and
 PDF owner. Assets publish first, then the matching previous file, and finally the current file.

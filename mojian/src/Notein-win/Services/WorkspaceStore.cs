@@ -155,7 +155,18 @@ public sealed class WorkspaceStore
     internal void RecoverFolderStructure()
     {
         using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
-        lock (_sync) WorkspaceFolderMutation.Recover(RootDirectory);
+        lock (_sync)
+        {
+            WorkspaceFolderMutation.Recover(RootDirectory);
+            RecoverRecordedAdoptions();
+            if (WorkspaceFolderMutation.AdoptionRecoveryRequired(RootDirectory))
+            {
+                var existing = new Index();
+                ReadFolders(string.Empty, existing, notebookId: null);
+                RecoverDuplicateAdoptions(existing);
+            }
+            WorkspaceFolderMutation.RequireReady(RootDirectory);
+        }
     }
 
     private NotebookLibrary LoadLibraryCore()
@@ -167,6 +178,7 @@ public sealed class WorkspaceStore
         var index = new Index();
         var folders = ReadFolders(string.Empty, index, notebookId: null);
         RecoverDuplicateAdoptions(index);
+        WorkspaceFolderMutation.RequireReady(RootDirectory);
         ResolveDuplicates(index, _index);
         SaveDeferredDuplicates(index);
         var notebooks = folders.Select(folder => ToNotebook(folder, index)).ToList();
@@ -1020,10 +1032,8 @@ public sealed class WorkspaceStore
     {
         WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (_indexed) return;
-        RecoverRecordedAdoptions();
         var index = new Index();
         ReadFolders(string.Empty, index, notebookId: null);
-        RecoverDuplicateAdoptions(index);
         ResolveDuplicates(index, _index);
         SaveDeferredDuplicates(index);
         _index = index;

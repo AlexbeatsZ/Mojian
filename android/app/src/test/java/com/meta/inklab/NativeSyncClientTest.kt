@@ -304,21 +304,30 @@ class NativeSyncClientTest {
     }
 
     @Test fun startupRecoveryDoesNotContactServerAndPublishesCheckpointOnlyAfterAllFiles() = isolated { _, root, server ->
-        File(root, INDEX).writeText("base")
+        val baseDescriptor = """{"version":3,"id":"book-test","sortKey":"a0"}"""
+        val remoteDescriptor = """{"version":3,"id":"book-test","sortKey":"a1"}"""
+        File(root, INDEX).writeText(baseDescriptor)
         client(root, server).sync(idle)
         val path = "测试本/page.mojian"
         server.update(path, "page")
-        server.update(INDEX, "index")
+        server.update(INDEX, remoteDescriptor)
         client(root, server).sync({ false })
         val before = NativeSyncFiles.read(File(root, ".mojian-sync/state.json")).getJSONObject("files").toString()
         server.offline = true
         val engine = client(root, server)
         assertFalse(engine.hasPendingIncoming)
+        val receipt = File(root, ".mojian/duplicate-adoption/page-00000000000000000000000000000001").apply { mkdirs() }
+        assertFalse(engine.recoverIncoming({ _ -> error("Incoming must not publish before adoption recovery") }))
+        assertTrue(engine.status.contains("复制页接纳尚未完成"))
+        assertTrue(File(root, ".mojian-sync/deferred-incoming.json").isFile)
+        assertEquals(baseDescriptor, File(root, INDEX).readText())
+        FolderLibrary(root).recoverBeforeIncoming()
+        assertFalse(receipt.exists())
         assertFalse(engine.recoverIncoming({ false }))
         assertEquals(before, NativeSyncFiles.read(File(root, ".mojian-sync/state.json")).getJSONObject("files").toString())
         assertTrue(engine.recoverIncoming(idle))
         assertFalse(engine.hasPendingIncoming)
-        assertEquals("index", File(root, INDEX).readText())
+        assertEquals(remoteDescriptor, File(root, INDEX).readText())
         assertEquals("page", NativeSyncFiles.safeFile(root, path).readText())
     }
 

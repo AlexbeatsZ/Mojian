@@ -123,12 +123,7 @@ internal static class NativeSyncStorage
     /// </summary>
     internal static IEnumerable<Item> EnumerateItems(string root, string relative = "", Dictionary<string, string>? deferredDuplicates = null)
     {
-        if (relative.Length == 0)
-        {
-            var adoptions = Path.Combine(root, FolderNames.HiddenRoot, FolderNames.DuplicateAdoption);
-            if (Directory.Exists(adoptions) && Directory.EnumerateFileSystemEntries(adoptions).Any())
-                throw new IOException("复制页接纳尚未完成，请重新加载笔记库后同步。");
-        }
+        if (relative.Length == 0) WorkspaceFolderMutation.RequireReady(root);
         deferredDuplicates ??= ReadDeferredDuplicates(root);
         string[] entries;
         string? unreadable = null;
