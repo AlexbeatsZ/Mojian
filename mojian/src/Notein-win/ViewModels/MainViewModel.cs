@@ -764,13 +764,13 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshNavigation();
     }
 
-    public bool RenameNotebook(string notebookId, string title)
-    {
-        if (!_library.RenameNotebook(notebookId, title)) return false;
-        SaveLibrary();
-        RefreshNavigation();
-        return true;
-    }
+    public bool RenameNotebook(string notebookId, string title) => CommitRename(title,
+        library => library.Notebooks.FirstOrDefault(book => book.Id == notebookId),
+        (book, name) =>
+        {
+            book.Title = name;
+            book.RootPagesSection();
+        });
 
     public bool DeleteNotebook(string notebookId)
         => _workspaceUiGate.Run(() => DeleteNotebookCore(notebookId));
@@ -895,13 +895,10 @@ public sealed partial class MainViewModel : ObservableObject
         return document;
     }
 
-    public bool RenameSection(string sectionId, string title)
-    {
-        var notebook = _library.FindNotebookForSection(sectionId);
-        if (notebook == null || !notebook.RenameSection(sectionId, title)) return false;
-        FinishNavigationMutation(notebook);
-        return true;
-    }
+    public bool RenameSection(string sectionId, string title) => CommitRename(title,
+        library => library.Notebooks.SelectMany(book => book.FlattenAllSections().Where(section => section.Id != book.Id))
+            .FirstOrDefault(section => section.Id == sectionId),
+        (section, name) => section.Title = name);
 
     public bool DeleteSection(string sectionId)
         => _workspaceUiGate.Run(() => DeleteSectionCore(sectionId));
@@ -969,11 +966,42 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool RenamePage(string sectionId, string pageId, string title)
     {
-        var notebook = _library.FindNotebookForSection(sectionId);
-        if (notebook == null || !notebook.RenamePage(sectionId, pageId, title)) return false;
-        FinishNavigationMutation(notebook);
-        return true;
+        var renamedAt = DateTime.UtcNow;
+        return CommitRename(title,
+            library => library.Notebooks.SelectMany(book => book.FlattenAllSections())
+                .FirstOrDefault(section => section.Id == sectionId)?.Pages.FirstOrDefault(page => page.Id == pageId),
+            (page, name) =>
+            {
+                page.Title = name;
+                page.UpdatedAt = renamedAt;
+            });
     }
+
+    private bool CommitRename<T>(string title, Func<NotebookLibrary, T?> find, Action<T, string> rename) where T : class
+        => _workspaceUiGate.Run(() =>
+        {
+            if (string.IsNullOrWhiteSpace(title) || find(_library) is not { } live) return false;
+            var name = title.Trim();
+            try
+            {
+                // Text edits can still be dirty on a canvas without a queued write. Save under
+                // the old paths, then publish the rename without swapping either document.
+                SaveOpenDocuments();
+                SaveSettings();
+                var candidate = _library.CopyForSave();
+                rename(find(candidate)!, name);
+                var changed = _store.SaveLibrary(candidate);
+                rename(live, name);
+                if (changed) LocalSaveCompleted?.Invoke();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SaveStateText = "重命名失败，请重试";
+                return false;
+            }
+            RefreshNavigation();
+            return true;
+        });
 
     public bool DeletePage(string sectionId, string pageId)
         => _workspaceUiGate.Run(() => DeletePageCore(sectionId, pageId));
@@ -1184,12 +1212,7 @@ public sealed partial class MainViewModel : ObservableObject
         RequireRecoveredWorkspace();
         try
         {
-            var documents = new[] { PrimaryDocument, SecondaryDocument }
-                .Where(document => document != null)
-                .GroupBy(document => $"{document!.NotebookId}/{document.PageId}")
-                .Select(group => group.First());
-            foreach (var document in documents) SaveDocumentIfChanged(document);
-            _pageSaves.Flush();
+            SaveOpenDocuments();
             _store.ValidateLibraryUnchanged();
             SaveSettings();
             SaveLibrary();
@@ -1201,6 +1224,15 @@ public sealed partial class MainViewModel : ObservableObject
             SaveStateText = "保存失败，请重试";
             throw;
         }
+    }
+
+    private void SaveOpenDocuments()
+    {
+        RequireRecoveredWorkspace();
+        var documents = new[] { PrimaryDocument, SecondaryDocument }
+            .OfType<PageDocument>().DistinctBy(document => (document.NotebookId, document.PageId));
+        foreach (var document in documents) SaveDocumentIfChanged(document);
+        _pageSaves.Flush();
     }
 
     public string PreserveUnsavedChanges()

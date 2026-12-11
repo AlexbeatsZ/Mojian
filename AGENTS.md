@@ -16,6 +16,10 @@
   sizes pass. OMEN in-place delivery and GitHub release receipts are in December log. Physical Android
   devices are offline; do not claim installation there. Read material-expressive.md/workspace-ui.md.
 
+- Navigation review fixes preserve both Windows canvas sessions on rename and route Android directory
+  commands through one save/rollback boundary. Android tree drops resolve the actual folder or page row
+  under the pointer. Read folder-library.md, android-page-navigation.md and workspace-ui.md.
+
 - **2026-12-09 Windows 0.9.5 / macOS 0.3.2 (code8)**: desktop scroll/two-finger pan follows camera
   direction (down shows lower content) while pen Hand/middle drag and Android tablet two-finger pan
   manipulate the page directly (down shows upper content). macOS fixes inverted `scrollWheel` sign,

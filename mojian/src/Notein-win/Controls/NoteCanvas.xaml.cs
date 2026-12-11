@@ -255,7 +255,11 @@ public partial class NoteCanvas : UserControl
         SceneLayer.CacheMode = StaticSceneCache;
         Focusable = true;
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); RaiseDocumentChanged(); };
+        _saveTimer.Tick += (_, _) =>
+        {
+            _saveTimer.Stop();
+            if (Document?.HasPendingContentChanges == true) RaiseDocumentChanged();
+        };
         _pressureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _pressureTimer.Tick += (_, _) => CheckPressureEraseActivation();
         _directLongPressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };

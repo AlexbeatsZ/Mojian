@@ -197,3 +197,12 @@ navigation destination cancels the pending creation with a message. Failure rest
 last-successful-template preferences unchanged. A successful structure mutation explicitly notifies native sync.
 The repository mutation epoch spans library publication and cleanup, so outgoing scans cannot publish intermediate
 page/index states. Existing startup recovery and dirty-save failure barriers remain required.
+
+## Directory commands
+
+The tree's rename, create-folder, move, merge and drag actions share the navigation publication and rollback
+path. If a page snapshot is still writing, the worker waits for it while the editor and tree stay responsive.
+Before executing the directory command, the activity checks that the workspace, selection, bound page and
+edit revision still match. A newer edit or a changed selection cancels that pending command with a retry
+message. Rejected directory saves restore the prior library and clipboard state. Same-notebook moves
+keep the page identity, document history and viewport when that page is already bound.

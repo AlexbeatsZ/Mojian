@@ -136,28 +136,8 @@ private sealed interface NavigationDragPayload {
         val sectionId: String,
     ) : NavigationDragPayload
 
-    data class Page(
-        val notebookId: String,
-        val sectionId: String,
-        val pageId: String,
-    ) : NavigationDragPayload
+    data class Page(val source: PageRowTag) : NavigationDragPayload
 }
-
-private data class SectionRowTag(
-    val notebookId: String,
-    val sectionId: String,
-)
-
-private data class PageRowTag(
-    val notebookId: String,
-    val sectionId: String,
-    val pageId: String,
-)
-
-private data class NavigationDropTarget(
-    val tag: Any,
-    val after: Boolean,
-)
 
 private sealed interface PageNavigationClipboard {
     val notebookId: String
@@ -417,7 +397,6 @@ class MainActivity : Activity() {
     private var pendingPdfPageTarget: PdfPageTarget? = null
     private var boundPageKey: PageSessionKey? = null
     private var splitFocusVisible = false
-    private var navigationDropTarget: NavigationDropTarget? = null
     private var pageNavigationClipboard: PageNavigationClipboard? = null
     private data class NativeSelection(
         val token: String, val strokes: List<Stroke>, val tags: List<CanvasTagSnapshot>,
@@ -2843,8 +2822,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun persistPageViewSettings() {
-        if(::pageContentRepository.isInitialized && pageContentRepository.isShared) {
+    private fun persistPageViewSettings(saveLibrary: Boolean = true) {
+        if(saveLibrary && ::pageContentRepository.isInitialized && pageContentRepository.isShared) {
             runCatching { if (pageContentRepository.saveLibrary(notebookLibrary)) nativeSyncController.localSaved() }
                 .onFailure { Toast.makeText(this,it.message,Toast.LENGTH_LONG).show() }
         }
@@ -3929,7 +3908,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setOnDragListener { _, event ->
                     when (event.localState) {
-                        is NavigationDragPayload.Page -> handlePageListDrag(event)
+                        is NavigationDragPayload.Page -> handlePageListDrag(sectionList, event)
                         else -> handleSectionListDrag(event)
                     }
                 }
@@ -3971,7 +3950,7 @@ class MainActivity : Activity() {
             pageList =
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setOnDragListener { _, event -> handlePageListDrag(event) }
+                    setOnDragListener { list, event -> handlePageListDrag(list as LinearLayout, event) }
                 }
             addView(
                 ScrollView(this@MainActivity).apply {
@@ -4238,9 +4217,8 @@ class MainActivity : Activity() {
         (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(editor.windowToken, 0)
         paperContainer.removeView(editor)
         val page = workspace.selectedPage()?.takeIf { it.id == pageId } ?: return
-        if (name.isNotEmpty() && name != page.title) runNavigationMutation {
-            workspace.renamePage(workspace.selectedPageSectionId, page.id, FolderNames.storable(name))
-        }
+        if (name.isNotEmpty() && name != page.title)
+            renameNavigationPage(workspace.id, workspace.selectedPageSectionId, page.id, FolderNames.storable(name))
     }
 
     private fun toggleSplitView() {
@@ -4444,6 +4422,7 @@ class MainActivity : Activity() {
                     notebookLibrary.selectNotebook(book.id); book.focusNotebook(); book.expanded = !book.expanded
                     clearContentSelection(); persistWorkspacePreferences(saveLibrary = false); renderWorkspace()
                 }, toggle = { book.expanded = !book.expanded; persistWorkspacePreferences(saveLibrary = false); renderSections() })
+            bookRow.tag = SectionRowTag(book.id, book.id)
             installNavigationLongPressAndDrag(bookRow, null) { showNotebookMenu(bookRow, book) }
             add(bookRow)
             if (!book.expanded) continue
@@ -4457,10 +4436,11 @@ class MainActivity : Activity() {
                             book.selectPage(folder.id, page.id)
                             persistWorkspacePreferences(saveLibrary = false); renderPages(); workspaceChrome.dismissDrawer()
                         }, toggle = {})
-                    pageRow.tag = PageRowTag(book.id, folder.id, page.id)
+                    val source = PageRowTag(book.id, folder.id, page.id)
+                    pageRow.tag = source
                     pageConflictMark(book.id, page.id)?.let { mark -> pageRow.addView(conflictLetter(this, mark), LinearLayout.LayoutParams(dp(18), MATCH)) }
                     if (page.pdfPage != null) pageRow.addView(TextView(this).apply { text = "PDF"; textSize = 9f; setTextColor(TEXT_SECONDARY) }, LinearLayout.LayoutParams(WRAP, WRAP))
-                    installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(book.id, folder.id, page.id)) { showPageMenu(pageRow, book, folder.id, page) }
+                    installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(source)) { showPageMenu(pageRow, book, folder.id, page) }
                     add(pageRow)
                 }
             }
@@ -4576,10 +4556,11 @@ class MainActivity : Activity() {
                     renderPages()
                 }
             }
-        item.tag = PageRowTag(workspace.id, row.sectionId, page.id)
+        val source = PageRowTag(workspace.id, row.sectionId, page.id)
+        item.tag = source
         installNavigationLongPressAndDrag(
             item,
-            NavigationDragPayload.Page(workspace.id, row.sectionId, page.id),
+            NavigationDragPayload.Page(source),
         ) { showPageMenu(item, workspace, row.sectionId, page) }
         pageList.addView(item, LinearLayout.LayoutParams(MATCH, dp(58)).apply { setMargins(dp(6), dp(1), dp(6), dp(1)) })
     }
@@ -4672,77 +4653,46 @@ class MainActivity : Activity() {
             DragEvent.ACTION_DRAG_STARTED -> true
             DragEvent.ACTION_DRAG_LOCATION -> {
                 autoScrollNavigationList(sectionList, event.y)
-                navigationDropTarget = findNavigationDropTarget(sectionList, event.y) { it is SectionRowTag && it.notebookId == payload.notebookId }
                 true
             }
             DragEvent.ACTION_DROP -> {
-                val target = navigationDropTarget?.tag as? SectionRowTag
-                val notebook = notebookLibrary.notebooks.firstOrNull { it.id == payload.notebookId }
-                val moved =
-                    target != null && target.notebookId == payload.notebookId &&
-                        notebook?.moveSectionAdjacent(payload.sectionId, target.sectionId, navigationDropTarget?.after == true) == true
-                navigationDropTarget = null
-                if (moved) {
-                    persistWorkspacePreferences()
-                    renderWorkspace()
+                val hit = findNavigationDropTarget(sectionList, event) ?: return false
+                val target = hit.row as? SectionRowTag ?: return false
+                if (target.notebookId != payload.notebookId || target.sectionId == target.notebookId ||
+                    target.sectionId == payload.sectionId) return false
+                runFolderMutation(payload.notebookId) { notebook ->
+                    notebook.moveSectionAdjacent(payload.sectionId, target.sectionId, hit.after)
                 }
-                moved
-            }
-            DragEvent.ACTION_DRAG_ENDED -> {
-                navigationDropTarget = null
-                true
             }
             else -> true
         }
     }
 
-    private fun handlePageListDrag(event: DragEvent): Boolean {
-        val payload = event.localState as? NavigationDragPayload.Page ?: return false
+    private fun handlePageListDrag(container: LinearLayout, event: DragEvent): Boolean {
+        val source = (event.localState as? NavigationDragPayload.Page)?.source ?: return false
         return when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> payload.notebookId == workspace.id
+            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.notebooks
+                .firstOrNull { it.id == source.notebookId }?.page(source.sectionId, source.pageId) != null
             DragEvent.ACTION_DRAG_LOCATION -> {
-                autoScrollNavigationList(sectionList, event.y)
-                navigationDropTarget = findNavigationDropTarget(sectionList, event.y) { it is PageRowTag && it.notebookId == payload.notebookId }
+                autoScrollNavigationList(container, event.y)
                 true
             }
             DragEvent.ACTION_DROP -> {
-                val target = navigationDropTarget?.tag as? PageRowTag
-                val notebook = notebookLibrary.notebooks.firstOrNull { it.id == payload.notebookId }
-                val moved =
-                    target != null && target.notebookId == payload.notebookId &&
-                        notebook?.movePageAdjacent(
-                            payload.sectionId,
-                            payload.pageId,
-                            target.sectionId,
-                            target.pageId,
-                            navigationDropTarget?.after == true,
-                        ) == true
-                navigationDropTarget = null
-                if (moved) {
-                    persistWorkspacePreferences()
-                    renderWorkspace()
-                }
-                moved
-            }
-            DragEvent.ACTION_DRAG_ENDED -> {
-                navigationDropTarget = null
-                true
+                val destination = findNavigationDropTarget(container, event)?.pageDestination(source) ?: return false
+                runFolderMutation(source.notebookId) { notebook -> destination.move(notebook, source) }
             }
             else -> true
         }
     }
 
-    private fun findNavigationDropTarget(
-        container: LinearLayout,
-        y: Float,
-        accepts: (Any) -> Boolean,
-    ): NavigationDropTarget? {
-        val candidates =
-            (0 until container.childCount)
-                .map(container::getChildAt)
-                .filter { child -> child.tag?.let(accepts) == true }
-        val closest = candidates.minByOrNull { child -> kotlin.math.abs(y - (child.top + child.bottom) / 2f) } ?: return null
-        return NavigationDropTarget(closest.tag, y >= (closest.top + closest.bottom) / 2f)
+    private fun findNavigationDropTarget(container: LinearLayout, event: DragEvent): NavigationDropTarget? {
+        for (index in 0 until container.childCount) {
+            val child = container.getChildAt(index)
+            val row = child.tag as? NavigationRowTag ?: continue
+            if (child.visibility != View.VISIBLE) continue
+            NavigationDropTarget.hit(row, event.x, event.y, child.left, child.top, child.right, child.bottom)?.let { return it }
+        }
+        return null
     }
 
     private fun autoScrollNavigationList(container: LinearLayout, y: Float) {
@@ -4761,15 +4711,17 @@ class MainActivity : Activity() {
             listOf(
                 MojianCommandMenu.Item("重命名", "pen", action = {
                     showRenameDialog("重命名文件夹", notebook.title) { title ->
-                        if (notebookLibrary.renameNotebook(notebook.id, title)) finishNavigationMutation()
+                        runDirectoryMutation { notebookLibrary.renameNotebook(notebook.id, title) }
                     }
                 }),
                 MojianCommandMenu.Item("删除", "delete_dismiss", destructive = true, action = { confirmDeleteNotebook(notebook) }),
                 MojianCommandMenu.Item("新建子文件夹", "add", dividerBefore = true, action = {
-                    notebookLibrary.selectNotebook(notebook.id)
-                    notebook.focusNotebook()
-                    notebook.addSectionAtFocus()
-                    finishNavigationMutation()
+                    runFolderMutation(notebook.id) { live ->
+                        notebookLibrary.selectNotebook(live.id)
+                        live.focusNotebook()
+                        live.addSectionAtFocus()
+                        true
+                    }
                 }),
             ),
             widthDp = 244,
@@ -4801,7 +4753,6 @@ class MainActivity : Activity() {
                 }
                 splitViewState.replaceNotebookLocations(notebook.id, notebookLibrary.captureLocation())
                 }
-                finishNavigationMutation()
                 }
             }
             .setNegativeButton("取消", null)
@@ -4815,9 +4766,9 @@ class MainActivity : Activity() {
             anchor,
             listOf(
                 MojianCommandMenu.Item(labels[0], "pen", action = {
-                showRenameDialog("重命名文件夹", section.title) { title ->
-                    if (notebook.renameSection(section.id, title)) finishNavigationMutation()
-                }
+                    showRenameDialog("重命名文件夹", section.title) { title ->
+                        runFolderMutation(notebook.id) { it.renameSection(section.id, title) }
+                    }
                 }),
                 MojianCommandMenu.Item(labels[1], "document_pdf", action = { startSectionExport(notebook, section) }),
                 MojianCommandMenu.Item(labels[2], "delete_dismiss", destructive = true, action = { confirmDeleteSection(notebook, section) }),
@@ -4825,9 +4776,12 @@ class MainActivity : Activity() {
                 MojianCommandMenu.Item(labels[4], "split_view", action = { showSectionMergeDialog(notebook, section) }),
                 MojianCommandMenu.Item(labels[5], "link", dividerBefore = true, action = { copyNavigationLink("文件夹链接", sectionLink(notebook.id, section.id)) }),
                 MojianCommandMenu.Item(labels[6], "add", dividerBefore = true, action = {
-                    notebookLibrary.selectNotebook(notebook.id)
-                    notebook.addSection(section.id)
-                    finishNavigationMutation()
+                    runFolderMutation(notebook.id) { live ->
+                        if (live.section(section.id) == null) return@runFolderMutation false
+                        notebookLibrary.selectNotebook(live.id)
+                        live.addSection(section.id)
+                        true
+                    }
                 }),
             ),
             widthDp = 244,
@@ -4841,9 +4795,9 @@ class MainActivity : Activity() {
             anchor,
             listOf(
                 MojianCommandMenu.Item(labels[0], "pen", action = {
-                showRenameDialog("重命名页面", page.title) { title ->
-                    if (notebook.renamePage(sectionId, page.id, title)) finishNavigationMutation()
-                }
+                    showRenameDialog("重命名页面", page.title) { title ->
+                        renameNavigationPage(notebook.id, sectionId, page.id, title)
+                    }
                 }),
                 MojianCommandMenu.Item(labels[1], "delete_dismiss", destructive = true, action = { confirmDeletePage(notebook, sectionId, page) }),
                 MojianCommandMenu.Item(labels[2], "cut", dividerBefore = true, action = {
@@ -4906,7 +4860,6 @@ class MainActivity : Activity() {
                 if (notebookLibrary.activeNotebookId == notebook.id && workspace.focusedSectionId == null && workspace.sections.isNotEmpty()) {
                     workspace.selectSection(workspace.sections.first().id)
                 }
-                finishNavigationMutation()
                 }
             }
             .setNegativeButton("取消", null)
@@ -4925,7 +4878,6 @@ class MainActivity : Activity() {
                     if (pageNavigationClipboard?.pageId == page.id && pageNavigationClipboard?.notebookId == notebook.id) {
                         pageNavigationClipboard = null
                     }
-                    finishNavigationMutation()
                 }
                 }
             }
@@ -4947,14 +4899,14 @@ class MainActivity : Activity() {
             .setTitle("移动或复制“${section.title}”")
             .setSingleChoiceItems(candidates.map { it.first }.toTypedArray(), selectedIndex) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
-                if (notebook.moveSectionToParent(section.id, candidates[selectedIndex].second)) finishNavigationMutation()
+                val targetId = candidates[selectedIndex].second
+                runFolderMutation(notebook.id) { it.moveSectionToParent(section.id, targetId) }
             }
             .setNeutralButton("复制") { _, _ ->
                 runNavigationMutation {
                 val copied = notebook.copySectionToParent(section.id, candidates[selectedIndex].second)
                 if (copied != null) {
                     copied.pages.forEach { copyPageRuntimeAndData(notebook.id, it.source, notebook.id, it.copy) }
-                    finishNavigationMutation()
                 }
                 }
             }
@@ -4978,7 +4930,7 @@ class MainActivity : Activity() {
                     .setTitle("合并文件夹？")
                     .setMessage("“${section.title}”中的页面和子文件夹将移入“${target.title}”，原文件夹会被删除。")
                     .setPositiveButton("合并") { _, _ ->
-                        if (notebook.mergeSectionInto(section.id, target.id)) finishNavigationMutation()
+                        runFolderMutation(notebook.id) { it.mergeSectionInto(section.id, target.id) }
                     }
                     .setNegativeButton("取消", null)
                     .show()
@@ -4998,14 +4950,14 @@ class MainActivity : Activity() {
                 selectedIndex,
             ) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
-                if (notebook.movePage(sourceSectionId, page.id, candidates[selectedIndex].id)) finishNavigationMutation()
+                val targetId = candidates[selectedIndex].id
+                runFolderMutation(notebook.id) { it.movePage(sourceSectionId, page.id, targetId) }
             }
             .setNeutralButton("复制") { _, _ ->
                 runNavigationMutation {
                 val copied = notebook.copyPage(sourceSectionId, page.id, candidates[selectedIndex].id)
                 if (copied != null) {
                     copyPageRuntimeAndData(notebook.id, copied.source, notebook.id, copied.copy)
-                    finishNavigationMutation()
                 }
                 }
             }
@@ -5028,7 +4980,6 @@ class MainActivity : Activity() {
         if (clipboard is PageNavigationClipboard.Cut && sourceNotebook === targetNotebook) {
             if (targetNotebook.movePage(clipboard.sectionId, clipboard.pageId, targetSectionId, targetIndex)) {
                 pageNavigationClipboard = null
-                finishNavigationMutation()
             }
             return
         }
@@ -5041,7 +4992,6 @@ class MainActivity : Activity() {
             pageNavigationClipboard = null
         }
         notebookLibrary.selectNotebook(targetNotebook.id)
-        finishNavigationMutation()
     }
 
     private fun copyPageRuntimeAndData(
@@ -5107,6 +5057,7 @@ class MainActivity : Activity() {
         }
 
     private var navigationMutation: NavigationMutation? = null
+    private var directorySavePending = false
 
     private var pageCreationPending = false
 
@@ -5142,8 +5093,65 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renameNavigationPage(notebookId: String, sectionId: String, pageId: String, title: String) {
+        runFolderMutation(notebookId) { it.renamePage(sectionId, pageId, title) }
+    }
+
+    private fun runFolderMutation(notebookId: String, action: (NotebookWorkspace) -> Boolean): Boolean =
+        runDirectoryMutation {
+            val notebook = notebookLibrary.notebooks.firstOrNull { it.id == notebookId } ?: return@runDirectoryMutation false
+            action(notebook)
+        }
+
+    private fun runDirectoryMutation(action: () -> Boolean): Boolean {
+        if (directorySavePending) {
+            Toast.makeText(this, "正在保存页面，请稍后重试", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (!workspaceLoaded || pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) return false
+        textInputLayer.endEditing()
+        if (!persistGeneratedShapes(flush = false)) return false
+        if (pageWrites.isIdle && !pageWrites.hasFailures) return commitNavigationMutation(action)
+
+        val library = notebookLibrary
+        val repository = pageContentRepository
+        val location = library.captureLocation()
+        val boundKey = boundPageKey
+        val revision = sceneContentRevision
+        directorySavePending = true
+        ioExecutor.execute {
+            val saved = runCatching { pageWrites.flush() }
+            mainHandler.post {
+                directorySavePending = false
+                if (isFinishing || isDestroyed || !workspaceLoaded || repository !== pageContentRepository) return@post
+                if (saved.isFailure) {
+                    Toast.makeText(this, "页面未保存，文件夹操作未完成：${saved.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                // New edits and selection changes remain available while the last snapshot writes.
+                // An older command must not use its completed write to bypass a newer dirty page.
+                if (library !== notebookLibrary || location != library.captureLocation() || boundKey != boundPageKey ||
+                    revision != sceneContentRevision || contentDirty || !pageWrites.isIdle ||
+                    pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) {
+                    Toast.makeText(this, "页面状态已变化，请重试文件夹操作", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                commitNavigationMutation(action)
+            }
+        }
+        return true
+    }
+
     private fun runNavigationMutation(action: () -> Unit): Boolean {
+        if (directorySavePending) {
+            Toast.makeText(this, "正在保存页面，请稍后重试", Toast.LENGTH_SHORT).show()
+            return false
+        }
         if (!saveBoundPageSession()) return false
+        return commitNavigationMutation { action(); true }
+    }
+
+    private fun commitNavigationMutation(action: () -> Boolean): Boolean {
         var success = false
         LocalMutationEpoch.forWorkspace(pageContentRepository.root).begin().use {
             val before = notebookLibrary.toJsonString()
@@ -5152,7 +5160,7 @@ class MainActivity : Activity() {
             navigationMutation = mutation
             var published = false
             try {
-                action()
+                if (!action()) return false
                 mutation.commit {
                     if (pageContentRepository.isShared) pageContentRepository.saveLibrary(notebookLibrary)
                     else check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
@@ -5169,21 +5177,15 @@ class MainActivity : Activity() {
             } finally {
                 navigationMutation = null
             }
-            persistWorkspacePreferences(saveLibrary = false)
-            persistPageViewSettings()
-            clearContentSelection()
-            renderWorkspace()
+            if (success) {
+                persistWorkspacePreferences(saveLibrary = false)
+                persistPageViewSettings(saveLibrary = false)
+                clearContentSelection()
+            }
+            renderPages()
         }
         if (success) nativeSyncController.localSaved()
         return success
-    }
-
-    private fun finishNavigationMutation() {
-        if (navigationMutation != null) return
-        persistWorkspacePreferences()
-        persistPageViewSettings()
-        clearContentSelection()
-        renderWorkspace()
     }
 
     private fun copyNavigationLink(label: String, value: String) {
@@ -7351,15 +7353,10 @@ class MainActivity : Activity() {
             anchor,
             listOf(
                 MojianCommandMenu.Item("新建根文件夹", "notebook", action = {
-                notebookLibrary.addNotebook()
-                clearContentSelection()
-                persistWorkspacePreferences()
-                renderWorkspace()
+                    runDirectoryMutation { notebookLibrary.addNotebook(); true }
                 }),
                 MojianCommandMenu.Item("新建子文件夹", "add", action = {
-                workspace.addSectionAtFocus()
-                persistWorkspacePreferences()
-                renderWorkspace()
+                    runFolderMutation(workspace.id) { it.addSectionAtFocus(); true }
                 }),
             ),
             widthDp = 224,

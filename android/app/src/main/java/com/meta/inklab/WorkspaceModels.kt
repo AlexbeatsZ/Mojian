@@ -485,10 +485,10 @@ class NotebookWorkspace(
         targetSectionId: String,
         index: Int = Int.MAX_VALUE,
     ): Boolean {
-        val source = findSection(sourceSectionId) ?: return false
-        val target = findSection(targetSectionId) ?: return false
+        val source = (if (sourceSectionId == id) rootPagesSection() else findSection(sourceSectionId)) ?: return false
         val sourceIndex = source.pages.indexOfFirst { it.id == pageId }
         if (sourceIndex < 0) return false
+        val target = findSection(targetSectionId) ?: return false
         val page = source.pages.removeAt(sourceIndex)
         val adjustedIndex = if (source === target && sourceIndex < index) index - 1 else index
         target.pages.add(adjustedIndex.coerceIn(0, target.pages.size), page)
@@ -506,7 +506,7 @@ class NotebookWorkspace(
         targetPageId: String,
         after: Boolean,
     ): Boolean {
-        val target = findSection(targetSectionId) ?: return false
+        val target = (if (targetSectionId == id) rootPagesSection() else findSection(targetSectionId)) ?: return false
         val targetIndex = target.pages.indexOfFirst { it.id == targetPageId }
         if (targetIndex < 0) return false
         return movePage(sourceSectionId, pageId, targetSectionId, targetIndex + if (after) 1 else 0)

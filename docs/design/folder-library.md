@@ -124,3 +124,7 @@ Clicking the visible page title opens a single-line native text field at the tit
 leaving the field commits through the same page rename/folder store path as navigation rename; blank input retains
 the previous title. Windows Escape cancels. The file name remains the sole canonical title, assets keep page IDs,
 and conflict-review pages cannot rename. The editor is display-only chrome and does not add a second text object.
+
+Windows page and folder renames save pending content from both open panes against their existing paths,
+including edits whose debounce has not yet submitted a snapshot. The store commits a candidate library
+before updating the live titles. Both canvases keep their bound documents, history and viewport.

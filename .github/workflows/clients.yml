@@ -22,7 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: dotnet test mojian/Notein-win.slnx -c Release --filter "FullyQualifiedName~ArchitectureRepairTests|FullyQualifiedName~SharedWorkspaceTests|FullyQualifiedName~PageSaveQueueTests|FullyQualifiedName~WorkspaceStoreTests|FullyQualifiedName~FountainV2Tests"
+      - run: >-
+          dotnet test mojian/Notein-win.slnx -c Release
+          --filter "FullyQualifiedName~ArchitectureRepairTests|FullyQualifiedName~SharedWorkspaceTests|FullyQualifiedName~PageSaveQueueTests|FullyQualifiedName~WorkspaceStoreTests|FullyQualifiedName~FountainV2Tests|FullyQualifiedName~NavigationRenameTests|FullyQualifiedName~WorkspaceFolderMutationTests|FullyQualifiedName~MojianLinkTests|FullyQualifiedName~FolderLibraryTests"
       - run: npm ci
         working-directory: sync-server
       - run: npm run test:integration

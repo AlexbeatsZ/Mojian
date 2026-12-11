@@ -20,6 +20,12 @@ bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The
 manual ordering, context menus and save/loading/conflict barriers remain the owners of all file
 operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
 
+Android tree drops use the row under the pointer at release. A page drops into a folder row
+(including an empty folder or its owning top folder), or before/after a page by row half. Drops on
+the source page, outside a row, or in a different top folder have no effect. The source folder
+does not have to be active. Folder drags retain adjacent placement above or below a child folder
+within their own top folder. Windows file-tree moves remain context-menu commands.
+
 Normal chrome retains the 34/50 px/dp category row/ribbon. Full-page hides those two rows and keeps
 the compact Notes/Settings rail plus content-sized floating tools; Notes restores its temporary
 tree. The duplicate upper-left file action and canvas Search action are removed; the upper-right
