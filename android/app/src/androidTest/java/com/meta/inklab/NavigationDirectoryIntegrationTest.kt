@@ -78,28 +78,12 @@ class NavigationDirectoryIntegrationTest {
 
     @Test
     fun pendingDirectoryOperationYieldsToNewerCanvasEdits() = withLibrary { scenario, root ->
-        lateinit var repository: PageContentRepository
-        scenario.onActivity { repository = field(it, "pageContentRepository") as PageContentRepository }
-        val holding = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val guard = thread(name = "navigation-page-write-test") {
-            synchronized(repository) {
-                holding.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-        }
-        try {
-            assertTrue(holding.await(5, TimeUnit.SECONDS))
-            scenario.onActivity { activity ->
-                val text = field(activity, "textInputLayer") as CanvasTextInputLayer
-                text.appendEditors(listOf(snapshot("First edit")))
-                assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Cancelled") })
-                assertEquals(true, field(activity, "directorySavePending"))
-                text.appendEditors(listOf(snapshot("Newer edit")))
-            }
-        } finally {
-            release.countDown()
-            guard.join()
+        withBlockedPageWrite(scenario) { activity ->
+            val text = field(activity, "textInputLayer") as CanvasTextInputLayer
+            text.appendEditors(listOf(snapshot("First edit")))
+            assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Cancelled") })
+            assertEquals(true, field(activity, "directorySavePending"))
+            text.appendEditors(listOf(snapshot("Newer edit")))
         }
         waitUntil(scenario) { field(it, "directorySavePending") == false }
         scenario.onActivity { activity ->
@@ -112,6 +96,70 @@ class NavigationDirectoryIntegrationTest {
         }
         waitUntil(scenario) { field(it, "directorySavePending") == false }
         assertTrue(File(root, "Book/Source/Retry.mojian").readText().contains("Newer edit"))
+    }
+
+    @Test
+    fun refreshingTheTextPreviewDoesNotCancelAPendingRename() = withLibrary { scenario, root ->
+        withBlockedPageWrite(scenario) { activity ->
+            val text = field(activity, "textInputLayer") as CanvasTextInputLayer
+            text.appendEditors(listOf(snapshot("Current text")))
+            assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Renamed") })
+            assertEquals(true, field(activity, "directorySavePending"))
+            val revision = field(activity, "sceneContentRevision") as Long
+            text.onPreviewChanged?.invoke()
+            assertEquals(revision + 1, field(activity, "sceneContentRevision"))
+        }
+        waitUntil(scenario) { field(it, "directorySavePending") == false }
+        assertTrue(File(root, "Book/Source/Renamed.mojian").readText().contains("Current text"))
+    }
+
+    @Test
+    fun pendingStructureRecoveryLocksPageMetadataWritesAndKeepsStagedPdf() = withLibrary { scenario, root ->
+        scenario.onActivity { activity ->
+            val repository = field(activity, "pageContentRepository") as PageContentRepository
+            val stagedPage = repository.folder.pendingFile("pdf-page-test").apply { parentFile!!.mkdirs(); writeText("{}") }
+            val stagedAsset = File(repository.assetDirectory(BOOK, "pdf-page-test"), "source.pdf").apply { writeText("staged") }
+            File(root, ".mojian/structure-transaction/pending").mkdirs()
+
+            call(activity, "persistPageViewSettings", arrayOf(Boolean::class.javaPrimitiveType!!), true)
+            assertEquals(false, field(activity, "workspaceLoaded"))
+            assertEquals(null, field(activity, "boundPageKey"))
+            val attemptedCleanup = runCatching { repository.deletePageData(BOOK, "pdf-page-test") }
+            assertTrue(attemptedCleanup.isFailure)
+            assertTrue(stagedPage.isFile)
+            assertEquals("staged", stagedAsset.readText())
+        }
+    }
+
+    @Test
+    fun backgroundRefreshLocksEditorWhenTheStructureJournalIsPending() = withLibrary { scenario, root ->
+        scenario.onActivity { activity ->
+            File(root, ".mojian/structure-transaction/pending").mkdirs()
+            val boolean = Boolean::class.javaPrimitiveType!!
+            call(activity, "refreshSharedWorkspace", arrayOf(boolean, boolean), false, false)
+            assertEquals(false, field(activity, "workspaceLoaded"))
+            assertEquals(null, field(activity, "boundPageKey"))
+        }
+    }
+
+    private fun withBlockedPageWrite(scenario: ActivityScenario<MainActivity>, action: (MainActivity) -> Unit) {
+        lateinit var repository: PageContentRepository
+        scenario.onActivity { repository = field(it, "pageContentRepository") as PageContentRepository }
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val guard = thread(name = "navigation-page-write-test") {
+            synchronized(repository) {
+                holding.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+        }
+        try {
+            assertTrue(holding.await(5, TimeUnit.SECONDS))
+            scenario.onActivity { action(it) }
+        } finally {
+            release.countDown()
+            guard.join()
+        }
     }
 
     private fun withLibrary(action: (ActivityScenario<MainActivity>, File) -> Unit) {
@@ -149,6 +197,13 @@ class NavigationDirectoryIntegrationTest {
     private fun snapshot(text: String) = CanvasTextSnapshot(text, 120f, 160f, 240, 80, 1f, 0f, 1f)
 
     private fun dragTreeRow(scenario: ActivityScenario<MainActivity>, source: String, target: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.waitForIdle(50L, 5000L)
+        waitUntil(scenario) { activity ->
+            val list = field(activity, "sectionList") as LinearLayout
+            activity.hasWindowFocus() && list.isShown && !list.isLayoutRequested &&
+                list.children.count { it.contentDescription in listOf(source, target) && it.isLaidOut && it.width > 0 && it.height > 0 } == 2
+        }
         lateinit var from: Pair<Float, Float>
         lateinit var to: Pair<Float, Float>
         scenario.onActivity { activity ->
@@ -162,7 +217,6 @@ class NavigationDirectoryIntegrationTest {
             from = center(source)
             to = center(target)
         }
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val started = SystemClock.uptimeMillis()
         fun inject(action: Int, x: Float, y: Float) {
             val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, x, y, 0)
@@ -174,6 +228,7 @@ class NavigationDirectoryIntegrationTest {
         inject(MotionEvent.ACTION_MOVE, from.first + 32f, from.second)
         Thread.sleep(100)
         inject(MotionEvent.ACTION_MOVE, to.first, to.second)
+        Thread.sleep(100)
         inject(MotionEvent.ACTION_UP, to.first, to.second)
     }
 

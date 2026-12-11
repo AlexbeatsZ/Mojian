@@ -56,6 +56,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     }
 
     fun saveLibrary(library: NotebookLibrary): Boolean {
+        FolderMutationJournal.requireReady(root)
         val source = librarySource ?: return false
         val next = SharedWorkspaceCodec.encodeLibrary(library, source)
         if (shared(next) == shared(source)) return false
@@ -389,6 +390,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     @Synchronized
     fun deletePageData(notebookId: String, pageId: String) {
         localMutations.begin().use {
+            FolderMutationJournal.requireReady(root)
             check(!isShared || !libraryChanged()) { "笔记库已更新，删除清理待重新加载后重试" }
             if (folder.pagePath(pageId) != null) return
             if (librarySource?.let { source -> SharedWorkspaceCodec.decodeLibrary(source).notebooks.flatMap { it.allSections() }

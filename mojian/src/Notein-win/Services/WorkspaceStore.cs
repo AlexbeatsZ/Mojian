@@ -132,10 +132,15 @@ public sealed class WorkspaceStore
         "Mojian",
         "Workspace");
 
-    public WorkspaceStore(string? rootDirectory = null)
+    private readonly Action? _beforeStructureSignature;
+
+    public WorkspaceStore(string? rootDirectory = null) : this(rootDirectory, beforeStructureSignature: null) { }
+
+    internal WorkspaceStore(string? rootDirectory, Action? beforeStructureSignature)
     {
         RootDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(rootDirectory) ? DefaultRoot : rootDirectory);
         _sync = WorkspaceFileGate.ForRoot(RootDirectory);
+        _beforeStructureSignature = beforeStructureSignature;
         Directory.CreateDirectory(RootDirectory);
     }
 
@@ -504,9 +509,8 @@ public sealed class WorkspaceStore
         if (snapshot != _snapshot && _structure != null && _structure != StructureSignature())
             throw new IOException("笔记库已在另一台设备更新，已阻止覆盖。请等待同步完成并重新加载笔记库。");
         if (snapshot == _snapshot) { WriteNavigation(library); return false; }
-        Apply(library);
+        _structure = Apply(library);
         _snapshot = snapshot;
-        _structure = StructureSignature();
         try { WriteNavigation(library); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { System.Diagnostics.Trace.TraceWarning($"笔记目录已保存，本机导航未保存：{error.Message}"); }
@@ -550,6 +554,7 @@ public sealed class WorkspaceStore
     /// </summary>
     private string StructureSignature()
     {
+        _beforeStructureSignature?.Invoke();
         var builder = new StringBuilder();
         void Walk(string directory, string relative)
         {
@@ -570,7 +575,7 @@ public sealed class WorkspaceStore
 
     private sealed record Placement(string Id, string Title, bool IsPage, string? Parent, string? Owner, object Item);
 
-    private void Apply(NotebookLibrary library)
+    private string Apply(NotebookLibrary library)
     {
         var placements = new List<Placement>();
         foreach (var notebook in library.Notebooks)
@@ -639,7 +644,7 @@ public sealed class WorkspaceStore
         _index = before.CopyForMutation();
         try
         {
-            transaction.Run(() =>
+            return transaction.Run(() =>
             {
                 var assetOwners = placements.Select(item => (item.Item as NotePage)?.AdditionalData?.GetValueOrDefault("pdfPage"))
                     .Where(value => value?.ValueKind == JsonValueKind.Object && value.Value.TryGetProperty("sourceOwnerPageId", out var owner) && owner.ValueKind == JsonValueKind.String)
@@ -711,7 +716,7 @@ public sealed class WorkspaceStore
                     _index.Keys[item.Id] = keys[item.Id];
                 }
                 transaction.ArchiveUnmanagedContents(removedFolders);
-
+                return StructureSignature();
             });
         }
         catch

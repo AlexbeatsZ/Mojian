@@ -35,7 +35,8 @@ class PdfPageImporter(private val repository: PageContentRepository, private val
             repository.save(note.document)
             return PdfPageImportResult(note.page, sheets.size)
         } catch (error: Throwable) {
-            repository.deletePageData(notebookId, pageId)
+            if (!FolderMutationJournal.recoveryRequired(repository.root))
+                runCatching { repository.deletePageData(notebookId, pageId) }.onFailure { error.addSuppressed(it) }
             throw error
         }
     }

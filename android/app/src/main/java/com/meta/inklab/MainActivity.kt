@@ -528,6 +528,7 @@ class MainActivity : Activity() {
 
     private var contentDirty = false
     private var sceneContentRevision = 0L
+    private var pageEditRevision = 0L
     private var workspaceLoaded = false
     private val pageWrites = PageWriteQueue()
     private var contentDirtySince = 0L
@@ -540,7 +541,7 @@ class MainActivity : Activity() {
     private val syncRefresh = object : Runnable {
         override fun run() {
             if (workspaceLoaded && !contentDirty && currentFocus !is EditText) refreshSharedWorkspace()
-            mainHandler.postDelayed(this,3000)
+            if (workspaceLoaded) mainHandler.postDelayed(this,3000)
         }
     }
 
@@ -645,7 +646,7 @@ class MainActivity : Activity() {
         start()
     }
 
-    private fun showWorkspaceLoadFailure(error: Exception) {
+    private fun showWorkspaceLoadFailure(error: Throwable) {
         setContentView(LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(30),dp(24),dp(24));setBackgroundColor(NAV_BACKGROUND)
             addView(TextView(this@MainActivity).apply { text="笔记库暂时无法读取\n${error.message}\n恢复完成前不会打开笔记。原生同步接收日志会在重新加载时离线恢复；共享文件夹请确认传输完整。";setTextColor(TEXT_PRIMARY) })
@@ -660,6 +661,7 @@ class MainActivity : Activity() {
         if (pageLoads.isLoading || (::paperContainer.isInitialized && paperContainer.hasActivePointerSequence) ||
             pressurePointerId != null || shapePointerId != null || insertSpaceActive || pageNavigationBlocksSecondary()) return
         try {
+            FolderMutationJournal.requireReady(pageContentRepository.root)
             val key=boundPageKey
             val changed=force || pageContentRepository.libraryChanged() || (key!=null && pageContentRepository.pageChanged(key.notebookId,key.pageId))
             if(!changed) return
@@ -677,7 +679,8 @@ class MainActivity : Activity() {
         } catch(error: Exception) {
             android.util.Log.e("MojianSync","Unable to reload shared notes",error)
             if (failOnError) throw error
-            if(force) Toast.makeText(this,error.message,Toast.LENGTH_LONG).show()
+            if (!lockWorkspaceForStructureRecovery(error) && force)
+                Toast.makeText(this,error.message,Toast.LENGTH_LONG).show()
         }
     }
 
@@ -791,6 +794,7 @@ class MainActivity : Activity() {
     private fun markPageContentChanged() {
         sceneContentRevision++
         if(restoringPageInk || boundPageKey==null) return
+        pageEditRevision++
         val now = android.os.SystemClock.uptimeMillis()
         if (!contentDirty) contentDirtySince = now
         contentDirty=true
@@ -823,7 +827,7 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun lockWorkspaceForRecovery(error: Exception) {
+    private fun lockWorkspaceForRecovery(error: Throwable) {
         workspaceLoaded = false
         nativeSyncController.pause()
         mainHandler.removeCallbacks(syncRefresh)
@@ -834,9 +838,10 @@ class MainActivity : Activity() {
         showWorkspaceLoadFailure(error)
     }
 
-    private fun lockWorkspaceForStructureRecovery(error: Exception): Boolean {
-        if (!FolderMutationJournal.recoveryRequired(pageContentRepository.root)) return false
-        lockWorkspaceForRecovery(error)
+    private fun lockWorkspaceForStructureRecovery(error: Throwable, repository: PageContentRepository = pageContentRepository): Boolean {
+        if (!FolderMutationJournal.recoveryRequired(repository.root)) return false
+        if (repository === pageContentRepository && workspaceLoaded && !isDestroyed && !isFinishing)
+            lockWorkspaceForRecovery(error)
         return true
     }
 
@@ -2831,9 +2836,13 @@ class MainActivity : Activity() {
     }
 
     private fun persistPageViewSettings(saveLibrary: Boolean = true) {
-        if(saveLibrary && ::pageContentRepository.isInitialized && pageContentRepository.isShared) {
-            runCatching { if (pageContentRepository.saveLibrary(notebookLibrary)) nativeSyncController.localSaved() }
-                .onFailure { Toast.makeText(this,it.message,Toast.LENGTH_LONG).show() }
+        if (saveLibrary && ::pageContentRepository.isInitialized && pageContentRepository.isShared) {
+            try {
+                if (pageContentRepository.saveLibrary(notebookLibrary)) nativeSyncController.localSaved()
+            } catch (error: Exception) {
+                if (lockWorkspaceForStructureRecovery(error)) return
+                Toast.makeText(this, error.message, Toast.LENGTH_LONG).show()
+            }
         }
         val root = JSONObject()
         for (notebook in notebookLibrary.notebooks) {
@@ -5125,7 +5134,7 @@ class MainActivity : Activity() {
         val repository = pageContentRepository
         val location = library.captureLocation()
         val boundKey = boundPageKey
-        val revision = sceneContentRevision
+        val revision = pageEditRevision
         directorySavePending = true
         ioExecutor.execute {
             val saved = runCatching { pageWrites.flush() }
@@ -5139,7 +5148,7 @@ class MainActivity : Activity() {
                 // New edits and selection changes remain available while the last snapshot writes.
                 // An older command must not use its completed write to bypass a newer dirty page.
                 if (library !== notebookLibrary || location != library.captureLocation() || boundKey != boundPageKey ||
-                    revision != sceneContentRevision || contentDirty || !pageWrites.isIdle ||
+                    revision != pageEditRevision || contentDirty || !pageWrites.isIdle ||
                     pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) {
                     Toast.makeText(this, "页面状态已变化，请重试文件夹操作", Toast.LENGTH_SHORT).show()
                     return@post
@@ -7095,8 +7104,9 @@ class MainActivity : Activity() {
         ensureA4Capacity(page)
         ensureBoundlessCapacity(page)
         persistPageViewSettings()
+        if (!workspaceLoaded) return
         applySelectedPageAppearance()
-        persistWorkspacePreferences()
+        persistWorkspacePreferences(saveLibrary = false)
     }
 
     private fun ensureA4Capacity(page: NotePage? = workspace.selectedPage()): Boolean {
@@ -8108,19 +8118,27 @@ class MainActivity : Activity() {
                                     val location = workspace.captureLocation()
                                     target.splitSide?.takeIf { splitViewState.enabled }?.let { side -> splitViewState.setLocation(side, location) }
                                     persistWorkspacePreferences(saveLibrary = false)
-                                    persistPageViewSettings()
+                                    persistPageViewSettings(saveLibrary = false)
                                     renderWorkspace()
                                     nativeSyncController.localSaved()
                                     Toast.makeText(this, "已导入 PDF（${result.sourcePageCount} 页）", Toast.LENGTH_LONG).show()
                                 } catch (error: Exception) {
-                                    if (!published) runCatching { repository.deletePageData(target.notebookId, result.page.id) }
-                                        .onFailure { error.addSuppressed(it) }
-                                    reportBackgroundFailure("PDF 导入失败", error)
+                                    if (!lockWorkspaceForStructureRecovery(error, repository)) {
+                                        if (!published) runCatching { repository.deletePageData(target.notebookId, result.page.id) }
+                                            .onFailure { error.addSuppressed(it) }
+                                        reportBackgroundFailure("PDF 导入失败", error)
+                                    }
                                 }
                             }
                         }
                     }
-                    .onFailure { mutation.close(); reportBackgroundFailure("PDF 导入失败", it) }
+                    .onFailure { error ->
+                        mutation.close()
+                        runOnUiThread {
+                            if (!lockWorkspaceForStructureRecovery(error, repository))
+                                reportBackgroundFailure("PDF 导入失败", error)
+                        }
+                    }
             }
         } catch (error: Exception) {
             mutation.close()

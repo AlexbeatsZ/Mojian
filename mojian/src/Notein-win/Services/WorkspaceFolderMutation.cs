@@ -15,15 +15,16 @@ internal sealed class WorkspaceFolderMutation(string root)
     private readonly string _deleted = Path.Combine(root, FolderNames.HiddenRoot, "structure-recovery", $"deletion-{Guid.NewGuid():N}");
     private sealed record Step(string From, string To, string? Created, string? File);
 
-    internal void Run(Action action)
+    internal TResult Run<TResult>(Func<TResult> action)
     {
         RequireReady(root);
         CreateDirectory(Path.GetDirectoryName(_pending)!);
         Directory.CreateDirectory(Checked(root, _pending));
         try
         {
-            action();
+            var result = action();
             Finish(root, _pending);
+            return result;
         }
         catch (Exception error)
         {

@@ -92,6 +92,36 @@ public class WorkspaceFolderMutationTests
     }
 
     [Fact]
+    public void SignatureFailureAfterMovesRollsBackTheSaveAndCanBeRetried()
+    {
+        using var temp = new TemporaryDirectory();
+        var moved = Path.Combine(temp.Path, "Renamed");
+        var failSignature = true;
+        var store = new WorkspaceStore(temp.Path, () =>
+        {
+            if (failSignature && Directory.Exists(moved)) throw new IOException("Cannot enumerate installed folders");
+        });
+        var library = store.LoadLibrary();
+        var original = library.ActiveNotebook.Title;
+        var originalPath = Path.Combine(temp.Path, original);
+        var page = library.ActiveNotebook.Sections[0].Pages[0];
+        var source = store.GetPageDocumentPath(library.ActiveNotebook.Id, page.Id);
+        var content = File.ReadAllBytes(source);
+        library.ActiveNotebook.Title = "Renamed";
+
+        var failure = Assert.Throws<IOException>(() => store.SaveLibrary(library));
+        Assert.Equal("Cannot enumerate installed folders", failure.Message);
+        Assert.False(Directory.Exists(moved));
+        Assert.True(Directory.Exists(originalPath));
+        Assert.Equal(content, File.ReadAllBytes(source));
+        Assert.NotNull(NativeSyncMutationEpoch.ForRoot(temp.Path).Capture());
+
+        failSignature = false;
+        Assert.True(store.SaveLibrary(library));
+        Assert.Equal("Renamed", new WorkspaceStore(temp.Path).LoadLibrary().ActiveNotebook.Title);
+    }
+
+    [Fact]
     public void OccupiedRollbackLocksEditingAndSyncUntilRecoveryAndReload()
     {
         using var temp = new TemporaryDirectory();
