@@ -101,7 +101,8 @@ class EditorExperienceIntegrationTest {
                     (field(activity, "titleEditor") as EditText).setText("模板与缩放")
                     call(activity, "finishTitleEditing")
                     call(activity, "setZoomScale", arrayOf(Float::class.javaPrimitiveType!!), 1f)
-                    val zoom = field(activity, "floatingZoomBar") as android.widget.LinearLayout
+                    val zoom = (field(activity, "floatingZoomBar") as android.widget.HorizontalScrollView)
+                        .getChildAt(0) as android.widget.LinearLayout
                     zoom.getChildAt(2).performClick(); zoom.getChildAt(2).performClick()
                     zoom.getChildAt(3).performClick()
                     assertEquals(true, field(activity, "zoomLocked"))

@@ -24,10 +24,10 @@ the older two-pane workspace specification where explicitly changed below.
   Pages appear directly beneath their containing folder, mixed with nested folders.
   Preserve folder nesting, manual ordering, expansion and the selected page on mode changes.
   The production folder-library v3 owns persistence; this proposal does not migrate data.
-- Editor baseline: 34 px tab row, 50 px regular toolbar, approximately 196 px file sidebar.
+- The accepted preview established a 34 px tab row, 50 px toolbar and approximately 196 px sidebar.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
-- 2026-12-10 continuation: a persistent 32 px/dp Notes/Settings rail owns the tree toggle, including
+- A persistent Notes/Settings rail owns the tree toggle, including
   full-page mode; the file tree follows Shale's overlay form. See the accepted panel contract below.
   The tree has no visible scroll bar; full-page quick tools reuse regular ribbon icons exactly.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
@@ -115,7 +115,7 @@ acceptance of the final conversation embed and the native implementation.
 
 - Implementation starts from `feature/folder-library` including 0.8.2 save fixes, merged into
   the design branch. The earlier unaccepted native experiment was replaced with that baseline.
-- Android uses MDC 1.14.0, native Material Symbols, one 196 dp folder/page tree, 34/50 dp rows,
+- The Android 0.9.0 baseline used MDC 1.14.0, native Material Symbols, one 196 dp folder/page tree, 34/50 dp rows,
   compact overlay navigation and a content-sized full-page toolbar. `LoadingIndicator` replaces
   the delayed thin line, retaining the existing `PageLoadingFeedback` lock/reveal/failure lifecycle.
   The first-receive screen also uses the same component. Animator-scale zero uses Google's
@@ -163,7 +163,7 @@ drill-down with Shale's file-panel form, and asked to reuse existing code wherev
 The native Windows/Android tree and settings implementations are the reuse boundary; Shale's
 React components are a behavioral reference, not a second embedded UI runtime.
 
-- A persistent 32 px/dp rail contains **Notes** and **Settings**, including full-page mode. There is
+- A persistent rail contains **Notes** and **Settings**, including full-page mode. There is
   no Search destination. Clicking Notes while already in Notes toggles the one file tree. Clicking
   Notes from Settings returns to the existing editor without changing its selected page, tab,
   expanded folders or normal/full-page state. Repeated Settings clicks keep the current host.
@@ -182,7 +182,7 @@ React components are a behavioral reference, not a second embedded UI runtime.
   upper-right expand/exit-full-page action and floating-toolbar toggle. Remove the canvas Search
   action. The existing search implementation may remain for compatible commands; do not add a new
   search destination or placeholder feature.
-- Normal editor tabs remain Start/Insert/Draw/View, 34 px/dp with a 50 px/dp toolbar. File operations,
+- Normal editor tabs remain Start/Insert/Draw/View above a 50 DIP/dp toolbar. File operations,
   export, print, sync and options reuse the existing Settings/Backstage destination. Android tab
   selection uses an underline, matching Windows, rather than a navigation pill.
 - Full-page keeps the compact rail and existing content-sized quick toolbar; its temporary file tree
@@ -216,8 +216,8 @@ underline items. The remaining review is historical evidence, not a claim that t
 loading architecture, all dialogs, all colors or all motion.
 
 - Shape/type: corner radii 2/10/13/16 dp mix outside the M3 shape scale; labels use fixed 11 sp/px
-  instead of type-scale roles. [Compact 34/50/196 chrome and 28–34 dp controls below the 48 dp touch
-  target are the user's explicit editor requirement.] [Compact file tree beside the Notes/Settings
+  instead of type-scale roles. The review measured 28–34 dp Android toolbar targets, addressed
+  in 0.9.9. [Compact file tree beside the Notes/Settings
   destination rail and icon-only ribbons without labels.] [Windows indicator is a replay of the official
   reference, not a native component, as accepted.]
 
@@ -252,8 +252,8 @@ device behavior remain unverified. macOS has a separate AppKit design contract i
 Windows and Android share role sizes in DIP and sp, respectively. Dialog titles use 20.
 Titles of peer application pages such as Settings and Export use 22. The `页` and `PDF` tabs
 in the creation dialog and labeled actions use 14. The document title on the canvas keeps its
-independent role and existing rendering. Preserve the 34/50/196 editor dimensions, compact controls
-and icon-only ribbons. Independent dialog actions use a minimum target height of 48 in DIP or dp.
+independent role and existing rendering. Keep the compact, icon-only ribbons and the platform
+dimensions documented here. Independent dialog actions use a minimum target height of 48 DIP/dp.
 Mojian chooses filled confirmation buttons for creation, import, export/print and save with
 primary/on-primary, and filled destructive delete actions with error/onError. Browse, choose-file
 and preview use the secondary-container pair. Cancel/back uses a transparent surface and primary
@@ -288,6 +288,23 @@ Android sync settings use labeled address, token and dedicated-directory fields 
 switch. Sync status and conflict review surfaces use the workspace palette. Conflict markers select
 their foreground color against the active surface. The file tree, Settings transition and floating
 zoom strip use emphasized Material fades when Android animations are enabled.
+
+## Android editor controls (0.9.9)
+
+The category row and persistent rail measure 48 dp. The regular ribbon is 50 dp and the file tree
+overlays the canvas at 196 dp. Toolbar buttons keep their small glyphs and compact selection
+frames inside measured touch targets of at least 48 × 48 dp. Each target belongs to its own view.
+Windows retains the 32 DIP rail, 34 DIP category row, 50 DIP ribbon and 196 DIP overlay. AppKit
+continues to follow `macos-client.md`.
+
+Full-page actions and quick tools share the top of a wide page. On narrow pages, including a
+narrow split pane, the quick toolbar sits below the actions. The quick toolbar and zoom strip
+scroll horizontally when needed, preserving the configured control order. The overlay tree can
+cover part of the canvas while open. Closing it restores access within the same viewport.
+
+The current Material palette colors the editor's tool-setting slider thumb, active and inactive
+tracks, and disabled state. Live chrome changes repaint the toolbars, zoom controls and settings
+surfaces.
 
 ## Official references
 

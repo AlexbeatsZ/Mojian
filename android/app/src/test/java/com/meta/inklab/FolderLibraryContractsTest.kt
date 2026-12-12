@@ -291,9 +291,9 @@ class FolderLibraryContractsTest {
 
         val copy = library.copyFolder("top", null)!!
         val copiedPageId = copy.pages.single().second.id
-        val staged = File(root, ".mojian/pending-copy-assets/$copiedPageId")
-        repository.copyPageData(other.id, "page", copy.id, copiedPageId, stagedAssets = staged)
-        assertTrue(repository.saveLibrary(library, copy.metadataSources, mapOf(copiedPageId to staged)))
+        val mutation = NavigationMutation()
+        assertTrue(mutation.stageCopy(copy, library, repository))
+        mutation.commit { mutation.publishLibrary(repository, library) }
         val copiedPage = File(root, "Top/Page.mojian")
         assertEquals(copy.id, repository.loadLibrary().findPage(copiedPageId)?.folder?.notebook?.id)
         assertNotEquals("page", PageFileFormat.readHead(copiedPage).id)

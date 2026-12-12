@@ -9,8 +9,8 @@ Android explicit folder opening/creation and first-run selection follow `android
 
 ## Current navigation and appearance (2026-12-10)
 
-The user's 2026-12-10 correction replaces the proposed single-level drill-down with Shale's
-expandable multi-level file panel. One persistent 32 px/dp rail contains Notes and Settings;
+The user's 2026-12-10 correction adopts Shale's expandable multi-level file panel. One persistent
+rail contains Notes and Settings. It measures 32 DIP on Windows and 48 dp on Android.
 Notes toggles the file tree when already in the editor, or returns from Settings while preserving
 selection, expansion, scroll, active tool tab and full-page mode. Settings reuses Backstage's
 existing file/export/print/sync/options content; it is no longer a tab among tool categories.
@@ -20,11 +20,18 @@ bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The
 manual ordering, context menus and save/loading/conflict barriers remain the owners of all file
 operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
 
-Normal chrome retains the 34/50 px/dp category row/ribbon. Full-page hides those two rows and keeps
-the compact Notes/Settings rail plus content-sized floating tools; Notes restores its temporary
-tree. The duplicate upper-left file action and canvas Search action are removed; the upper-right
-expand/exit action stays. Android category selection now matches Windows' underline.
-Full-page quick tools keep the exact normal ribbon glyphs and tints.
+The normal category row is 34 DIP on Windows and 48 dp on Android. The ribbon is 50 DIP/dp.
+Full-page hides both rows and keeps the Notes/Settings rail, content-sized floating tools and
+the upper-right expand/exit action. Notes restores the temporary tree. Both clients mark the
+selected category with an underline. Full-page quick tools reuse normal ribbon glyphs and tints.
+
+On Android, the four command ribbons, category tabs, Notes/Settings rail, tree toolbar, upper-right
+actions and both floating strips use independent touch targets at least 48 × 48 dp. The icon and selection
+frame sizes stay compact. The floating quick toolbar moves below the upper-right actions on a
+narrow page, using the active split pane's width when split view is on. The floating quick toolbar
+and zoom strip scroll when their controls exceed the available width. Toolbar-originating touches
+reach the controls during reading view and other canvas tools. Existing two-finger takeover still
+cancels a toolbar touch when it becomes a canvas navigation gesture.
 
 复用其他项目代码时须重新审查相关 `docs/design/`，不能直接复制。
 

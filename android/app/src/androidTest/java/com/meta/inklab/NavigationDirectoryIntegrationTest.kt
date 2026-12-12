@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.app.UiAutomation
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
@@ -11,8 +13,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inspector.WindowInspector
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
@@ -263,12 +267,45 @@ class NavigationDirectoryIntegrationTest {
         val previous = ChromeAppearance.load(context)
         val output = File(context.getExternalFilesDir(null), "folder-management").apply { mkdirs() }
         lateinit var originalSession: Any
+        lateinit var originalLocation: WorkspaceLocation
         var originalScroll = 0
+        val green = 0xFF307B62.toInt()
+        val lightGreen = ChromeAppearance(source = "custom", seed = green, mode = "light")
+        val automation = instrumentation.uiAutomation
+
+        fun focusedViews() = WindowInspector.getGlobalWindowViews().lastOrNull { it.hasWindowFocus() }
+            ?.let(::descendants).orEmpty()
+        fun press(label: String) {
+            assertTrue(awaitWindowText(automation, label).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        fun shortcutScroll() = focusedViews().filterIsInstance<ScrollView>()
+            .singleOrNull { scroll -> descendants(scroll).any { it is SeekBar } }
+        fun appearanceScroll() = focusedViews().filterIsInstance<ScrollView>().singleOrNull()
+        fun awaitShortcutLayout() = waitUntil(scenario) {
+            shortcutScroll()?.run { isLaidOut && !isLayoutRequested } == true
+        }
+        fun pressOption(label: String) {
+            fun optionControl() = focusedViews().filterIsInstance<ScrollView>()
+                .firstOrNull()?.let(::descendants)?.filterIsInstance<TextView>()
+                ?.singleOrNull { it.text.toString() == label }
+            waitUntil(scenario) { optionControl()?.run { isLaidOut && !isLayoutRequested } == true }
+            scenario.onActivity {
+                val item = checkNotNull(optionControl())
+                item.requestRectangleOnScreen(android.graphics.Rect(0, 0, item.width, item.height), true)
+                fullyVisibleBounds(item)
+                assertTrue(item.height >= item.context.settingsDp(48))
+            }
+            press(label)
+        }
+
         try {
             scenario.onActivity { activity ->
+                call(activity, "applyChromeAppearance", arrayOf(ChromeAppearance::class.java), lightGreen)
                 library(activity).activeNotebook().sections.addAll(
                     List(48) { SectionNode("appearance-folder-$it", "测试文件夹 $it") },
                 )
+                assertTrue(library(activity).selectManagementFolder(TARGET))
+                originalLocation = library(activity).captureLocation()
                 call(activity, "renderSections", emptyArray())
                 if (!(field(activity, "navigationPane") as View).isShown) {
                     (field(activity, "workspaceChrome") as MaterialWorkspaceLayout).toggleDrawer()
@@ -284,28 +321,83 @@ class NavigationDirectoryIntegrationTest {
                 assertTrue((field(activity, "settingsDestinationButton") as View).performClick())
                 assertEquals(View.GONE, (field(activity, "rootLayout") as View).visibility)
             }
-            val automation = instrumentation.uiAutomation
-            fun press(label: String) {
-                assertTrue(awaitWindowText(automation, label).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+
+            fun backstageNavigation(activity: MainActivity): ScrollView =
+                (field(activity, "settingsPane") as LinearLayout).getChildAt(0) as ScrollView
+            waitUntil(scenario) { backstageNavigation(it).isLaidOut && !backstageNavigation(it).isLayoutRequested }
+            var backstageOffset = 0
+            scenario.onActivity { activity ->
+                val nav = backstageNavigation(activity)
+                nav.scrollTo(0, nav.getChildAt(0).height)
+                backstageOffset = nav.scrollY
             }
             press("选项")
-            press("快捷键")
-            press("外观")
+            awaitWindowText(automation, "墨笺选项")
+            pressOption("快捷键")
+            awaitWindowText(automation, "触控笔")
+            awaitShortcutLayout()
+
+            var shortcutOffset = 0
+            scenario.onActivity { activity ->
+                val scroll = checkNotNull(shortcutScroll())
+                scroll.scrollTo(0, 12)
+                shortcutOffset = scroll.scrollY
+                assertTrue(shortcutOffset > 0)
+                val palette = field(activity, "chromePalette") as ChromePalette
+                assertTrue(palette.primary != ChromePalette.create(activity, ChromeAppearance(mode = "light")).primary)
+                descendants(scroll).filterIsInstance<SeekBar>().forEach { assertNativeSeekBarColor(it, palette) }
+            }
+
+            pressOption("外观")
+            awaitWindowText(automation, "颜色来源")
+            waitUntil(scenario) { appearanceScroll()?.run { isLaidOut && !isLayoutRequested } == true }
+            var appearanceOffset = 0
+            scenario.onActivity {
+                val scroll = checkNotNull(appearanceScroll())
+                scroll.scrollTo(0, scroll.getChildAt(0).height)
+                appearanceOffset = scroll.scrollY
+            }
             press("深色")
+            awaitWindowText(automation, "浅色")
+            waitUntil(scenario) { appearanceScroll()?.run { isLaidOut && !isLayoutRequested } == true }
+            assertEquals(lightGreen.copy(mode = "dark"), ChromeAppearance.load(context))
+            scenario.onActivity {
+                assertEquals(appearanceOffset, checkNotNull(appearanceScroll()).scrollY)
+                fullyVisibleBounds(visibleText("浅色"))
+            }
             press("浅色")
+            awaitWindowText(automation, "深色")
+            waitUntil(scenario) { appearanceScroll()?.run { isLaidOut && !isLayoutRequested } == true }
+            assertEquals(lightGreen, ChromeAppearance.load(context))
+            scenario.onActivity {
+                assertEquals(appearanceOffset, checkNotNull(appearanceScroll()).scrollY)
+                fullyVisibleBounds(visibleText("深色"))
+            }
             captureNativeScreenshot(automation, output, "appearance-choices-light")
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             awaitWindowText(automation, "触控笔")
+            awaitShortcutLayout()
+            scenario.onActivity { activity ->
+                val scroll = checkNotNull(shortcutScroll())
+                assertEquals(shortcutOffset, scroll.scrollY)
+                val palette = field(activity, "chromePalette") as ChromePalette
+                val sliders = descendants(scroll).filterIsInstance<SeekBar>().toList()
+                assertEquals(listOf("双击间隔", "按住阈值"), sliders.map { it.contentDescription.toString() })
+                sliders.forEach { assertNativeSeekBarColor(it, palette) }
+            }
             captureNativeScreenshot(automation, output, "options-shortcuts-light")
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             waitUntil(scenario) { it.hasWindowFocus() }
             scenario.onActivity { activity ->
+                assertEquals(backstageOffset, backstageNavigation(activity).scrollY)
                 assertTrue((field(activity, "sectionPaneToggle") as View).performClick())
             }
             waitUntil(scenario) { (field(it, "sectionScroll") as ScrollView).scrollY == originalScroll }
             scenario.onActivity { activity ->
                 val palette = field(activity, "chromePalette") as ChromePalette
                 assertSame(originalSession, field(activity, "boundPageKey"))
+                assertEquals(originalLocation, library(activity).captureLocation())
+                assertEquals(TARGET, library(activity).selectedFolderId)
                 assertTrue(androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightStatusBars)
                 assertEquals(palette.muted, (field(activity, "nativeSyncStatusView") as TextView).currentTextColor)
                 val chip = field(activity, "conflictChip") as TextView
@@ -314,6 +406,114 @@ class NavigationDirectoryIntegrationTest {
             captureNativeScreenshot(automation, output, "tree-scroll-light")
         } finally {
             previous.save(context)
+        }
+    }
+
+    @Test
+    fun toolParameterPopupsKeepTheLastSliderUsable() = withLibrary { scenario, _ ->
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val automation = instrumentation.uiAutomation
+        val output = File(context.getExternalFilesDir(null), "tool-parameters").apply { mkdirs() }
+        val previousAppearance = ChromeAppearance.load(context)
+        val preferences = context.getSharedPreferences("workspace-options", 0)
+        val previousShelf = preferences.getString("tool-shelf", null)
+        val appearance = ChromeAppearance("custom", 0xFF307B62.toInt(), "light")
+        lateinit var eraser: ToolPreset
+
+        fun pressCommand(isCommand: (View) -> Boolean) {
+            fun command(activity: MainActivity) = descendants(field(activity, "drawingRibbon") as View)
+                .singleOrNull { it.isClickable && isCommand(it) }
+            waitUntil(scenario) { activity ->
+                activity.hasWindowFocus() && command(activity)?.run { isLaidOut && !isLayoutRequested } == true
+            }
+            scenario.onActivity { activity ->
+                val button = checkNotNull(command(activity))
+                button.requestRectangleOnScreen(android.graphics.Rect(0, 0, button.width, button.height), true)
+                fullyVisibleBounds(button)
+                assertTrue(button.performClick())
+            }
+        }
+
+        fun slider(label: String) = WindowInspector.getGlobalWindowViews()
+            .filter { it.hasWindowFocus() }.asSequence().flatMap(::descendants)
+            .filterIsInstance<SeekBar>().singleOrNull { it.contentDescription.toString() == label }
+
+        fun visibleSlider(label: String): SeekBar = checkNotNull(slider(label)).also { fullyVisibleBounds(it) }
+
+        try {
+            scenario.onActivity { activity ->
+                call(activity, "applyChromeAppearance", arrayOf(ChromeAppearance::class.java), appearance)
+                val shelf = field(activity, "toolShelf") as ToolShelf
+                eraser = shelf.pressureEraser
+                assertTrue(visibleText("绘图").performClick())
+            }
+            var eraserWasSelected = false
+            scenario.onActivity { activity ->
+                eraserWasSelected = (field(activity, "toolShelf") as ToolShelf).selectedId == eraser.id
+            }
+            if (!eraserWasSelected) pressCommand { it.tag == eraser.id }
+            pressCommand { it.tag == eraser.id }
+
+            val finalParameter = "触发路程上限"
+            waitUntil(scenario) { slider(finalParameter)?.run { isLaidOut && !isLayoutRequested } == true }
+            var previousProgress = 0
+            var touchX = 0f
+            var touchY = 0f
+            scenario.onActivity { activity ->
+                val seekBar = checkNotNull(slider(finalParameter))
+                val scroll = generateSequence(seekBar.parent) { it.parent }
+                    .filterIsInstance<ScrollView>().first()
+                val previousScroll = scroll.scrollY
+                val visible = android.graphics.Rect()
+                val needsScroll = !seekBar.getGlobalVisibleRect(visible) || visible.height() < seekBar.height
+                seekBar.requestRectangleOnScreen(android.graphics.Rect(0, 0, seekBar.width, seekBar.height), true)
+                if (needsScroll) assertTrue(scroll.scrollY > previousScroll)
+                visibleSlider(finalParameter)
+
+                val palette = field(activity, "chromePalette") as ChromePalette
+                assertNativeSeekBarColor(seekBar, palette)
+                previousProgress = seekBar.progress
+                val location = IntArray(2)
+                seekBar.getLocationOnScreen(location)
+                val fraction = if (previousProgress < seekBar.max / 2) .8f else .2f
+                touchX = location[0] + seekBar.width * fraction
+                touchY = location[1] + seekBar.height - 3f
+            }
+
+            val down = SystemClock.uptimeMillis()
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, touchX, touchY, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try {
+                    assertTrue(automation.injectInputEvent(event, true))
+                } finally {
+                    event.recycle()
+                }
+            }
+            waitUntil(scenario) { slider(finalParameter)?.progress?.let { it != previousProgress } == true }
+            scenario.onActivity {
+                val seekBar = visibleSlider(finalParameter)
+                val value = (seekBar.progress + 1) / 10f
+                assertEquals(value, eraser.pressureEraseTravelLimitMm, .001f)
+                fullyVisibleBounds(visibleText("$finalParameter $value mm"))
+            }
+            captureNativeScreenshot(automation, output, "eraser-last-slider")
+
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            repeat(2) { pressCommand { it.contentDescription?.toString() == "触控笔抓手" } }
+            val sensitivity = "移动灵敏度"
+            waitUntil(scenario) { slider(sensitivity)?.run { isLaidOut && !isLayoutRequested } == true }
+            scenario.onActivity { activity ->
+                val seekBar = checkNotNull(slider(sensitivity))
+                seekBar.requestRectangleOnScreen(android.graphics.Rect(0, 0, seekBar.width, seekBar.height), true)
+                assertNativeSeekBarColor(visibleSlider(sensitivity), field(activity, "chromePalette") as ChromePalette)
+                fullyVisibleBounds(visibleText("$sensitivity ${seekBar.progress + 25}%"))
+            }
+            captureNativeScreenshot(automation, output, "panorama-sensitivity-slider")
+        } finally {
+            previousAppearance.save(context)
+            preferences.edit().putString("tool-shelf", previousShelf).commit()
         }
     }
 
@@ -674,14 +874,37 @@ class NavigationDirectoryIntegrationTest {
         error("Missing visible dialog text: $label")
     }
 
-    private fun visibleText(label: String): TextView {
-        fun descendants(view: View): Sequence<View> = sequence {
-            yield(view)
-            if (view is android.view.ViewGroup) view.children.forEach { yieldAll(descendants(it)) }
-        }
-        return android.view.inspector.WindowInspector.getGlobalWindowViews().asReversed()
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is android.view.ViewGroup) view.children.forEach { yieldAll(descendants(it)) }
+    }
+
+    private fun visibleText(label: String): TextView =
+        WindowInspector.getGlobalWindowViews().asReversed()
             .asSequence().flatMap(::descendants).filterIsInstance<TextView>()
             .first { it.isShown && it.text?.toString() == label }
+
+    private fun assertNativeSeekBarColor(slider: SeekBar, palette: ChromePalette) {
+        val touchTarget = slider.context.settingsDp(48)
+        assertTrue(slider.width >= touchTarget && slider.height >= touchTarget)
+        fun hasAccentPixels(): Boolean {
+            val bitmap = Bitmap.createBitmap(slider.width, slider.height, Bitmap.Config.ARGB_8888)
+            return try {
+                slider.draw(Canvas(bitmap))
+                val pixels = IntArray(slider.width * slider.height)
+                bitmap.getPixels(pixels, 0, slider.width, 0, 0, slider.width, slider.height)
+                pixels.any { it == palette.primary }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        assertTrue("Enabled ${slider.contentDescription} must draw the custom accent", hasAccentPixels())
+        slider.isEnabled = false
+        try {
+            assertFalse("Disabled ${slider.contentDescription} must draw a disabled tint", hasAccentPixels())
+        } finally {
+            slider.isEnabled = true
+        }
     }
 
     private fun fullyVisibleBounds(view: View): android.graphics.Rect = android.graphics.Rect().also { bounds ->

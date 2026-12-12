@@ -66,4 +66,31 @@ class NavigationMutationTest {
         mutation.commit { events += "directory" }
         assertEquals(listOf("directory", "page", "assets"), events)
     }
+
+    @Test
+    fun failedCopyPublicationRollsBackStagedContentAndPreservesSource() = isolated("mojian-navigation-copy") { root, repository ->
+        val library = repository.loadLibrary()
+        val notebook = library.activeNotebook()
+        val page = notebook.allSections().flatMap { it.pages }.first()
+        repository.save(repository.load(notebook.id, page.id))
+        val original = repository.assetDirectory(notebook.id, page.id).resolve("original.bin").apply { writeText("original") }
+        val copy = checkNotNull(library.copyPageToFolder(page.id, notebook.id))
+        val pendingPage = repository.pageFile(notebook.id, copy.id)
+        val pendingAssets = root.resolve(".mojian/pending-copy-assets/${copy.id}")
+
+        val mutation = NavigationMutation()
+        assertTrue(mutation.stageCopy(copy, library, repository))
+        assertTrue(pendingPage.isFile)
+        assertEquals("original", pendingAssets.resolve(original.name).readText())
+
+        val rejected = assertThrows(IllegalStateException::class.java) {
+            mutation.commit { error("refused library write") }
+        }
+        mutation.rollbackStagedCopies(repository, rejected)
+        assertFalse(pendingPage.exists())
+        assertFalse(pendingAssets.exists())
+        assertEquals("original", original.readText())
+        assertNotNull(repository.loadLibrary().findPage(page.id))
+        assertNull(repository.loadLibrary().findPage(copy.id))
+    }
 }

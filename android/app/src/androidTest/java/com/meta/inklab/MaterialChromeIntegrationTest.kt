@@ -4,7 +4,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,7 +39,10 @@ class MaterialChromeIntegrationTest {
         File(root, "Chemistry/直接页面.mojian").writeText(PageFileFormat.compose("page-direct", "a0", page,
             JSONObject().put("revision", 1).put("strokes", JSONArray()).put("objects", JSONArray())).toString())
         val preferences = context.getSharedPreferences("workspace-options", 0)
-        preferences.edit().putString("sharedWorkspaceRoot", root.absolutePath).commit()
+        val previousToolbar = preferences.getString("full-page-toolbar", null)
+        val toolbarIds = FullPageToolbarConfig.DEFAULT_IDS + listOf("home:bold", "draw:reading")
+        preferences.edit().putString("sharedWorkspaceRoot", root.absolutePath)
+            .putString("full-page-toolbar", toolbarIds.joinToString("\u001F")).commit()
         ChromeAppearance().save(context)
         val output = File(context.getExternalFilesDir(null), "material-verification").apply { mkdirs() }
         fun field(activity: MainActivity, name: String): Any = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)!!
@@ -46,6 +55,60 @@ class MaterialChromeIntegrationTest {
             view.draw(Canvas(bitmap))
             File(output, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
+        }
+        fun assertTouchTargets(row: ViewGroup) {
+            val minimum = kotlin.math.ceil(48 * row.resources.displayMetrics.density).toInt()
+            val targets = (0 until row.childCount).map(row::getChildAt)
+                .filter { it.visibility == View.VISIBLE && it.isClickable }
+            assertTrue("Expected toolbar controls", targets.isNotEmpty())
+            val bounds = targets.map { target ->
+                Rect().also {
+                    target.getHitRect(it)
+                    assertTrue("${target.contentDescription}: $it", it.width() >= minimum && it.height() >= minimum)
+                    assertTrue("${target.contentDescription}: outside its toolbar", it.top >= 0 && it.bottom <= row.height)
+                }
+            }
+            for (index in bounds.indices) {
+                for (other in index + 1 until bounds.size) {
+                    assertFalse("Toolbar targets overlap", Rect.intersects(bounds[index], bounds[other]))
+                }
+            }
+        }
+        fun assertCenteredToolbarIcon(control: View, tint: Int) {
+            val button = control as ViewGroup
+            val icon = button.getChildAt(0) as android.widget.ImageView
+            assertTrue("${button.contentDescription}: horizontally centered",
+                kotlin.math.abs(icon.left + icon.right - button.width) <= 2)
+            assertTrue("${button.contentDescription}: vertically centered",
+                kotlin.math.abs(icon.top + icon.bottom - button.height) <= 2)
+            assertEquals(tint, icon.imageTintList?.defaultColor)
+        }
+        fun visibleBounds(view: View): Rect = Rect().also {
+            assertTrue("${view.contentDescription}: expected visible bounds", view.getGlobalVisibleRect(it))
+        }
+        fun tapInsetEdge(activity: MainActivity, target: View) {
+            val location = IntArray(2)
+            target.getLocationInWindow(location)
+            val now = SystemClock.uptimeMillis()
+            val pointer = MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+            val coordinates = MotionEvent.PointerCoords().apply {
+                x = location[0] + 1f
+                y = location[1] + 1f
+                pressure = 1f
+                size = 1f
+            }
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(now, now, action, 1, arrayOf(pointer), arrayOf(coordinates),
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                try {
+                    assertTrue(activity.window.decorView.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
         }
         try {
             ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
@@ -65,11 +128,31 @@ class MaterialChromeIntegrationTest {
                     if (!pageReady) Thread.sleep(100)
                 }
                 check(pageReady) { "Fixture page did not finish loading" }
+                for (tab in listOf("开始", "插入", "视图", "绘图")) {
+                    scenario.onActivity { activity ->
+                        val tabs = field(activity, "ribbonTabs") as LinearLayout
+                        val button = (0 until tabs.childCount).map(tabs::getChildAt)
+                            .filterIsInstance<android.widget.TextView>().single { it.text.toString() == tab }
+                        assertTrue(button.performClick())
+                    }
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity { activity ->
+                        val ribbon = (field(activity, "drawingRibbon") as ViewGroup).getChildAt(0)
+                        val scroller = if (ribbon is HorizontalScrollView) ribbon
+                            else (ribbon as ViewGroup).getChildAt(0) as HorizontalScrollView
+                        val row = scroller.getChildAt(0) as LinearLayout
+                        assertTouchTargets(row)
+                        scroller.scrollTo(row.width, 0)
+                        val last = row.getChildAt(row.childCount - 1)
+                        assertEquals("Last $tab command is reachable", last.width, visibleBounds(last).width())
+                        scroller.scrollTo(0, 0)
+                    }
+                }
                 scenario.onActivity { activity ->
                     val boundKey = field(activity, "boundPageKey")
                     assertEquals("page-direct", boundKey.javaClass.getDeclaredField("pageId").apply { isAccessible = true }.get(boundKey))
                     val density = activity.resources.displayMetrics.density
-                    assertEquals(34f, (field(activity, "ribbonTabs") as View).height / density, .6f)
+                    assertEquals(48f, (field(activity, "ribbonTabs") as View).height / density, .8f)
                     assertEquals(50f, (field(activity, "drawingRibbon") as View).height / density, .6f)
                     val tree = field(activity, "sectionList") as LinearLayout
                     val labels = (0 until tree.childCount).map { tree.getChildAt(it).contentDescription?.toString() }
@@ -78,8 +161,10 @@ class MaterialChromeIntegrationTest {
                     assertTrue((field(activity, "addPageButton") as View).isEnabled)
                     val workspace = field(activity, "workspaceChrome") as MaterialWorkspaceLayout
                     assertEquals("Only tree and canvas belong in the editor", 2, workspace.childCount)
-                    val rail = field(activity, "navigationRail") as View
-                    assertEquals(32f, rail.width / density, .6f)
+                    val rail = field(activity, "navigationRail") as ViewGroup
+                    assertEquals(48f, rail.width / density, .8f)
+                    assertTouchTargets(rail)
+                    assertTouchTargets(field(activity, "ribbonTabs") as LinearLayout)
                     assertEquals(rail, (field(activity, "sectionPaneToggle") as View).parent)
                     assertFalse((field(activity, "sectionScroll") as View).isVerticalScrollBarEnabled)
                     val lock = field(activity, "floatingZoomLock") as android.view.ViewGroup
@@ -152,7 +237,52 @@ class MaterialChromeIntegrationTest {
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     capture(activity, "android-file-tree-light.png")
+                    val addPage = field(activity, "addPageButton") as View
+                    val treeToolbar = addPage.parent as ViewGroup
+                    val palette = field(activity, "chromePalette") as ChromePalette
+                    assertTouchTargets(treeToolbar)
+                    assertEquals(listOf("新建文件夹", "新建页面", "全部折叠"),
+                        (0 until treeToolbar.childCount).map { treeToolbar.getChildAt(it).contentDescription })
+                    (0 until treeToolbar.childCount).forEach {
+                        assertCenteredToolbarIcon(treeToolbar.getChildAt(it), palette.text)
+                    }
                     (field(activity, "workspaceChrome") as MaterialWorkspaceLayout).dismissDrawer()
+                    call(activity, "enterSplitView")
+                    call(activity, "toggleReadingView")
+                    call(activity, "revealFloatingZoom")
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val toolbar = field(activity, "floatingToolbox") as HorizontalScrollView
+                    val tools = toolbar.getChildAt(0) as LinearLayout
+                    assertTouchTargets(tools)
+                    assertTrue("The configured tools should overflow in split view", toolbar.canScrollHorizontally(1))
+                    toolbar.scrollTo(tools.width, 0)
+                    val reading = tools.getChildAt(tools.childCount - 1)
+                    assertEquals("阅读视图", reading.contentDescription)
+                    assertEquals(reading.width, visibleBounds(reading).width())
+                    val actions = (field(activity, "fullPageToggle") as View).parent as ViewGroup
+                    assertTouchTargets(actions)
+                    assertFalse(Rect.intersects(visibleBounds(toolbar), visibleBounds(actions)))
+                    val zoom = field(activity, "floatingZoomBar") as HorizontalScrollView
+                    val zoomRow = zoom.getChildAt(0) as LinearLayout
+                    assertTouchTargets(zoomRow)
+                    val palette = field(activity, "chromePalette") as ChromePalette
+                    assertCenteredToolbarIcon(zoomRow.getChildAt(0), palette.text)
+                    assertCenteredToolbarIcon(zoomRow.getChildAt(2), palette.text)
+                    zoom.scrollTo(zoomRow.width, 0)
+                    val lock = field(activity, "floatingZoomLock") as View
+                    assertEquals(lock.width, visibleBounds(lock).width())
+                    assertTrue(field(activity, "readingViewEnabled") as Boolean)
+                    tapInsetEdge(activity, reading)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertFalse(field(activity, "readingViewEnabled") as Boolean)
+                    call(activity, "exitSplitView")
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
                     call(activity, "ensurePageLoadingOverlay")
                     call(activity, "renderPageLoading", arrayOf(PageLoadingFeedback.Visual::class.java), PageLoadingFeedback.Visual.PROGRESS)
                     assertTrue(field(activity, "pageLoadingProgress") is com.google.android.material.loadingindicator.LoadingIndicator)
@@ -185,7 +315,24 @@ class MaterialChromeIntegrationTest {
                     assertEquals(palette.onPrimary, create.currentTextColor)
                     assertEquals(palette.primary, create.backgroundTintList!!.defaultColor)
                     assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(create.currentTextColor, palette.primary) >= 4.5)
-                    assertTrue(create.height >= 48 * activity.resources.displayMetrics.density - 1)
+                    val minimum = Math.round(48 * create.resources.displayMetrics.density)
+                    val actions = create.parent as ViewGroup
+                    val dialog = actions.parent as ViewGroup
+                    val options = (0 until dialog.childCount).map(dialog::getChildAt).filterIsInstance<android.widget.ScrollView>().single()
+                    assertTrue("Expected room to scroll the page options, height = ${options.height} px", options.height > 0)
+                    val optionRows = options.getChildAt(0) as LinearLayout
+                    options.scrollTo(0, optionRows.height)
+                    val lastOption = optionRows.getChildAt(optionRows.childCount - 1)
+                    assertEquals("The final option row is reachable", lastOption.height, visibleBounds(lastOption).height())
+                    for (index in 0 until actions.childCount) {
+                        val button = actions.getChildAt(index) as android.widget.TextView
+                        val bounds = visibleBounds(button)
+                        assertTrue(
+                            "${button.text} is ${button.width} × ${button.height} px, visible = $bounds, minimum = $minimum px",
+                            button.width >= minimum && button.height >= minimum &&
+                                bounds.width() == button.width && bounds.height() == button.height,
+                        )
+                    }
                     assertTrue(create.performClick())
                 }
                 instrumentation.waitForIdleSync()
@@ -202,7 +349,7 @@ class MaterialChromeIntegrationTest {
                 assertEquals(2, File(root, "Chemistry").listFiles()!!.count { it.extension == "mojian" })
             }
         } finally {
-            preferences.edit().remove("sharedWorkspaceRoot").commit()
+            preferences.edit().remove("sharedWorkspaceRoot").putString("full-page-toolbar", previousToolbar).commit()
             root.deleteRecursively()
         }
     }

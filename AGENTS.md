@@ -9,6 +9,17 @@
 
 # Current State
 
+- **Android 0.9.9/code60**: category tabs, tool ribbons, Notes/Settings rail, tree toolbar, canvas
+  actions, floating tools and zoom use 48 dp targets. The ribbon is 50 dp and the overlay tree 196 dp.
+  The floating strips scroll within the active page, including split view. The slider thumb and tracks
+  follow the active palette. Xiaomi Pad 6 Pro passed the in-place upgrade and launch-entry check.
+  K70 was offline and still needed the update. See material-expressive.md, workspace-ui.md and the
+  December log.
+- **Windows 0.9.7 on OMEN** passed 370/370 in the interactive desktop session on the same source
+  and original thresholds. The previous noninteractive SSH run showed the HandPan pixel baseline
+  divergence (1.870/4.546) and WebView2 invalid window handle `0x80070578`. On the desktop, HandPan
+  measured .555 mid-pan, .605 after recenter and 0 on release. See the December log.
+
 - **Android 0.9.8/code59**: the Material palette covers the startup, first receive and load failure
   screens, sync/conflict feedback, and page loading and pagination feedback. The compact file tree
   and editor keep their existing navigation and save model. See material-expressive.md and the
@@ -133,14 +144,14 @@
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.
 - Real-device acceptance remains separate: Windows physical pen/eraser, Android physical pen,
   folder-picker/export/print and wallpaper/system-accent changes. Emulator tests do not prove these.
-- Known Windows HandPan pixel baseline still fails mean1.870/shifted4.546; preserve the threshold.
-  2026-12-06 verification:343 other WPF tests pass; Android356/0fail/1skip and emulator6 native checks.
-- Not done from the review: splitting MainActivity/NoteCanvas/MainViewModel further, a WPF-free core
-  assembly, unified sync state layout, recovery/conflict directory retention policy.
+- 2026-12-06 verification: 343 other WPF tests pass; Android356/0fail/1skip and emulator6 native checks.
+- Not done from the review: splitting NoteCanvas/MainViewModel further, a WPF-free core assembly,
+  unified sync state layout, recovery/conflict directory retention policy.
 
 # Build / Run / Test
 
-- Windows: `dotnet test mojian/Notein-win.slnx -c Release` on OMEN. Use isolated task output with
+- Windows: `dotnet test mojian/Notein-win.slnx -c Release` on OMEN. Run full WPF verification in the
+  interactive desktop session for pixel-rendering and WebView2 coverage. Use isolated task output with
   `--artifacts-path` if DLLs are locked; successful tests can leave testhosts, so verify before cleanup.
   Do not kill unrelated processes. The common WPF executor owns one live Application/Dispatcher.
 - Publish: `dotnet publish mojian/src/Notein-win/Notein-win.csproj -c Release -r win-x64

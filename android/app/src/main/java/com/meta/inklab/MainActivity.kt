@@ -22,6 +22,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
@@ -33,7 +34,6 @@ import android.os.SystemClock
 import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -67,8 +67,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnNextLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.loadingindicator.LoadingIndicator
-import com.google.android.material.materialswitch.MaterialSwitch
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -83,11 +81,6 @@ private enum class RibbonPage {
     INSERT,
     DRAW,
     VIEW,
-}
-
-private enum class PendingExport {
-    PDF,
-    SECTION_PACKAGE,
 }
 
 private enum class MouseSecondaryGesture {
@@ -113,28 +106,7 @@ private data class PdfPageTarget(
     val splitSide: SplitPaneSide?,
 )
 
-private data class PageSessionKey(val pageId: String)
-
-private data class PageSessionState(
-    val strokes: List<Stroke>?,
-    val tags: List<CanvasTagSnapshot>?,
-    val textBoxes: List<CanvasTextSnapshot>?,
-    val viewport: ViewportSnapshot,
-)
-
 private const val CONFLICT_PREVIEW_LIMIT = 24L * 1024 * 1024
-
-private data class LoadedCanvasPage(val document: PageInsertDocument?, val strokes: List<Stroke>)
-
-private data class ExportSnapshot(
-    val layers: LinkedHashMap<String, Bitmap>,
-    val pageSize: PdfOutputPageSize?,
-)
-
-private sealed interface NavigationDragPayload {
-    data class Folder(val id: String) : NavigationDragPayload
-    data class Page(val source: PageRowTag) : NavigationDragPayload
-}
 
 private data class NavigationClipboard(val id: String, val folder: Boolean, val cut: Boolean)
 
@@ -176,14 +148,11 @@ class MainActivity : Activity() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
         TransformGestureArbiter(panSlop = touchSlop, scaleSlop = touchSlop * 2f)
     }
+    private val directoryTree by lazy { DirectoryTreeInteraction(mainHandler) }
     private val toolShelf = ToolShelf()
     private var notebookLibrary = NotebookLibrary.sample()
     private val splitViewState = SplitViewState()
-    private val pageSessions = mutableMapOf<PageSessionKey, PageSessionState>()
-    private var pageLoadFallbackKey: PageSessionKey? = null
-    private val pageViewports = PageViewportMemory<PageSessionKey>()
-    private val pageLoadExecutor = Executors.newSingleThreadExecutor()
-    private val pageLoads = LatestPageLoader<PageSessionKey?, LoadedCanvasPage>(pageLoadExecutor) { task -> mainHandler.post(task) }
+    private val editorPages = EditorPageSession { task -> mainHandler.post(task) }
     private var pageLoadingOverlay: FrameLayout? = null
     private var pageLoadingProgress: View? = null
     private var pageLoadingFailure: View? = null
@@ -230,12 +199,13 @@ class MainActivity : Activity() {
     private var darkTooltipPopup: PopupWindow? = null
     private var darkTooltipAnchor: View? = null
     private var darkTooltipLabel: CharSequence = ""
-    private var settingsPane: View? = null
+    private var settingsPane: SettingsBackstage? = null
+    private var optionsDialog: WorkspaceOptionsDialog? = null
     private var settingsBackCallback: android.window.OnBackInvokedCallback? = null
     private lateinit var workspaceDestinations: FrameLayout
     private lateinit var settingsDestinationButton: View
     private lateinit var sectionList: LinearLayout
-    private lateinit var addPageButton: TextView
+    private lateinit var addPageButton: View
     private lateinit var workspaceChrome: MaterialWorkspaceLayout
     private var chromeAppearance = ChromeAppearance()
     private lateinit var chromePalette: ChromePalette
@@ -355,7 +325,7 @@ class MainActivity : Activity() {
             bar.alpha = 1f
         }
     }
-    private var floatingZoomBar: View? = null
+    private var floatingZoomBar: HorizontalScrollView? = null
     private fun revealFloatingZoom() {
         val bar = floatingZoomBar ?: return
         bar.animate().cancel()
@@ -378,16 +348,13 @@ class MainActivity : Activity() {
     private var titleEditor: EditText? = null
     private var titleEditorPageId: String? = null
     private var titlePointerClaimed = false
+    private var canvasChromeTouchActive = false
     private var lastPageTemplateSettings = PageViewSettings()
     private var appearancePreferences = AppearancePreferences()
     @Volatile private var splitAppearanceRevision = 0
     private var imageImportDisplayMode = ImageImportDisplayMode.INVERT
     private var pdfPrintoutDisplayMode = ImageImportDisplayMode.INVERT
-    private var pendingExport: PendingExport? = null
-    private var pendingRichExport: ((Uri) -> Unit)? = null
-    private var pendingRichExportSession: ExportProductSession? = null
-    private val richExportSessions = mutableSetOf<ExportProductSession>()
-    private var pendingFolderExportId: String? = null
+    private val exports by lazy { WorkspaceExportController(this, ioExecutor, REQUEST_EXPORT) }
     private var pendingPdfPageTarget: PdfPageTarget? = null
     private var boundPageKey: PageSessionKey? = null
     private var splitFocusVisible = false
@@ -491,20 +458,16 @@ class MainActivity : Activity() {
         android.app.WallpaperManager.getInstance(this).removeOnColorsChangedListener(wallpaperColorsChanged)
         MojianCommandMenu.dismissActive()
         nativeSyncController.close()
-        richExportSessions.forEach { it.cancel() }
-        richExportSessions.clear()
-        pendingRichExportSession=null
-        pendingRichExport=null
+        exports.close()
         dismissDarkTooltip()
         mainHandler.removeCallbacks(syncRefresh)
         mainHandler.removeCallbacks(saveSharedContent)
         ioExecutor.shutdown()
-        pageLoads.cancel()
+        editorPages.close()
         pageLoadingFeedback.finished()
         mainHandler.removeCallbacks(removePageLoadingOverlay)
         mainHandler.removeCallbacks(hideFloatingZoom)
         floatingZoomBar?.animate()?.cancel()
-        pageLoadExecutor.shutdown()
         pageWrites.close()
         super.onDestroy()
     }
@@ -709,7 +672,7 @@ class MainActivity : Activity() {
 
     private fun refreshSharedWorkspace(force: Boolean = false, failOnError: Boolean = false) {
         if(!workspaceLoaded || !pageContentRepository.isShared || !pageWrites.isIdle || pageWrites.hasFailures) return
-        if (pageLoads.isLoading || (::paperContainer.isInitialized && paperContainer.hasActivePointerSequence) ||
+        if (editorPages.isLoading || (::paperContainer.isInitialized && paperContainer.hasActivePointerSequence) ||
             pressurePointerId != null || shapePointerId != null || insertSpaceActive || pageNavigationBlocksSecondary()) return
         try {
             FolderMutationJournal.requireReady(pageContentRepository.root)
@@ -723,9 +686,8 @@ class MainActivity : Activity() {
             WorkspaceNavigationPreferences.restore(notebookLibrary, navigation)
             if (!notebookLibrary.restoreLocation(location)) notebookLibrary.clearOpenPage()
             reconcileSplitLocations()
-            key?.let { pageViewports.remember(it, viewport.snapshot()) }
-            pageSessions.forEach { (id, session) -> if (id != key) pageViewports.remember(id, session.viewport) }
-            boundPageKey=null;pageSessions.clear()
+            key?.let { editorPages.rememberViewport(it, viewport.snapshot()) }
+            boundPageKey = null
             insertContentLayer.bind(null)
             renderWorkspace()
         } catch(error: Exception) {
@@ -871,7 +833,7 @@ class MainActivity : Activity() {
 
     private fun applyNativeSyncIncoming(action: () -> Unit): Boolean {
         if (!nativeSyncForeground || isDestroyed || !workspaceLoaded || contentDirty || pageWrites.hasFailures || !pageWrites.isIdle ||
-            pageLoads.isLoading || currentFocus is EditText || activeStrokes.isNotEmpty() || navigationMutation != null ||
+            editorPages.isLoading || currentFocus is EditText || activeStrokes.isNotEmpty() || navigationMutation != null ||
             (::paperContainer.isInitialized && paperContainer.hasActivePointerSequence) || pressurePointerId != null ||
             shapePointerId != null || insertSpaceActive || pageNavigationBlocksSecondary()) return false
         try {
@@ -891,9 +853,9 @@ class MainActivity : Activity() {
         nativeSyncController.pause()
         mainHandler.removeCallbacks(syncRefresh)
         mainHandler.removeCallbacks(saveSharedContent)
-        pageLoads.cancel()
+        editorPages.cancelLoad()
+        editorPages.clearFallback()
         boundPageKey = null
-        pageSessions.clear()
         showWorkspaceLoadFailure(error)
     }
 
@@ -1223,11 +1185,7 @@ class MainActivity : Activity() {
             return
         }
         if (resultCode != RESULT_OK || data == null) {
-            if (requestCode == REQUEST_EXPORT) {
-                pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
-                pendingRichExportSession=null
-                pendingExport=null; pendingRichExport=null; pendingFolderExportId=null
-            }
+            if (requestCode == REQUEST_EXPORT) exports.cancelPicker()
             if (requestCode == REQUEST_PDF_PAGES) pendingPdfPageTarget = null
             if (requestCode == REQUEST_SAVE_IMAGE) pendingImageSaveFile = null
             return
@@ -1247,18 +1205,7 @@ class MainActivity : Activity() {
                 chooseDisplayFilter(imageImportDisplayMode, "这批图片如何显示？") { inverted -> importImages(uris, inverted) }
             }
             REQUEST_STICKER_IMPORT -> if (uris.isNotEmpty()) importStickerPresets(uris)
-            REQUEST_EXPORT -> pendingExport?.let { type ->
-                val uri=data.data
-                if(uri!=null) exportToUri(uri,type)
-                else {
-                    pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
-                    pendingRichExportSession=null
-                    pendingRichExport=null
-                }
-            }.also {
-                pendingExport = null
-                pendingFolderExportId = null
-            }
+            REQUEST_EXPORT -> exports.onPickerResult(data.data, ::folderPackageSource)
             REQUEST_PDF_PAGES -> uris.firstOrNull()?.let { uri ->
                 chooseDisplayFilter(pdfPrintoutDisplayMode, "PDF 如何显示？") { inverted -> importPdfPages(uri, inverted) }
             }
@@ -1669,8 +1616,9 @@ class MainActivity : Activity() {
             "file:backstage" -> { showBackstage(); true }
             "file:save" -> { if (saveBoundPageSession() && persistWorkspacePreferences()) Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show(); true }
             "file:export-page-pdf" -> {
-                runCatching { if (saveBoundPageSession()) startRichExport(ExportOptions(), false) }
-                    .onFailure { reportBackgroundFailure("导出失败", it) }
+                if (saveBoundPageSession()) {
+                    exports.startOutput(exportSelection(ExportScope.PAGE), pageContentRepository, appearancePreferences)
+                }
                 true
             }
             "file:export-notebook" -> {
@@ -1743,7 +1691,7 @@ class MainActivity : Activity() {
                 setBackgroundColor(TOOLBAR_BACKGROUND)
                 addView(buildDrawingRibbon(), FrameLayout.LayoutParams(MATCH, MATCH))
             }
-        rootLayout.addView(ribbonTabs, LinearLayout.LayoutParams(MATCH, dp(34)))
+        rootLayout.addView(ribbonTabs, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
         rootLayout.addView(drawingRibbon, LinearLayout.LayoutParams(MATCH, dp(50)))
         // Display-only: it must never consume canvas touches or open configuration (settings owns that).
         nativeSyncStatusView = PassiveStatusView(this).apply {
@@ -1792,7 +1740,7 @@ class MainActivity : Activity() {
         workspaceDestinations = FrameLayout(this).apply {
             addView(rootLayout, FrameLayout.LayoutParams(MATCH, MATCH))
         }
-        shell.addView(navigationRail, LinearLayout.LayoutParams(dp(32), MATCH))
+        shell.addView(navigationRail, LinearLayout.LayoutParams(toolbarTargetSize, MATCH))
         shell.addView(workspaceDestinations, LinearLayout.LayoutParams(0, MATCH, 1f))
 
         applyChromeVisibility()
@@ -1827,7 +1775,7 @@ class MainActivity : Activity() {
         (workspaceDestinations.parent as? View)?.setBackgroundColor(TITLE_PURPLE)
         rootLayout.removeView(ribbonTabs)
         ribbonTabs = buildRibbonTabs()
-        rootLayout.addView(ribbonTabs, 0, LinearLayout.LayoutParams(MATCH, dp(34)))
+        rootLayout.addView(ribbonTabs, 0, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
         (drawingRibbon as FrameLayout).apply {
             setBackgroundColor(TOOLBAR_BACKGROUND)
             removeAllViews()
@@ -1861,16 +1809,20 @@ class MainActivity : Activity() {
         navigationRail = buildNavigationRail()
         replace(oldRail, navigationRail)
         floatingToolbox.background = chromeBackground(this, chromePalette.high, ACCENT_PURPLE, 13f)
-        (floatingZoomBar as? ViewGroup)?.apply {
+        floatingZoomBar?.apply {
             background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
-            for (index in 0 until childCount) {
-                (getChildAt(index) as? TextView)?.apply {
-                    setTextColor(TEXT_PRIMARY)
-                    compoundDrawableTintList = ColorStateList.valueOf(TEXT_PRIMARY)
+            val controls = getChildAt(0) as LinearLayout
+            for (index in 0 until controls.childCount) {
+                val button = controls.getChildAt(index)
+                if (button is FrameLayout && button !== floatingZoomLock) {
+                    (button.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(TEXT_PRIMARY)
                 }
             }
         }
-        floatingZoomLabel?.background = chromeSurface(this, chromePalette.high, 8f, BORDER_STRONG)
+        floatingZoomLabel?.apply {
+            setTextColor(TEXT_PRIMARY)
+            background = floatingZoomLabelBackground()
+        }
         nativeSyncStatusView?.apply {
             setTextColor(TEXT_SECONDARY)
             background = chromeSurface(this@MainActivity, chromePalette.high, 8f, chromePalette.line)
@@ -1884,103 +1836,8 @@ class MainActivity : Activity() {
         renderToolShelf()
         applyChromeVisibility()
         refreshViewRibbonState()
-        if (settingsPane != null) {
-            closeBackstage()
-            showBackstage()
-        }
-    }
-
-    private fun showAppearanceSettings(onThemeUpdated: (() -> Unit)? = null) {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        fun render() {
-            val layout = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundColor(chromePalette.surface)
-                setPadding(dp(24), dp(12), dp(24), dp(24))
-            }
-            layout.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(titleIconButton("back", "返回") { dialog.dismiss() }, LinearLayout.LayoutParams(dp(48), dp(48)))
-                addView(workspaceScreenText("外观", R.dimen.ui_text_page_title).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(8) })
-            })
-            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            layout.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            fun section(title: String) {
-                content.addView(optionsSectionTitle(title), LinearLayout.LayoutParams(MATCH, WRAP).apply {
-                    topMargin = dp(16)
-                    bottomMargin = dp(4)
-                })
-            }
-            fun choose(next: ChromeAppearance) {
-                applyChromeAppearance(next)
-                onThemeUpdated?.invoke()
-                render()
-            }
-            fun choices(items: List<Pair<String, String>>, selectedId: String, update: (String) -> ChromeAppearance) {
-                content.addView(DialogActionBar(this).apply {
-                    gravity = Gravity.START
-                    items.forEach { (id, name) ->
-                        addAction(MaterialButton(this@MainActivity).apply {
-                            text = name
-                            styleDialogAction(chromePalette, if (id == selectedId) DialogAction.SUPPORTING else DialogAction.DISMISS)
-                            isCheckable = true
-                            isChecked = id == selectedId
-                            setOnClickListener { choose(update(id)) }
-                        })
-                    }
-                }, LinearLayout.LayoutParams(MATCH, WRAP))
-            }
-            section("颜色来源")
-            choices(listOf("default" to "墨紫", "system" to "系统动态配色", "custom" to "自选主题色"), chromeAppearance.source) {
-                chromeAppearance.copy(source = it)
-            }
-            if (chromeAppearance.source == "system" && !com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
-                content.addView(workspaceScreenText("此设备未提供系统动态配色，当前使用墨紫。", R.dimen.ui_text_body))
-            }
-            if (chromeAppearance.source == "custom") {
-                section("自定义颜色")
-                val colors = LinearLayout(this)
-                for (color in listOf(0xFF6750A4.toInt(), 0xFF2872B5.toInt(), 0xFF307B62.toInt(), 0xFFA34865.toInt(), 0xFFB16C29.toInt())) {
-                    colors.addView(MaterialButton(this).apply {
-                        contentDescription = "主题色 #${Integer.toHexString(color).takeLast(6)}"
-                        backgroundTintList = ColorStateList.valueOf(color)
-                        cornerRadius = dp(24)
-                        minWidth = 0
-                        setOnClickListener { choose(chromeAppearance.copy(seed = color)) }
-                    }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
-                }
-                content.addView(colors)
-                val input = EditText(this).apply {
-                    setSingleLine()
-                    setText(String.format(Locale.ROOT, "#%06X", chromeAppearance.seed and 0xFFFFFF))
-                    contentDescription = "主题色十六进制"
-                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                    styleDialogField(chromePalette)
-                }
-                content.addView(input, LinearLayout.LayoutParams(MATCH, WRAP))
-                content.addView(MaterialButton(this).apply {
-                    text = "应用颜色"
-                    styleDialogAction(chromePalette, DialogAction.PRIMARY)
-                    setOnClickListener {
-                        val value = input.text.toString().trim()
-                        if (Regex("#[0-9a-fA-F]{6}").matches(value)) choose(chromeAppearance.copy(seed = Color.parseColor(value)))
-                        else input.error = "请输入 #RRGGBB 格式的颜色"
-                    }
-                }, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END })
-            }
-            section("明暗模式")
-            choices(listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色"), chromeAppearance.mode) {
-                chromeAppearance.copy(mode = it)
-            }
-            dialog.setContentView(layout)
-            dialog.window?.setBackgroundDrawable(ColorDrawable(chromePalette.surface))
-        }
-        render()
-        dialog.show()
-        dialog.window?.setLayout(MATCH, MATCH)
+        settingsPane?.applyPalette(chromePalette)
+        optionsDialog?.applyAppearance(chromeAppearance, chromePalette)
     }
 
     private fun showNotes() {
@@ -2001,7 +1858,8 @@ class MainActivity : Activity() {
     private fun showBackstage() {
         if (settingsPane != null) return
         toolDetailPopup?.dismiss()
-        settingsPane = buildBackstage(::closeBackstage).also {
+        settingsPane = SettingsBackstage(this, pageContentRepository.root.absolutePath, ::runBackstageCommand).also {
+            it.applyPalette(chromePalette)
             workspaceDestinations.addView(it, FrameLayout.LayoutParams(MATCH, MATCH))
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 it.alpha = 0f
@@ -2022,252 +1880,94 @@ class MainActivity : Activity() {
         updateToggleVisual(settingsDestinationButton, true)
     }
 
-    private fun buildBackstage(onClose: () -> Unit): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(chromePalette.surface)
-
-            val navigation =
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(8), dp(8), dp(8), dp(10))
-                    setBackgroundColor(NAV_BACKGROUND)
-                    addView(backstageNavItem("信息", true) {}, LinearLayout.LayoutParams(MATCH, WRAP))
-                    addView(backstageNavItem("新建", false) { onClose(); showCreateFolderDialog(null) }, LinearLayout.LayoutParams(MATCH, WRAP))
-                    addView(backstageNavItem("打开文件夹", false) { onClose(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, WRAP))
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) })
-                    addView(backstageNavItem("打印", false) { onClose(); showExportDialog(printing = true) }, LinearLayout.LayoutParams(MATCH, WRAP))
-                    addView(backstageNavItem("导出", false) { onClose(); showExportDialog() }, LinearLayout.LayoutParams(MATCH, WRAP))
-                    addView(View(this@MainActivity), LinearLayout.LayoutParams(MATCH, 0, 1f))
-                    addView(backstageNavItem("选项", false) { showOptionsDialog() }, LinearLayout.LayoutParams(MATCH, WRAP))
-                }
-            addView(ScrollView(this@MainActivity).apply {
-                isFillViewport = true
-                setBackgroundColor(NAV_BACKGROUND)
-                addView(navigation, ViewGroup.LayoutParams(MATCH, WRAP))
-            }, LinearLayout.LayoutParams(dp(124), MATCH))
-
-            val notebookList =
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(20), dp(18), dp(24))
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = "文件夹信息"
-                            setTextColor(TEXT_PRIMARY)
-                            setUiTextSize(R.dimen.ui_text_page_title)
-                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                        },
-                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) },
-                    )
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = "笔记文件夹：${pageContentRepository.root.absolutePath}"
-                            setTextColor(TEXT_SECONDARY)
-                            setUiTextSize(R.dimen.ui_text_caption)
-                        },
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-
-                }
-            addView(
-                ScrollView(this@MainActivity).apply { addView(notebookList, ViewGroup.LayoutParams(MATCH, WRAP)) },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
+    private fun runBackstageCommand(command: SettingsBackstage.Command) {
+        if (command == SettingsBackstage.Command.OPTIONS) {
+            showOptionsDialog()
+            return
         }
-
-    private fun backstageNavItem(label: String, selected: Boolean, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER_VERTICAL
-            minHeight = dp(44)
-            setPadding(dp(12), dp(4), dp(8), dp(4))
-            setTextColor(if (selected) chromePalette.onSelected else TEXT_PRIMARY)
-            setUiTextSize(R.dimen.ui_text_body)
-            typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
-            background = chromeBackground(this@MainActivity,
-                if (selected) chromePalette.selected else Color.TRANSPARENT, chromePalette.primary, 12f)
-            setOnClickListener { action() }
+        closeBackstage()
+        when (command) {
+            SettingsBackstage.Command.NEW_FOLDER -> showCreateFolderDialog(null)
+            SettingsBackstage.Command.OPEN_FOLDER -> openWorkspaceFolderPicker()
+            SettingsBackstage.Command.PRINT -> showExportDialog(printing = true)
+            SettingsBackstage.Command.EXPORT -> showExportDialog()
+            SettingsBackstage.Command.OPTIONS -> Unit
         }
+    }
 
     private fun showOptionsDialog(focusDefaultBackground: Boolean = false) {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(buildOptionsPage(dialog, focusDefaultBackground))
-        dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(chromePalette.surface))
-            setLayout(MATCH, MATCH)
+        if (optionsDialog != null) return
+        optionsDialog = WorkspaceOptionsDialog(
+            this,
+            onAppearanceChange = ::applyChromeAppearance,
+            onSync = ::showSyncOptions,
+            generalContent = { palette, focus, refresh ->
+                val state = GeneralOptions.State(
+                    appearancePreferences, predictionEnabled, undoDoubleTapRedoEnabled,
+                    imageImportDisplayMode, pdfPrintoutDisplayMode, nativeSyncStatus, pageContentRepository.root.name,
+                )
+                GeneralOptions(this, palette, state) { action ->
+                    performGeneralOption(action, refresh)
+                }.build(focus)
+            },
+            shortcutContent = { palette, refresh ->
+                ShortcutOptions(
+                    this, palette, xiaomiPenShortcutSettings, keyboardShortcutSettings, toolShelf.tools,
+                    drawingRibbonTools(), ::applyShortcutOptions, refresh,
+                ).build()
+            },
+        ).also {
+            it.show(chromeAppearance, chromePalette, focusDefaultBackground) { optionsDialog = null }
         }
     }
 
-    private fun optionsSidebarWidth() = dp(if (resources.configuration.screenWidthDp >= 600) 160 else 112)
-
-    private fun buildOptionsSidebar(dialog: Dialog, shortcuts: Boolean): View = ScrollView(this).apply {
-        setBackgroundColor(NAV_BACKGROUND)
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(14))
-            fun item(label: String, selected: Boolean = false, action: () -> Unit) {
-                addView(backstageNavItem(label, selected, action), LinearLayout.LayoutParams(MATCH, WRAP))
-            }
-            item("←  返回") { dialog.dismiss() }
-            addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply {
-                setMargins(dp(4), dp(4), dp(4), dp(8))
-            })
-            item("常规", !shortcuts) { if (shortcuts) dialog.setContentView(buildOptionsPage(dialog)) }
-            item("快捷键", shortcuts) { if (!shortcuts) dialog.setContentView(buildShortcutOptionsPage(dialog)) }
-            item("外观") {
-                showAppearanceSettings {
-                    dialog.window?.setBackgroundDrawable(ColorDrawable(chromePalette.surface))
-                    dialog.setContentView(if (shortcuts) buildShortcutOptionsPage(dialog) else buildOptionsPage(dialog))
+    private fun performGeneralOption(action: GeneralOptions.Action, refresh: () -> Unit) {
+        when (action) {
+            is GeneralOptions.Action.ChooseBackground -> {
+                showBackgroundFormatChooser(action.anchor, appearancePreferences.defaultBackground, false) { format ->
+                    appearancePreferences = appearancePreferences.copy(defaultBackground = format)
+                    lastPageTemplateSettings.backgroundFormat = format
+                    persistLastPageTemplate()
+                    persistAppearancePreferences()
+                    action.selected(format)
                 }
             }
-            item("同步") { showSyncOptions() }
-        }, ViewGroup.LayoutParams(MATCH, WRAP))
-    }
-
-    private fun optionSwitch(checked: Boolean, onToggle: (Boolean) -> Unit) = MaterialSwitch(this).apply {
-        isChecked = checked
-        styleChromeSwitch(chromePalette)
-        setOnCheckedChangeListener { _, active -> onToggle(active) }
-    }
-
-    private fun buildOptionsPage(dialog: Dialog, focusDefaultBackground: Boolean = false): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(chromePalette.surface)
-            addView(buildOptionsSidebar(dialog, shortcuts = false), LinearLayout.LayoutParams(optionsSidebarWidth(), MATCH))
-
-            val settings =
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(20), dp(18), dp(28))
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = "墨笺选项"
-                            setTextColor(TEXT_PRIMARY)
-                            setUiTextSize(R.dimen.ui_text_page_title)
-                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                        },
-                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(16) },
-                    )
-                    addView(optionsSectionTitle("绘图与页面"), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
-
-                    val backgroundValue = settingsValueButton(appearancePreferences.defaultBackground.label)
-                    backgroundValue.setOnClickListener { anchor ->
-                        showBackgroundFormatChooser(anchor, appearancePreferences.defaultBackground, false) { format ->
-                            appearancePreferences = appearancePreferences.copy(defaultBackground = format)
-                            lastPageTemplateSettings.backgroundFormat = format
-                            persistLastPageTemplate()
-                            persistAppearancePreferences()
-                            backgroundValue.text = format.label
-                        }
-                    }
-                    val backgroundRow = settingsRow("默认页面背景", "用于以后新建的页面；页面中的背景菜单只修改当前页。", backgroundValue)
-                    addView(backgroundRow, LinearLayout.LayoutParams(MATCH, WRAP))
-                    if (focusDefaultBackground) backgroundRow.post {
-                        backgroundRow.requestRectangleOnScreen(android.graphics.Rect(0, 0, backgroundRow.width, backgroundRow.height), true)
-                        backgroundValue.requestFocus()
-                    }
-                    addView(settingsRow("页面暗色模式", "应用于所有页面", optionSwitch(appearancePreferences.darkBackground) {
-                        toggleGlobalPageTheme()
-                        dialog.setContentView(buildOptionsPage(dialog))
-                    }), LinearLayout.LayoutParams(MATCH, WRAP))
-
-                    addView(settingsRow("笔迹预测", "降低快速书写延迟", optionSwitch(predictionEnabled) { checked ->
-                        predictionEnabled = checked
-                        persistWorkspacePreferences()
-                    }), LinearLayout.LayoutParams(MATCH, WRAP))
-
-                    addView(settingsRow("双击撤销重做", "开启后，单击撤销会等待 0.3 秒。", optionSwitch(undoDoubleTapRedoEnabled) { checked ->
-                        undoTap.flush()
-                        undoDoubleTapRedoEnabled = checked
-                        persistWorkspacePreferences()
-                    }), LinearLayout.LayoutParams(MATCH, WRAP))
-
-                    if (appearancePreferences.darkBackground) {
-                        val imageFilterValue = settingsValueButton(imageImportDisplayMode.label)
-                        imageFilterValue.setOnClickListener {
-                            imageImportDisplayMode = nextImportDisplayMode(imageImportDisplayMode)
-                            imageFilterValue.text = imageImportDisplayMode.label
-                            persistWorkspacePreferences()
-                        }
-                        addView(
-                            settingsRow(
-                                "暗色模式图片导入",
-                                "默认自动反色，不询问；可改为询问或保持原图。",
-                                imageFilterValue,
-                            ),
-                            LinearLayout.LayoutParams(MATCH, WRAP),
-                        )
-
-                        val pdfFilterValue = settingsValueButton(pdfPrintoutDisplayMode.label)
-                        pdfFilterValue.setOnClickListener {
-                            pdfPrintoutDisplayMode = nextImportDisplayMode(pdfPrintoutDisplayMode)
-                            pdfFilterValue.text = pdfPrintoutDisplayMode.label
-                            persistWorkspacePreferences()
-                        }
-                        addView(
-                            settingsRow(
-                                "暗色模式 PDF 显示",
-                                "导入 PDF 和插入打印样式时的显示方式；保留原始 PDF 文件。",
-                                pdfFilterValue,
-                            ),
-                            LinearLayout.LayoutParams(MATCH, WRAP),
-                        )
-                    }
-
-                    addView(optionsSectionTitle("整页视图"), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16); bottomMargin = dp(6) })
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
-                    val toolbarValue = settingsValueButton("配置")
-                    toolbarValue.setOnClickListener { showFullPageToolbarOptions() }
-                    addView(
-                        settingsRow(
-                            "快捷工具栏",
-                            "添加或移除任意开始、绘图按钮；整页视图中可横向滑动使用。",
-                            toolbarValue,
-                        ),
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-
-                    // Sync configuration lives only here; the canvas status overlay is display-only.
-                    addView(optionsSectionTitle("同步"), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16); bottomMargin = dp(6) })
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
-                    val nativeSyncValue = settingsValueButton("配置")
-                    nativeSyncValue.setOnClickListener { showNativeSyncOptions() }
-                    addView(
-                        settingsRow("原生 HTTPS 同步", nativeSyncStatus, nativeSyncValue),
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-                    val folderValue = settingsValueButton("选择")
-                    folderValue.setOnClickListener { openWorkspaceFolderPicker() }
-                    addView(
-                        settingsRow("笔记文件夹", pageContentRepository.root.name, folderValue),
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-                    val reloadFolder = settingsValueButton("重新加载")
-                    reloadFolder.setOnClickListener { refreshSharedWorkspace(true) }
-                    addView(
-                        settingsRow("重新加载笔记文件夹", "重新扫描当前文件夹中的笔记。", reloadFolder),
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-                    val folderPermission = settingsValueButton("设置")
-                    folderPermission.setOnClickListener { openSharedStoragePermission() }
-                    addView(
-                        settingsRow("笔记文件夹权限", "授予或检查本机存储访问权限。", folderPermission),
-                        LinearLayout.LayoutParams(MATCH, WRAP),
-                    )
-                }
-            addView(
-                ScrollView(this@MainActivity).apply {
-                    isFillViewport = true
-                    addView(settings, ViewGroup.LayoutParams(MATCH, WRAP))
-                },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
+            GeneralOptions.Action.TogglePageTheme -> {
+                toggleGlobalPageTheme()
+                refresh()
+            }
+            is GeneralOptions.Action.SetPrediction -> {
+                predictionEnabled = action.enabled
+                persistWorkspacePreferences()
+            }
+            is GeneralOptions.Action.SetUndoDoubleTap -> {
+                undoTap.flush()
+                undoDoubleTapRedoEnabled = action.enabled
+                persistWorkspacePreferences()
+            }
+            GeneralOptions.Action.CycleImageImport -> {
+                imageImportDisplayMode = nextImportDisplayMode(imageImportDisplayMode)
+                persistWorkspacePreferences()
+                refresh()
+            }
+            GeneralOptions.Action.CyclePdfDisplay -> {
+                pdfPrintoutDisplayMode = nextImportDisplayMode(pdfPrintoutDisplayMode)
+                persistWorkspacePreferences()
+                refresh()
+            }
+            GeneralOptions.Action.ConfigureToolbar -> showFullPageToolbarOptions()
+            GeneralOptions.Action.ConfigureSync -> showNativeSyncOptions()
+            GeneralOptions.Action.SelectFolder -> openWorkspaceFolderPicker()
+            GeneralOptions.Action.ReloadFolder -> refreshSharedWorkspace(true)
+            GeneralOptions.Action.ManageFolderPermission -> openSharedStoragePermission()
         }
+    }
+
+    private fun applyShortcutOptions() {
+        xiaomiGestureInterpreter.doubleTapMillis = xiaomiPenShortcutSettings.doubleTapMillis
+        xiaomiGestureInterpreter.holdMillis = xiaomiPenShortcutSettings.holdMillis
+        persistWorkspacePreferences()
+    }
 
     private fun showFullPageToolbarOptions() {
         val dialog = Dialog(this)
@@ -2293,7 +1993,9 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(16), 0, dp(18), 0)
                     setBackgroundColor(NAV_BACKGROUND)
-                    addView(backstageNavItem("←  返回选项", false) { dialog.dismiss() }, LinearLayout.LayoutParams(dp(150), dp(48)))
+                    addView(this@MainActivity.settingsNavigationItem("←  返回选项") { dialog.dismiss() }.apply {
+                        styleSettingsNavigation(chromePalette)
+                    }, LinearLayout.LayoutParams(dp(150), dp(48)))
                     addView(
                         TextView(this@MainActivity).apply {
                             text = "整页视图快捷工具栏"
@@ -2322,11 +2024,11 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(26), dp(18), dp(26), dp(28))
-                    addView(optionsSectionTitle("已添加"), LinearLayout.LayoutParams(MATCH, dp(38)))
+                    addView(this@MainActivity.settingsSectionTitle("已添加", chromePalette), LinearLayout.LayoutParams(MATCH, dp(38)))
                     fullPageToolbarConfig.ids.mapNotNull { id -> catalog.firstOrNull { it.id == id } }.forEach { descriptor ->
                         addView(fullPageToolbarOptionRow(descriptor, selected = true, refresh), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
                     }
-                    addView(optionsSectionTitle("可添加"), LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(10) })
+                    addView(this@MainActivity.settingsSectionTitle("可添加", chromePalette), LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(10) })
                     catalog.filterNot { fullPageToolbarConfig.contains(it.id) }.forEach { descriptor ->
                         addView(fullPageToolbarOptionRow(descriptor, selected = false, refresh), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
                     }
@@ -2365,7 +2067,8 @@ class MainActivity : Activity() {
                 TextView(this@MainActivity).apply {
                     text = if (selected) "移除" else "添加"
                     gravity = Gravity.CENTER
-                    minHeight = dp(40)
+                    minHeight = dp(48)
+                    minWidth = dp(48)
                     setPadding(dp(10), dp(4), dp(10), dp(4))
                     setTextColor(if (selected) labelColor else ACCENT_PURPLE)
                     background = chromeBackground(this@MainActivity, Color.TRANSPARENT, chromePalette.primary, 8f)
@@ -2419,306 +2122,6 @@ class MainActivity : Activity() {
             }
         }
         loadRemainingPreferences(prefs)
-    }
-
-    private fun buildShortcutOptionsPage(dialog: Dialog): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(chromePalette.surface)
-            addView(buildOptionsSidebar(dialog, shortcuts = true), LinearLayout.LayoutParams(optionsSidebarWidth(), MATCH))
-
-            val body =
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(20), dp(18), dp(24))
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = "快捷键"
-                            setTextColor(TEXT_PRIMARY)
-                            setUiTextSize(R.dimen.ui_text_page_title)
-                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                        },
-                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) },
-                    )
-                    addView(optionsSectionTitle("触控笔"), LinearLayout.LayoutParams(MATCH, dp(36)))
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
-                    addView(
-                        shortcutTimingRow("双击间隔", 150, 600, xiaomiPenShortcutSettings.doubleTapMillis.toInt()) { value ->
-                            xiaomiPenShortcutSettings.doubleTapMillis = value.toLong()
-                            xiaomiGestureInterpreter.doubleTapMillis = value.toLong()
-                            persistWorkspacePreferences()
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(64)),
-                    )
-                    addView(
-                        shortcutTimingRow("按住阈值", 200, 1_200, xiaomiPenShortcutSettings.holdMillis.toInt()) { value ->
-                            xiaomiPenShortcutSettings.holdMillis = value.toLong()
-                            xiaomiGestureInterpreter.holdMillis = value.toLong()
-                            persistWorkspacePreferences()
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(64)),
-                    )
-                    XiaomiStylusKey.entries.forEach { key ->
-                        val profile = xiaomiPenShortcutSettings.profile(key)
-                        val label = if (key == XiaomiStylusKey.PAGE_UP) "上键（远离笔尖）" else "下键（靠近笔尖）"
-                        addView(optionsSectionTitle(label), LinearLayout.LayoutParams(MATCH, dp(42)).apply { topMargin = dp(8) })
-                        addView(stylusBindingSettingsRow("单击", profile.single, holdOnly = false, allowLassoContext = true, dialog), LinearLayout.LayoutParams(MATCH, dp(46)))
-                        addView(stylusBindingSettingsRow("双击", profile.double, holdOnly = false, allowLassoContext = false, dialog), LinearLayout.LayoutParams(MATCH, dp(46)))
-                        addView(stylusBindingSettingsRow("按住", profile.hold, holdOnly = true, allowLassoContext = false, dialog), LinearLayout.LayoutParams(MATCH, dp(46)))
-                    }
-
-                    addView(optionsSectionTitle("键盘"), LinearLayout.LayoutParams(MATCH, dp(54)).apply { topMargin = dp(16) })
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
-                    ShortcutCategory.entries.forEach { category ->
-                        val actions = ShortcutActionCatalog.actions(toolShelf.tools).filter { it.category == category }
-                        if (actions.isEmpty()) return@forEach
-                        addView(optionsSectionTitle(category.label), LinearLayout.LayoutParams(MATCH, dp(38)))
-                        actions.forEach { descriptor ->
-                            addView(shortcutBindingRow(descriptor, dialog), LinearLayout.LayoutParams(MATCH, dp(52)))
-                        }
-                    }
-                }
-            addView(
-                ScrollView(this@MainActivity).apply { isFillViewport = true; addView(body, ViewGroup.LayoutParams(MATCH, WRAP)) },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
-        }
-
-    private fun shortcutTimingRow(title: String, minimum: Int, maximum: Int, current: Int, onChanged: (Int) -> Unit): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val valueLabel =
-                TextView(this@MainActivity).apply {
-                    text = "$current ms"
-                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                    setTextColor(ACCENT_PURPLE)
-                    setUiTextSize(R.dimen.ui_text_caption)
-                }
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = title
-                    gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(TEXT_PRIMARY)
-                    setUiTextSize(R.dimen.ui_text_compact)
-                },
-                LinearLayout.LayoutParams(dp(100), MATCH),
-            )
-            addView(
-                SeekBar(this@MainActivity).apply {
-                    max = maximum - minimum
-                    progress = current.coerceIn(minimum, maximum) - minimum
-                    setOnSeekBarChangeListener(
-                        object : SeekBar.OnSeekBarChangeListener {
-                            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                                val value = minimum + progress
-                                valueLabel.text = "$value ms"
-                                if (fromUser) onChanged(value)
-                            }
-                            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-                        },
-                    )
-                },
-                LinearLayout.LayoutParams(0, dp(42), 1f),
-            )
-            addView(valueLabel, LinearLayout.LayoutParams(dp(82), MATCH))
-        }
-
-    private fun stylusBindingSettingsRow(
-        title: String,
-        binding: StylusActionBinding,
-        holdOnly: Boolean,
-        allowLassoContext: Boolean,
-        dialog: Dialog,
-    ): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = title
-                    gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(TEXT_PRIMARY)
-                    setUiTextSize(R.dimen.ui_text_compact)
-                },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
-            addView(
-                settingsValueButton(stylusBindingLabel(binding)).apply {
-                    setOnClickListener {
-                        showStylusBindingChooser(this, binding, holdOnly, allowLassoContext) { dialog.setContentView(buildShortcutOptionsPage(dialog)) }
-                    }
-                },
-                LinearLayout.LayoutParams(dp(170), dp(36)),
-            )
-        }
-
-    private fun stylusBindingLabel(binding: StylusActionBinding): String =
-        when (binding.type) {
-            StylusBindingType.TOGGLE_TOOL,
-            StylusBindingType.HOLD_TOOL -> toolShelf.tools.firstOrNull { it.id == binding.toolId }?.displayName ?: binding.type.label
-            else -> binding.type.label
-        }
-
-    private fun showStylusBindingChooser(
-        anchor: View,
-        binding: StylusActionBinding,
-        holdOnly: Boolean,
-        allowLassoContext: Boolean,
-        refresh: () -> Unit,
-    ) {
-        val types =
-            if (holdOnly) listOf(StylusBindingType.NONE, StylusBindingType.HOLD_TOOL)
-            else buildList {
-                add(StylusBindingType.NONE)
-                add(StylusBindingType.TOGGLE_TOOL)
-                if (allowLassoContext) add(StylusBindingType.LASSO_CONTEXT)
-                add(StylusBindingType.UNDO)
-                add(StylusBindingType.REDO)
-                add(StylusBindingType.NEXT_TOOL)
-                add(StylusBindingType.PREVIOUS_TOOL)
-            }
-        val tools = drawingRibbonTools()
-        val items = types.map { type ->
-            val toolSubmenu =
-                if (type == StylusBindingType.TOGGLE_TOOL || type == StylusBindingType.HOLD_TOOL) {
-                    tools.map { tool ->
-                        MojianCommandMenu.Item(
-                            label = tool.displayName,
-                            icon = when (tool.kind) {
-                                DrawingToolKind.PEN -> "pen"
-                                DrawingToolKind.HIGHLIGHTER -> "highlight"
-                                DrawingToolKind.ERASER -> "eraser"
-                                DrawingToolKind.SHAPE -> "shapes"
-                        DrawingToolKind.LASSO -> "lasso"
-                            },
-                            checked = binding.type == type && binding.toolId == tool.id,
-                            action = {
-                                binding.type = type
-                                binding.toolId = tool.id
-                                persistWorkspacePreferences()
-                                refresh()
-                            },
-                        )
-                    }
-                } else emptyList()
-            MojianCommandMenu.Item(
-                label = type.label,
-                icon = when (type) {
-                    StylusBindingType.NONE -> "eye_off"
-                    StylusBindingType.TOGGLE_TOOL, StylusBindingType.HOLD_TOOL -> "pen"
-                    StylusBindingType.LASSO_CONTEXT -> "lasso"
-                    StylusBindingType.UNDO, StylusBindingType.PREVIOUS_TOOL -> "arrow_undo"
-                    StylusBindingType.REDO, StylusBindingType.NEXT_TOOL -> "arrow_redo"
-                },
-                checked = binding.type == type,
-                submenu = toolSubmenu,
-                action = if (toolSubmenu.isEmpty()) {
-                    {
-                        binding.type = type
-                        binding.toolId = null
-                        persistWorkspacePreferences()
-                        refresh()
-                    }
-                } else null,
-            )
-        }
-        MojianCommandMenu.show(this, anchor, items, widthDp = 238)
-    }
-
-    private fun shortcutBindingRow(descriptor: ShortcutActionDescriptor, dialog: Dialog): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = descriptor.label
-                    gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(TEXT_PRIMARY)
-                    setUiTextSize(R.dimen.ui_text_caption)
-                },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
-            val chord = keyboardShortcutSettings.bindings[descriptor.id]
-            addView(
-                settingsValueButton(chord?.displayName ?: "未设置").apply {
-                    setOnClickListener { showShortcutCaptureDialog(descriptor, dialog) }
-                },
-                LinearLayout.LayoutParams(dp(132), dp(36)),
-            )
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = "×"
-                    gravity = Gravity.CENTER
-                    setTextColor(if (chord == null) TEXT_SECONDARY else TEXT_PRIMARY)
-                    setUiTextSize(R.dimen.ui_text_body)
-                    isEnabled = chord != null
-                    setOnClickListener {
-                        keyboardShortcutSettings.clear(descriptor.id)
-                        persistWorkspacePreferences()
-                        dialog.setContentView(buildShortcutOptionsPage(dialog))
-                    }
-                },
-                LinearLayout.LayoutParams(dp(42), dp(36)),
-            )
-        }
-
-    private fun showShortcutCaptureDialog(descriptor: ShortcutActionDescriptor, owner: Dialog) {
-        val capture = Dialog(this)
-        capture.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        capture.setContentView(
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(24), dp(20), dp(20), dp(16))
-                background = chromeSurface(this@MainActivity, chromePalette.high, 28f, chromePalette.line)
-                addView(
-                    TextView(this@MainActivity).apply {
-                        text = "设置 ${descriptor.label}"
-                        setTextColor(TEXT_PRIMARY)
-                        setUiTextSize(R.dimen.ui_text_dialog_title)
-                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    },
-                    LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
-                )
-                addView(
-                    TextView(this@MainActivity).apply {
-                        text = "按下新的组合键"
-                        setTextColor(TEXT_SECONDARY)
-                        setUiTextSize(R.dimen.ui_text_body)
-                        gravity = Gravity.CENTER_VERTICAL
-                    },
-                    LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) },
-                )
-                addView(
-                    MaterialButton(this@MainActivity).apply {
-                        text = "取消"
-                        styleDialogAction(chromePalette, DialogAction.DISMISS)
-                        setOnClickListener { capture.dismiss() }
-                    },
-                    LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END },
-                )
-            },
-        )
-        capture.setOnKeyListener { _, _, event ->
-            if (event.device?.name == "Xiaomi Smart Pen Keyboard") {
-                Toast.makeText(this, "触控笔按键请在上方设置", Toast.LENGTH_SHORT).show()
-                return@setOnKeyListener true
-            }
-            val chord = ShortcutKeyChord.fromEvent(event) ?: return@setOnKeyListener false
-            keyboardShortcutSettings.assign(descriptor.id, chord)
-            persistWorkspacePreferences()
-            capture.dismiss()
-            owner.setContentView(buildShortcutOptionsPage(owner))
-            true
-        }
-        capture.show()
-        capture.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(32)), WRAP)
-        }
     }
 
     private fun loadRemainingPreferences(prefs: android.content.SharedPreferences) {
@@ -2787,9 +2190,9 @@ class MainActivity : Activity() {
         val width = host.width; val height = host.height
         if (width <= 0 || height <= 0) return
         val theme = appearancePreferences.darkBackground
-        val remembered = pageViewports.recall(PageSessionKey(page.id))
+        val remembered = editorPages.viewport(PageSessionKey(page.id))
         val matrix = ViewportState().apply { remembered?.let(::restore) }.documentToViewMatrix()
-        val session = exportSession(notebook.id, listOf(page), pageContentRepository)
+        val session = exports.createSession(notebook.id, listOf(page), pageContentRepository, appearancePreferences)
         // Discard the old-theme bitmap while the existing offscreen renderer rebuilds this pane.
         clearPreview(host)
         ioExecutor.execute {
@@ -2806,7 +2209,7 @@ class MainActivity : Activity() {
             }
             session.cancel()
             runOnUiThread {
-                richExportSessions.remove(session)
+                exports.releaseSession(session)
                 val current = !isDestroyed && splitViewState.enabled && splitViewState.focusedSide != side &&
                     splitAppearanceRevision == revision && splitViewState.location(side) == location && appearancePreferences.darkBackground == theme &&
                     host.width == width && host.height == height
@@ -2943,50 +2346,6 @@ class MainActivity : Activity() {
             .apply()
     }
 
-    private fun optionsSectionTitle(label: String): TextView =
-        TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(TEXT_PRIMARY)
-            setUiTextSize(R.dimen.ui_text_compact)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-
-    private fun settingsRow(title: String, description: String, valueView: View): View =
-        LinearLayout(this).apply {
-            val config = resources.configuration
-            val stacked = config.screenWidthDp < 600 && config.fontScale > 1.25f && valueView !is MaterialSwitch
-            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-            val labels = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(workspaceScreenText(title, R.dimen.ui_text_body).apply { setTextColor(TEXT_PRIMARY) })
-                if (description.isNotBlank()) addView(TextView(this@MainActivity).apply {
-                    text = description
-                    setTextColor(TEXT_SECONDARY)
-                    setUiTextSize(R.dimen.ui_text_compact)
-                })
-            }
-            addView(labels, if (stacked) LinearLayout.LayoutParams(MATCH, WRAP) else LinearLayout.LayoutParams(0, WRAP, 1f))
-            if (valueView is MaterialSwitch) valueView.contentDescription = title
-            addView(valueView, LinearLayout.LayoutParams(WRAP, WRAP).apply {
-                if (stacked) { gravity = Gravity.END; topMargin = dp(4) }
-                else marginStart = dp(8)
-            })
-        }
-
-    private fun settingsValueButton(value: String): TextView =
-        TextView(this).apply {
-            text = value
-            gravity = Gravity.CENTER
-            minHeight = dp(40)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            setTextColor(chromePalette.onSelected)
-            setUiTextSize(R.dimen.ui_text_body)
-            background = chromeBackground(this@MainActivity, chromePalette.selected, chromePalette.primary, 12f)
-        }
-
     private fun buildRibbonTabs(): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3039,7 +2398,7 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(10), dp(2))
+                    setPadding(dp(6), 0, dp(10), 0)
                     addView(insertCommandButton("table", "表格", action = ::showTablePicker))
                     addView(verticalDivider())
                     addView(insertCommandButton("attach", "文件附件") { launchDocumentPicker(REQUEST_ATTACHMENT, "*/*") })
@@ -3065,7 +2424,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(7), 0, dp(7), 0)
-            background = chromeBackground(this@MainActivity, Color.TRANSPARENT, chromePalette.primary, 8f)
+            background = compactToolbarBackground(
+                chromeBackground(this@MainActivity, Color.TRANSPARENT, chromePalette.primary, 8f),
+                visualWidth = 40,
+                visualHeight = 46,
+            )
             addView(
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(icon))
@@ -3076,7 +2439,7 @@ class MainActivity : Activity() {
             setOnClickListener { action(this) }
             contentDescription = label
             setDarkTooltip(this, label)
-            layoutParams = LinearLayout.LayoutParams(dp(40), MATCH)
+            layoutParams = toolbarTarget()
         }
 
     private fun buildNavigationRail(): View =
@@ -3100,14 +2463,14 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(8), dp(2))
+                    setPadding(dp(6), 0, dp(8), 0)
                 }
             addView(
                 HorizontalScrollView(this@MainActivity).apply {
                     isHorizontalScrollBarEnabled = false
                     addView(toolShelfRow, ViewGroup.LayoutParams(WRAP, MATCH))
                 },
-                LinearLayout.LayoutParams(MATCH, dp(48)),
+                LinearLayout.LayoutParams(MATCH, MATCH),
             )
 
             toolDetailRow =
@@ -3126,7 +2489,7 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(8), dp(2))
+                    setPadding(dp(6), 0, dp(8), 0)
 
                     addHomeCommand(HomeCommand.PASTE)
                     addHomeCommand(HomeCommand.CUT)
@@ -3139,12 +2502,12 @@ class MainActivity : Activity() {
                         contentDescription = "复制选项"
                         setDarkTooltip(this, "复制选项")
                         setOnClickListener { showCopyOptions(this) }
-                    }, LinearLayout.LayoutParams(dp(18), dp(42)))
+                    }, toolbarTarget())
                     addHomeCommand(HomeCommand.FORMAT_PAINTER)
                     addView(verticalDivider())
 
-                    addView(homeDropdownButton("无衬线", HomeCommand.FONT_FAMILY), LinearLayout.LayoutParams(dp(90), dp(38)))
-                    addView(homeDropdownButton("16", HomeCommand.FONT_SIZE), LinearLayout.LayoutParams(dp(52), dp(38)).apply { marginStart = dp(4) })
+                    addView(homeDropdownButton("无衬线", HomeCommand.FONT_FAMILY), toolbarTarget(90))
+                    addView(homeDropdownButton("16", HomeCommand.FONT_SIZE), toolbarTarget(52).apply { marginStart = dp(4) })
                     for (
                         command in
                             listOf(
@@ -3192,17 +2555,17 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(8), dp(2))
+                    setPadding(dp(6), 0, dp(8), 0)
 
                     fullViewButton =
                         commandButton("full_screen_maximize", "整页视图", fullPageMode) { setFullPageMode(true) }
-                    addView(fullViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(fullViewButton, toolbarTarget())
                     normalViewButton =
                         commandButton("panel_left", "普通视图", !fullPageMode) { setFullPageMode(false) }
-                    addView(normalViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(normalViewButton, toolbarTarget())
                     splitViewButton =
                         commandButton("split_view", "拆分视图", splitViewState.enabled) { toggleSplitView() }
-                    addView(splitViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(splitViewButton, toolbarTarget())
                     addView(verticalDivider())
 
                     zoomLockButton =
@@ -3211,27 +2574,27 @@ class MainActivity : Activity() {
                             persistWorkspacePreferences()
                             refreshViewRibbonState()
                         }
-                    addView(zoomLockButton, LinearLayout.LayoutParams(dp(38), dp(42)))
+                    addView(zoomLockButton, toolbarTarget())
                     zoomPercentButton = zoomValueButton()
-                    addView(zoomPercentButton, LinearLayout.LayoutParams(dp(70), dp(34)).apply { marginEnd = dp(3) })
+                    addView(zoomPercentButton, toolbarTarget(70).apply { marginEnd = dp(3) })
                     zoomInButton = commandButton("zoom_in", "放大", false) { zoomByStep(1) }
-                    addView(zoomInButton, LinearLayout.LayoutParams(dp(38), dp(42)))
+                    addView(zoomInButton, toolbarTarget())
                     zoomOutButton = commandButton("zoom_out", "缩小", false) { zoomByStep(-1) }
-                    addView(zoomOutButton, LinearLayout.LayoutParams(dp(38), dp(42)))
+                    addView(zoomOutButton, toolbarTarget())
                     zoomResetViewButton = zoomResetButton()
-                    addView(zoomResetViewButton, LinearLayout.LayoutParams(dp(54), dp(34)).apply { marginStart = dp(2) })
+                    addView(zoomResetViewButton, toolbarTarget(54).apply { marginStart = dp(2) })
                     pageWidthViewButton = commandButton("page_width", "页宽", false) { fitPageWidth() }
-                    addView(pageWidthViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(pageWidthViewButton, toolbarTarget())
                     addView(verticalDivider())
 
                     addView(
                         pageBoundCommand("rule_lines", "基准线") { anchor -> showBackgroundFormatMenu(anchor) },
-                        LinearLayout.LayoutParams(dp(40), dp(42)),
+                        toolbarTarget(),
                     )
-                    addView(pageColorButton(), LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(pageColorButton(), toolbarTarget())
                     addView(
                         pageBoundCommand("document_page", "纸张大小") { anchor -> showPaperSizeMenu(anchor) },
-                        LinearLayout.LayoutParams(dp(40), dp(42)),
+                        toolbarTarget(),
                     )
                     pageTitleViewButton =
                         pageBoundCommand(
@@ -3241,7 +2604,7 @@ class MainActivity : Activity() {
                         ) {
                             updateCurrentPageView { it.pageTitleVisible = !it.pageTitleVisible }
                         }
-                    addView(pageTitleViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(pageTitleViewButton, toolbarTarget())
                     backgroundViewButton =
                         pageBoundCommand(
                             "weather_moon",
@@ -3250,14 +2613,14 @@ class MainActivity : Activity() {
                         ) {
                             toggleGlobalPageTheme()
                         }
-                    addView(backgroundViewButton, LinearLayout.LayoutParams(dp(40), dp(42)))
+                    addView(backgroundViewButton, toolbarTarget())
                 },
                 ViewGroup.LayoutParams(WRAP, MATCH),
             )
         }
 
     private fun LinearLayout.addHomeCommand(command: HomeCommand, redAccent: Boolean = false) {
-        addView(homeCommandButton(command, redAccent), LinearLayout.LayoutParams(dp(36), dp(42)))
+        addView(homeCommandButton(command, redAccent), toolbarTarget())
     }
 
     private fun homeCommandButton(command: HomeCommand, redAccent: Boolean = command == HomeCommand.TAG || command == HomeCommand.FIND_TAGS): View =
@@ -3279,7 +2642,6 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = label
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), 0, dp(5), 0)
             fluentIcon("caret_down")?.let { caret ->
                 caret.setTint(TEXT_SECONDARY)
                 caret.setBounds(0, 0, dp(18), dp(18))
@@ -3289,7 +2651,11 @@ class MainActivity : Activity() {
             setTextColor(TEXT_PRIMARY)
             setUiTextSize(R.dimen.ui_text_compact)
             maxLines = 1
-            background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
+            background = compactToolbarBackground(
+                rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG),
+                visualHeight = 38,
+            )
+            setPadding(dp(9), 0, dp(5), 0)
             setOnClickListener { performHomeCommand(command, this) }
             contentDescription = command.label
             setDarkTooltip(this, command.label)
@@ -3818,7 +3184,9 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 addView(tabHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-                addView(optionsHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+                addView(ScrollView(this@MainActivity).apply {
+                    addView(optionsHost, FrameLayout.LayoutParams(MATCH, WRAP))
+                }, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dp(4) })
                 addView(actionHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
             }
         renderDialog()
@@ -3951,25 +3319,22 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 setPadding(dp(5), 0, dp(5), 0)
-                addView(titleIconButton("new_folder", "新建文件夹") { showNavigationAddMenu(it) }, LinearLayout.LayoutParams(dp(30), dp(34)))
-                addPageButton = titleIconButton("new_page", "新建页面") {
+                addView(commandButton("new_folder", "新建文件夹", false) { showNavigationAddMenu(it) }, toolbarTarget())
+                addPageButton = commandButton("new_page", "新建页面", false) {
                     if (notebookLibrary.managementFolder() != null) showNewPageTemplateDialog()
                     else Toast.makeText(this@MainActivity, "请选择用于存放页面的文件夹", Toast.LENGTH_SHORT).show()
                 }
-                addView(addPageButton, LinearLayout.LayoutParams(dp(30), dp(34)))
-                addView(titleIconButton("collapse", "全部折叠") {
+                addView(addPageButton, toolbarTarget())
+                addView(commandButton("collapse", "全部折叠", false) {
                     notebookLibrary.notebooks.forEach { book -> book.expanded = false; book.allSections().forEach { it.expanded = false } }
                     persistWorkspacePreferences(saveLibrary = false)
                     renderSections()
-                }, LinearLayout.LayoutParams(dp(30), dp(34)))
-            }, LinearLayout.LayoutParams(MATCH, dp(40)))
+                }, toolbarTarget())
+            }, LinearLayout.LayoutParams(MATCH, toolbarTargetSize + dp(6)))
             sectionList = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setOnDragListener { _, event ->
-                    when (event.localState) {
-                        is NavigationDragPayload.Page -> handlePageListDrag(sectionList, event)
-                        else -> handleSectionListDrag(event)
-                    }
+                directoryTree.bindDrops(this, { notebookLibrary }) { action ->
+                    runDirectoryMutation { notebookLibrary.action() }
                 }
             }
             addView(ScrollView(this@MainActivity).apply {
@@ -4126,22 +3491,27 @@ class MainActivity : Activity() {
         dryInkView.onContentChanged = { expandPageIfNeeded(); pageEdited(HistoryPart.INK) }
         textInputLayer.onPageGesture = ::handleFingerGesture
         paperContainer.onPointerEventObserved = { event ->
+            val overToolbar = when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> isCanvasToolbarHit(event).also { canvasChromeTouchActive = it }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> canvasChromeTouchActive.also { canvasChromeTouchActive = false }
+                else -> canvasChromeTouchActive
+            }
             if (titlePointerClaimed) {
                 if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) titlePointerClaimed = false
                 true
             } else {
-            val point = viewport.viewToDocument(event.x, event.y)
-            if (titleEditor == null && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
-                pageSurfaceForeground.titleContains(point.x, point.y)) {
-                titlePointerClaimed = true
-                beginTitleEditing()
-                true
-            } else {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN && titleEditor?.hasFocus() == true &&
-                    titleEditor?.let { event.x >= it.x && event.x <= it.x + it.width * it.scaleX &&
-                        event.y >= it.y && event.y <= it.y + it.height * it.scaleY } != true) finishTitleEditing()
-                observeCanvasPointerEvent(event)
-            }
+                val point = viewport.viewToDocument(event.x, event.y)
+                if (!overToolbar && titleEditor == null && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    pageSurfaceForeground.titleContains(point.x, point.y)) {
+                    titlePointerClaimed = true
+                    beginTitleEditing()
+                    true
+                } else {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN && titleEditor?.hasFocus() == true &&
+                        titleEditor?.let { event.x >= it.x && event.x <= it.x + it.width * it.scaleX &&
+                            event.y >= it.y && event.y <= it.y + it.height * it.scaleY } != true) finishTitleEditing()
+                    observeCanvasPointerEvent(event, overToolbar)
+                }
             }
         }
         dryInkView.setViewport(viewport.documentToViewMatrix())
@@ -4158,49 +3528,78 @@ class MainActivity : Activity() {
         paperContainer.addView(pageSurfaceForeground, FrameLayout.LayoutParams(MATCH, MATCH))
 
         floatingToolbox = buildFloatingToolbox()
+        val actionRowBottom = dp(CANVAS_ACTION_TOP_MARGIN) + toolbarTargetSize
+        val toolbarGap = dp(6)
+        val belowActions = actionRowBottom + toolbarGap
+        val narrowMargin = dp(8)
+        val sideBySideMargin = toolbarTargetSize * 2 + dp(CANVAS_ACTION_SPACING) +
+            dp(CANVAS_ACTION_END_MARGIN) + toolbarGap
         paperContainer.addView(
             floatingToolbox,
-            FrameLayout.LayoutParams(WRAP, dp(38), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(44)
+            FrameLayout.LayoutParams(WRAP, toolbarTargetSize + dp(2) * 2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = belowActions
+                marginStart = narrowMargin
+                marginEnd = narrowMargin
             },
         )
         paperContainer.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val parameters = floatingToolbox.layoutParams as FrameLayout.LayoutParams
-            val top = dp(if (right - left < dp(600)) 44 else 13)
-            if (parameters.topMargin != top) { parameters.topMargin = top; floatingToolbox.layoutParams = parameters }
+            val sideBySide = right - left >= dp(600)
+            val top = if (sideBySide) dp(CANVAS_ACTION_TOP_MARGIN) else belowActions
+            val horizontalMargin = if (sideBySide) sideBySideMargin else narrowMargin
+            if (parameters.topMargin != top || parameters.marginStart != horizontalMargin) {
+                parameters.topMargin = top
+                parameters.marginStart = horizontalMargin
+                parameters.marginEnd = horizontalMargin
+                floatingToolbox.layoutParams = parameters
+            }
         }
         paperContainer.addView(
             buildCanvasActions(),
-            FrameLayout.LayoutParams(WRAP, dp(36), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(6)
-                rightMargin = dp(7)
+            FrameLayout.LayoutParams(WRAP, toolbarTargetSize, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(CANVAS_ACTION_TOP_MARGIN)
+                marginEnd = dp(CANVAS_ACTION_END_MARGIN)
             },
         )
-        val zoom = LinearLayout(this).apply {
+        val zoomControls = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
-            elevation = dp(7).toFloat()
-            background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
-            addView(titleIconButton("zoom_out", "缩小 25%") { zoomByStep(-1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
-            floatingZoomLabel = zoomValueButton().also { addView(it, LinearLayout.LayoutParams(dp(64), dp(36))) }
-            addView(titleIconButton("zoom_in", "放大 25%") { zoomByStep(1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
+            addView(commandButton("zoom_out", "缩小 25%", false) { zoomByStep(-1) }, toolbarTarget())
+            floatingZoomLabel = zoomValueButton().also {
+                it.background = floatingZoomLabelBackground()
+                addView(it, toolbarTarget(64))
+            }
+            addView(commandButton("zoom_in", "放大 25%", false) { zoomByStep(1) }, toolbarTarget())
             floatingZoomLock = commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
                 revealFloatingZoom()
                 zoomLocked = !zoomLocked
                 persistWorkspacePreferences(saveLibrary = false)
                 refreshViewRibbonState()
-            }.also { addView(it, LinearLayout.LayoutParams(dp(36), dp(36))) }
+            }.also { addView(it, toolbarTarget()) }
+        }
+        val zoom = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            elevation = dp(7).toFloat()
+            background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
+            addView(zoomControls, FrameLayout.LayoutParams(WRAP, WRAP))
         }
         floatingZoomBar = zoom
         revealFloatingZoom()
-        paperContainer.addView(zoom, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) })
+        paperContainer.addView(
+            zoom,
+            FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(12)
+                marginStart = narrowMargin
+                marginEnd = narrowMargin
+            },
+        )
         refreshViewRibbonState()
         return paperContainer
     }
 
     private fun beginTitleEditing() {
         val page = workspace.selectedPage() ?: return
-        if (pageLoads.isLoading || selectedPageConflict() != null) return
+        if (editorPages.isLoading || selectedPageConflict() != null) return
         textInputLayer.endEditing()
         titleEditor?.let { paperContainer.removeView(it) }
         titleEditorPageId = page.id
@@ -4359,22 +3758,15 @@ class MainActivity : Activity() {
     }
 
     private fun saveBoundPageSession(flush: Boolean = true): Boolean {
-        if (pageLoads.isLoading) return !flush
+        if (editorPages.isLoading) return !flush
         val key = boundPageKey ?: return true
         val saved = persistGeneratedShapes(flush)
-        pageViewports.remember(key, viewport.snapshot())
-        pageSessions[key] =
-            PageSessionState(
-                strokes = dryInkView.snapshotStrokes(),
-                tags = tagLayer.snapshotTags(),
-                textBoxes = textInputLayer.snapshotEditors(),
-                viewport = viewport.snapshot(),
-            )
+        editorPages.rememberViewport(key, viewport.snapshot())
         return saved
     }
 
     private fun buildFloatingToolbox(): View =
-        MaterialFloatingToolbar(this).apply {
+        HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             elevation = dp(7).toFloat()
             background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 13f)
@@ -4397,12 +3789,12 @@ class MainActivity : Activity() {
                 drawingToolbarVisible = !drawingToolbarVisible
                 applyChromeVisibility()
             }
-            addView(toolbarToggle, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) })
+            addView(toolbarToggle, toolbarTarget().apply { marginEnd = dp(CANVAS_ACTION_SPACING) })
             fullPageToggle = canvasActionButton("full_screen_maximize", "进入整页视图", selected = false) {
                 setFullPageMode(!fullPageMode)
             }
             fullPageToggleIcon = (fullPageToggle as ViewGroup).getChildAt(0) as ImageView
-            addView(fullPageToggle, LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(fullPageToggle, toolbarTarget())
         }
 
     private fun renderWorkspace() {
@@ -4452,8 +3844,7 @@ class MainActivity : Activity() {
                     persistWorkspacePreferences(saveLibrary = false)
                     renderSections()
                 })
-            folderRow.tag = SectionRowTag(folder.notebook.id, folder.id)
-            installNavigationLongPressAndDrag(folderRow, NavigationDragPayload.Folder(folder.id)) {
+            directoryTree.bindRow(folderRow, SectionRowTag(folder.notebook.id, folder.id), { !editorPages.isLoading }) {
                 showFolderMenu(folderRow, folder)
             }
             add(folderRow)
@@ -4470,7 +3861,6 @@ class MainActivity : Activity() {
                         workspaceChrome.dismissDrawer()
                     }, toggle = {})
                 val source = PageRowTag(folder.notebook.id, folder.id, page.id)
-                pageRow.tag = source
                 pageConflictMark(folder.notebook.id, page.id)?.let { mark ->
                     val backgroundColor = if (selected) SELECTED_LAVENDER else NAV_BACKGROUND
                     pageRow.addView(conflictLetter(this, mark, backgroundColor), LinearLayout.LayoutParams(dp(18), MATCH))
@@ -4478,7 +3868,7 @@ class MainActivity : Activity() {
                 if (page.pdfPage != null) pageRow.addView(TextView(this).apply {
                     text = "PDF"; textSize = 9f; setTextColor(TEXT_SECONDARY)
                 }, LinearLayout.LayoutParams(WRAP, WRAP))
-                installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(source)) {
+                directoryTree.bindRow(pageRow, source, { !editorPages.isLoading }) {
                     showPageMenu(pageRow, folder.notebook, folder.id, page)
                 }
                 add(pageRow)
@@ -4495,143 +3885,6 @@ class MainActivity : Activity() {
         renderSections()
         applySelectedPageAppearance()
         updateConflictReview()
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun installNavigationLongPressAndDrag(
-        view: View,
-        payload: NavigationDragPayload?,
-        onLongPress: () -> Unit,
-    ) {
-        view.setOnContextClickListener {
-            onLongPress()
-            true
-        }
-        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        var downX = 0f
-        var downY = 0f
-        val gesture = NavigationLongPressGesture()
-        val armDrag =
-            Runnable {
-                gesture.armDrag()
-            }
-        val showMenu =
-            Runnable {
-                if (!gesture.showMenu()) return@Runnable
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                view.parent?.requestDisallowInterceptTouchEvent(true)
-                view.isPressed = false
-                if (!pageLoads.isLoading) onLongPress()
-            }
-        view.setOnTouchListener { _, event ->
-            if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    gesture.reset()
-                    mainHandler.postDelayed(armDrag, NAVIGATION_DRAG_ARM_MILLIS)
-                    mainHandler.postDelayed(showMenu, ViewConfiguration.getLongPressTimeout().toLong())
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val distance = kotlin.math.hypot(event.rawX - downX, event.rawY - downY)
-                    if (!gesture.isDragArmed && !gesture.isMenuShown && distance > slop) {
-                        mainHandler.removeCallbacks(armDrag)
-                        mainHandler.removeCallbacks(showMenu)
-                    }
-                    if (gesture.isDragArmed && !gesture.isDragging && payload != null && distance > slop) {
-                        mainHandler.removeCallbacks(showMenu)
-                        view.parent?.requestDisallowInterceptTouchEvent(true)
-                        gesture.recordDragStart(
-                            view.startDragAndDrop(
-                                ClipData.newPlainText("navigation", ""),
-                                View.DragShadowBuilder(view),
-                                payload,
-                                0,
-                            ),
-                        )
-                    }
-                    gesture.isDragArmed || gesture.isDragging || gesture.isMenuShown
-                }
-                MotionEvent.ACTION_UP -> {
-                    mainHandler.removeCallbacks(armDrag)
-                    mainHandler.removeCallbacks(showMenu)
-                    view.parent?.requestDisallowInterceptTouchEvent(false)
-                    val action = gesture.release()
-                    if (action != NavigationReleaseAction.CLICK) view.isPressed = false
-                    when (action) {
-                        NavigationReleaseAction.DROP_ONLY -> Unit
-                        NavigationReleaseAction.CONSUMED -> Unit
-                        NavigationReleaseAction.CLICK -> Unit
-                    }
-                    action != NavigationReleaseAction.CLICK
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    mainHandler.removeCallbacks(armDrag)
-                    mainHandler.removeCallbacks(showMenu)
-                    view.parent?.requestDisallowInterceptTouchEvent(false)
-                    gesture.reset()
-                    false
-                }
-                else -> gesture.isDragArmed || gesture.isDragging || gesture.isMenuShown
-            }
-        }
-    }
-
-    private fun handleSectionListDrag(event: DragEvent): Boolean {
-        val payload = event.localState as? NavigationDragPayload.Folder ?: return false
-        return when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.findFolder(payload.id) != null
-            DragEvent.ACTION_DRAG_LOCATION -> {
-                autoScrollNavigationList(sectionList, event.y)
-                true
-            }
-            DragEvent.ACTION_DROP -> {
-                val hit = findNavigationDropTarget(sectionList, event) ?: return false
-                val target = hit.row as? SectionRowTag ?: return false
-                runDirectoryMutation {
-                    if (hit.insideFolder) notebookLibrary.moveFolder(payload.id, target.sectionId)
-                    else notebookLibrary.moveFolderAdjacent(payload.id, target.sectionId, hit.after)
-                }
-            }
-            else -> true
-        }
-    }
-
-    private fun handlePageListDrag(container: LinearLayout, event: DragEvent): Boolean {
-        val source = (event.localState as? NavigationDragPayload.Page)?.source ?: return false
-        return when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.findPage(source.pageId) != null
-            DragEvent.ACTION_DRAG_LOCATION -> {
-                autoScrollNavigationList(container, event.y)
-                true
-            }
-            DragEvent.ACTION_DROP -> {
-                val destination = findNavigationDropTarget(container, event)?.pageDestination(source) ?: return false
-                runDirectoryMutation { destination.move(notebookLibrary, source) }
-            }
-            else -> true
-        }
-    }
-
-    private fun findNavigationDropTarget(container: LinearLayout, event: DragEvent): NavigationDropTarget? {
-        for (index in 0 until container.childCount) {
-            val child = container.getChildAt(index)
-            val row = child.tag as? NavigationRowTag ?: continue
-            if (child.visibility != View.VISIBLE) continue
-            NavigationDropTarget.hit(row, event.x, event.y, child.left, child.top, child.right, child.bottom)?.let { return it }
-        }
-        return null
-    }
-
-    private fun autoScrollNavigationList(container: LinearLayout, y: Float) {
-        val scroll = container.parent as? ScrollView ?: return
-        val edge = dp(44)
-        when {
-            y - scroll.scrollY < edge -> scroll.scrollBy(0, -dp(12))
-            scroll.scrollY + scroll.height - y < edge -> scroll.scrollBy(0, dp(12))
-        }
     }
 
     private fun showFolderMenu(anchor: View, folder: LibraryFolder) {
@@ -4837,23 +4090,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun stageNavigationCopy(copy: LibraryCopy?): Boolean {
-        if (copy == null) return false
-        val mutation = checkNotNull(navigationMutation)
-        mutation.metadataSources.putAll(copy.metadataSources)
-        val firstPage = copy.pages.firstOrNull()?.second ?: return true
-        val to = checkNotNull(notebookLibrary.findPage(firstPage.id)).folder.notebook.id
-        for ((source, target) in copy.pages) {
-            val from = source.folder.notebook.id
-            val assets = source.page.pdfPage?.let { pdf ->
-                listOf(File(pageContentRepository.assetDirectory(from, pdf.sourceOwnerPageId), pdf.sourceAssetName))
-            }.orEmpty()
-            val staged = if (pageContentRepository.isShared) File(pageContentRepository.root, ".mojian/pending-copy-assets/${target.id}") else null
-            mutation.stagedCopyAssets[target.id] = staged ?: pageContentRepository.assetDirectory(to, target.id)
-            pageContentRepository.copyPageData(from, source.page.id, to, target.id, assets, staged)
-        }
-        return true
-    }
+    private fun stageNavigationCopy(copy: LibraryCopy?): Boolean =
+        checkNotNull(navigationMutation).stageCopy(copy, notebookLibrary, pageContentRepository)
 
     private var navigationMutation: NavigationMutation? = null
     private var directorySavePending = false
@@ -4861,7 +4099,7 @@ class MainActivity : Activity() {
     private var pageCreationPending = false
 
     private fun createPageFromTemplate(folderId: String, settings: PageViewSettings, created: () -> Unit) {
-        if (pageCreationPending || pageLoads.isLoading) return
+        if (pageCreationPending || editorPages.isLoading) return
         textInputLayer.endEditing()
         if (!saveBoundPageSession(flush = false)) return
         pageCreationPending = true
@@ -4888,7 +4126,7 @@ class MainActivity : Activity() {
                     return@post
                 }
                 if (editRevision != pageEditRevision || contentDirty || directorySavePending ||
-                    !pageWrites.isIdle || pageLoads.isLoading || activeStrokes.isNotEmpty() ||
+                    !pageWrites.isIdle || editorPages.isLoading || activeStrokes.isNotEmpty() ||
                     paperContainer.hasActivePointerSequence) {
                     Toast.makeText(this, "当前页面状态已变化，请重新创建页面", Toast.LENGTH_SHORT).show()
                     return@post
@@ -4921,7 +4159,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "正在保存页面，请稍后重试", Toast.LENGTH_SHORT).show()
             return false
         }
-        if (!workspaceLoaded || pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) return false
+        if (!workspaceLoaded || editorPages.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) return false
         textInputLayer.endEditing()
         if (!persistGeneratedShapes(flush = false)) return false
         if (pageWrites.isIdle && !pageWrites.hasFailures) return commitNavigationMutation(action = action)
@@ -4947,7 +4185,7 @@ class MainActivity : Activity() {
                 if (library !== notebookLibrary || location != library.captureLocation() ||
                     selectedFolderId != library.selectedFolderId || boundKey != boundPageKey ||
                     revision != pageEditRevision || contentDirty || !pageWrites.isIdle ||
-                    pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) {
+                    editorPages.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) {
                     Toast.makeText(this, "页面状态已变化，请重试文件夹操作", Toast.LENGTH_SHORT).show()
                     return@post
                 }
@@ -4988,7 +4226,7 @@ class MainActivity : Activity() {
                 if (notebookLibrary.managementFolder() == null) notebookLibrary.selectedFolderId = null
                 mutation.commit {
                     if (pageContentRepository.isShared) {
-                        pageContentRepository.saveLibrary(notebookLibrary, mutation.metadataSources, mutation.stagedCopyAssets)
+                        mutation.publishLibrary(pageContentRepository, notebookLibrary)
                     } else {
                         check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
                             .putString(KEY_NOTEBOOK_LIBRARY, notebookLibrary.toJsonString()).commit()) { "无法保存笔记目录" }
@@ -5001,14 +4239,7 @@ class MainActivity : Activity() {
                     navigationClipboard = clipboardBefore
                 }
                 if (lockWorkspaceForStructureRecovery(error)) return false
-                if (!success) {
-                    mutation.stagedCopyAssets.forEach { (pageId, assets) ->
-                        runCatching {
-                            pageContentRepository.deletePageData("", pageId)
-                            check(assets.deleteRecursively())
-                        }.onFailure(error::addSuppressed)
-                    }
-                }
+                if (!success) mutation.rollbackStagedCopies(pageContentRepository, error)
                 Toast.makeText(this, "页面操作失败：${error.message}", Toast.LENGTH_LONG).show()
             } finally {
                 navigationMutation = null
@@ -5016,10 +4247,7 @@ class MainActivity : Activity() {
             if (success) {
                 reconcileSplitLocations()
                 val pageIds = notebookLibrary.folders().flatMap { it.pages }.mapTo(mutableSetOf(), NotePage::id)
-                pageSessions.keys.filter { it.pageId !in pageIds }.forEach { key ->
-                    pageSessions.remove(key)
-                    pageViewports.forget(key)
-                }
+                editorPages.retainPages(pageIds)
                 navigationClipboard?.let { item ->
                     if (if (item.folder) notebookLibrary.findFolder(item.id) == null else item.id !in pageIds)
                         navigationClipboard = null
@@ -5053,9 +4281,9 @@ class MainActivity : Activity() {
         val pageId = workspace.selectedPageId.takeIf(String::isNotEmpty)
         val nextKey = pageId?.let(::PageSessionKey)
         val nextOwner = workspace.id
-        if (pageLoads.isLoading && pageLoads.loadingKey == nextKey) return
-        if (nextKey == boundPageKey && pageLoads.isLoading) {
-            pageLoads.cancel()
+        if (editorPages.isLoading && editorPages.loadingKey == nextKey) return
+        if (nextKey == boundPageKey && editorPages.isLoading) {
+            editorPages.cancelLoad()
             endPageLoading()
         }
         if (nextKey != boundPageKey) {
@@ -5069,43 +4297,20 @@ class MainActivity : Activity() {
                 if (restoreBoundPageSelection()) mainHandler.post { renderWorkspace() }
                 return
             }
-            // Durable content is reloaded by the worker. Do not pin the previous native graph
-            // in a queued completion while another dense page is being parsed.
-            val session = nextKey?.let(pageSessions::get)?.copy(strokes = null, tags = null, textBoxes = null)
             val repository = pageContentRepository
-            val dark = appearancePreferences.darkBackground
             beginPageLoading()
-            pageLoads.load(nextKey, prepare = { isCurrent ->
-                pageWrites.flush()
-                check(isCurrent()) { "Page request superseded" }
-                if (nextKey == null) return@load LoadedCanvasPage(null, emptyList())
-                val released = java.util.concurrent.CompletableFuture<Unit>()
-                mainHandler.post {
-                    try {
-                        if (isCurrent() && !isFinishing && !isDestroyed) releasePageBeforeRead()
-                        released.complete(Unit)
-                    } catch (error: Exception) { released.completeExceptionally(error) }
-                }
-                released.get()
-                check(isCurrent()) { "Page request superseded" }
-                val document = repository.load(nextOwner, nextKey.pageId)
-                val restored = session?.strokes ?: (0 until document.strokes.length()).map { index ->
-                    check(isCurrent()) { "Page request superseded" }
-                    val source = document.strokes.getJSONObject(index)
-                    SharedStrokeCodec.decode(source, { color ->
-                        if (color == InkPalette.BLACK && dark) Color.rgb(239,239,239) else color.argb
-                    }, SharedSceneOrder.visible(document.sharedSource, source))
-                }
-                restored.forEach { check(isCurrent()) { "Page request superseded" }; SharedStrokeCodec.path(it) }
-                LoadedCanvasPage(document, restored)
-            }) { result ->
+            editorPages.load(nextKey, nextOwner, repository, appearancePreferences.darkBackground, pageWrites,
+                releaseLiveContent = {
+                    if (!isFinishing && !isDestroyed) releasePageBeforeRead()
+                },
+            ) { result ->
                 if (isFinishing || isDestroyed || repository !== pageContentRepository) return@load
                 val selectedKey = workspace.selectedPageId.takeIf(String::isNotEmpty)?.let(::PageSessionKey)
                 if (selectedKey != nextKey) {
                     bindSelectedPageContent()
                     return@load
                 }
-                runCatching { installLoadedPage(nextKey, session, result.getOrThrow()) }.onFailure { error ->
+                runCatching { installLoadedPage(nextKey, result.getOrThrow()) }.onFailure { error ->
                     android.util.Log.e("MojianSync", "Page load failed", error)
                     val reason = if (error is OutOfMemoryError) "页面数据过大，超出本机可用内存" else error.message
                     Toast.makeText(this, "页面暂时无法读取：$reason", Toast.LENGTH_LONG).show()
@@ -5120,11 +4325,11 @@ class MainActivity : Activity() {
         finishPageBinding()
     }
 
-    private fun installLoadedPage(key: PageSessionKey?, session: PageSessionState?, loaded: LoadedCanvasPage) {
-        val tags = session?.tags ?: loaded.document?.let(SharedContentCodec::tags).orEmpty()
-        val text = session?.textBoxes ?: loaded.document?.let(SharedContentCodec::text).orEmpty()
+    private fun installLoadedPage(key: PageSessionKey?, loaded: LoadedCanvasPage) {
+        val tags = loaded.document?.let(SharedContentCodec::tags).orEmpty()
+        val text = loaded.document?.let(SharedContentCodec::text).orEmpty()
         boundPageKey = key
-        pageLoadFallbackKey = null
+        editorPages.clearFallback()
         restoringPageInk = true
         try {
             dryInkView.replaceStrokes(loaded.strokes)
@@ -5134,7 +4339,7 @@ class MainActivity : Activity() {
             insertContentLayer.bind(loaded.document)
             configureSharedScene(loaded.document)
         } finally { restoringPageInk = false; contentDirty = false }
-        val remembered = key?.let(pageViewports::recall) ?: session?.viewport
+        val remembered = key?.let(editorPages::viewport)
         if (remembered == null) viewport.reset() else viewport.restore(remembered)
         endPageLoading()
         applySelectedPageAppearance()
@@ -5146,8 +4351,8 @@ class MainActivity : Activity() {
     }
 
     private fun restoreBoundPageSelection(): Boolean {
-        val key = boundPageKey ?: pageLoadFallbackKey ?: return false
-        pageLoadFallbackKey = null
+        val fallback = editorPages.takeFallback()
+        val key = boundPageKey ?: fallback ?: return false
         return notebookLibrary.openPage(key.pageId)
     }
 
@@ -5157,9 +4362,8 @@ class MainActivity : Activity() {
         historySnapshot = null
         historyParts.clear()
         erasingHistory = false
-        boundPageKey?.let { pageLoadFallbackKey = it }
+        boundPageKey?.let(editorPages::rememberFallback)
         boundPageKey = null
-        pageSessions.replaceAll { _, session -> session.copy(strokes = null, tags = null, textBoxes = null) }
         restoringPageInk = true
         try {
             clearContentSelection()
@@ -5279,17 +4483,6 @@ class MainActivity : Activity() {
     private fun finishPageBinding() {
         expandPageIfNeeded()
         if (splitViewState.enabled) splitViewState.updateFocused(notebookLibrary.captureLocation())
-        if(!contentDirty && !pageWrites.hasFailures) {
-            val retained=mutableSetOf<PageSessionKey>()
-            boundPageKey?.let(retained::add)
-            if(splitViewState.enabled) SplitPaneSide.entries.forEach { side ->
-                splitViewState.location(side)?.let { retained+=PageSessionKey(it.pageId) }
-            }
-            // Completed content is durable. Keep viewports, but release inactive imported-page
-            // JSON/path/native stroke graphs rather than accumulating the entire library in RAM.
-            pageSessions.replaceAll { key,session -> if(key in retained) session else
-                session.copy(strokes=null,tags=null,textBoxes=null) }
-        }
     }
 
     private fun configureSharedScene(document: PageInsertDocument?) {
@@ -5384,7 +4577,7 @@ class MainActivity : Activity() {
             val command = HomeCommand.fromId(id.removePrefix("home:")) ?: return null
             // Full-page buttons reuse the regular ribbon's builders and sizes (user request 2026-12-07).
             return homeCommandButton(command).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(42))
+                layoutParams = toolbarTarget()
             }
         }
         if (id.startsWith("tool:")) {
@@ -5413,18 +4606,18 @@ class MainActivity : Activity() {
                 }
             "draw:clear" -> commandButton("delete_dismiss", "清纸", false) { confirmClearPage() }
             else -> null
-        }?.apply { layoutParams = LinearLayout.LayoutParams(dp(40), dp(42)) }
+        }?.apply { layoutParams = toolbarTarget() }
     }
 
     private fun populateToolShelf(row: LinearLayout) {
         row.removeAllViews()
-        row.addView(undoCommandButton(), LinearLayout.LayoutParams(dp(40), dp(42)))
+        row.addView(undoCommandButton(), toolbarTarget())
         row.addView(
             commandButton("arrow_redo", "重做", selected = false) {
                 clearContentSelection()
                 redoPageEdit()
             },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(verticalDivider())
         toolShelf.tools.filter { it.kind == DrawingToolKind.LASSO }.forEach { row.addView(toolButton(it)) }
@@ -5434,40 +4627,40 @@ class MainActivity : Activity() {
         toolShelf.tools.filter { it.kind == DrawingToolKind.PEN }.forEach { row.addView(toolButton(it)) }
         row.addView(
             commandButton("add", "添加", selected = false) { anchor -> showAddToolMenu(anchor) },
-            LinearLayout.LayoutParams(dp(40), dp(42)).apply { marginEnd = dp(3) },
+            toolbarTarget().apply { marginEnd = dp(3) },
         )
         row.addView(verticalDivider())
         toolShelf.tools.filter { it.kind == DrawingToolKind.SHAPE }.forEach { row.addView(toolButton(it)) }
         row.addView(verticalDivider())
         row.addView(
             commandButton("hand_left", "触控笔抓手", selected = singleFingerPanEnabled) { anchor -> handlePanoramaToolClick(anchor) },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(
             commandButton("book_open", "阅读视图", selected = readingViewEnabled) { toggleReadingView() },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(
             commandButton("cursor", "光标模式", selected = fingerCursorModeEnabled) { toggleFingerCursorMode() },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(verticalDivider())
         row.addView(
             commandButton("insert_space", "插入空白空间", selected = insertSpaceModeEnabled, preserveColors = true) { anchor ->
                 handleInsertSpace(anchor)
             },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(
             commandButton("rule_lines", "设置背景格式", selected = false, preserveColors = true) { anchor ->
                 showBackgroundFormatMenu(anchor)
             },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
         row.addView(verticalDivider())
         row.addView(
             commandButton("delete_dismiss", "清纸", selected = false) { confirmClearPage() },
-            LinearLayout.LayoutParams(dp(40), dp(42)),
+            toolbarTarget(),
         )
     }
 
@@ -5547,7 +4740,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         rebuildBrush()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 toolShelf.penStyles.firstOrNull { it.id == tool.penStyleId }?.configuration?.let { config ->
                     val values = config.valuesFor(tool)
@@ -5559,7 +4752,7 @@ class MainActivity : Activity() {
                             try { toolShelf.setPenParameter(tool, control.parameter, (control.min + progress * control.step).coerceIn(control.min, control.max)); accepted = progress; persistToolShelf(); rebuildBrush() }
                             catch (error: IllegalArgumentException) { ((parameterView as ViewGroup).getChildAt(1) as SeekBar).progress = accepted; Toast.makeText(this, error.message, Toast.LENGTH_SHORT).show() }
                         }
-                        toolDetailRow.addView(parameterView, LinearLayout.LayoutParams(MATCH, dp(44)))
+                        toolDetailRow.addView(parameterView, LinearLayout.LayoutParams(MATCH, WRAP))
                     }
                 }
             }
@@ -5572,7 +4765,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         rebuildBrush()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 toolDetailRow.addView(
                     parameterControl("透明度", (tool.opacityPercent - 10).coerceIn(0, 60), 60, { "${it + 10}%" }) {
@@ -5580,7 +4773,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         rebuildBrush()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
             }
 
@@ -5590,7 +4783,7 @@ class MainActivity : Activity() {
                         tool.eraserRadiusMm = stepToEraserRadius(it)
                         persistToolShelf()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 addToolDetailLine(
                     detailChip(if (tool.pressureEraseEnabled) "书写压感切换 开" else "书写压感切换 关", tool.pressureEraseEnabled) {
@@ -5606,7 +4799,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         syncPressureEraserWithTool()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 toolDetailRow.addView(
                     parameterControl("按压时间", ((tool.pressureEraseDwellMillis - 50) / 10).toInt().coerceIn(0, 45), 45, { "${50 + it * 10} ms" }) {
@@ -5614,7 +4807,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         syncPressureEraserWithTool()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 toolDetailRow.addView(
                     parameterControl("触发路程上限", (tool.pressureEraseTravelLimitMm * 10).roundToInt().minus(1).coerceIn(0, 99), 99, { "${(it + 1) / 10f} mm" }) {
@@ -5622,7 +4815,7 @@ class MainActivity : Activity() {
                         persistToolShelf()
                         syncPressureEraserWithTool()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 addToolDetailLine(detailChip("整笔擦除", true) { }, detailHint("像素擦除（暂未开放）"))
             }
@@ -5632,9 +4825,9 @@ class MainActivity : Activity() {
                 ShapeKind.entries.chunked(3).forEach { kinds ->
                     addToolDetailLine(*kinds.map { kind -> detailChip(kind.label, tool.shapeKind == kind) { tool.shapeKind = kind; persistToolShelf(); renderToolDetails() } }.toTypedArray())
                 }
-                toolDetailRow.addView(parameterControl("线宽", ((tool.widthMm*10).roundToInt()-1).coerceIn(0,19), 19, { "${(it+1)/10f} mm" }) { tool.widthMm=(it+1)/10f; persistToolShelf() }, LinearLayout.LayoutParams(MATCH,dp(44)))
+                toolDetailRow.addView(parameterControl("线宽", ((tool.widthMm*10).roundToInt()-1).coerceIn(0,19), 19, { "${(it+1)/10f} mm" }) { tool.widthMm=(it+1)/10f; persistToolShelf() }, LinearLayout.LayoutParams(MATCH, WRAP))
                 addToolDetailLine(detailChip("停笔转直线 ${if (shapeSettings.holdToStraightenEnabled) "开" else "关"}", shapeSettings.holdToStraightenEnabled) { shapeSettings.holdToStraightenEnabled=!shapeSettings.holdToStraightenEnabled; persistToolShelf(); renderToolDetails() })
-                toolDetailRow.addView(parameterControl("等待时间", ((shapeSettings.straightenDelayMillis-200)/50).toInt().coerceIn(0,36), 36, { "${200+it*50} ms" }) { shapeSettings.straightenDelayMillis=200L+it*50; persistToolShelf() }, LinearLayout.LayoutParams(MATCH,dp(44)))
+                toolDetailRow.addView(parameterControl("等待时间", ((shapeSettings.straightenDelayMillis-200)/50).toInt().coerceIn(0,36), 36, { "${200+it*50} ms" }) { shapeSettings.straightenDelayMillis=200L+it*50; persistToolShelf() }, LinearLayout.LayoutParams(MATCH, WRAP))
             }
             DrawingToolKind.LASSO -> {
                 addToolDetailLine(
@@ -5701,25 +4894,7 @@ class MainActivity : Activity() {
         toolDetailPopup?.dismiss()
         (toolDetailRow.parent as? ViewGroup)?.removeView(toolDetailRow)
         renderToolDetails()
-        val scroll =
-            ScrollView(this).apply {
-                isFillViewport = true
-                addView(toolDetailRow, ViewGroup.LayoutParams(MATCH, WRAP))
-                background = chromeSurface(this@MainActivity, chromePalette.high, 16f, chromePalette.line)
-            }
-        val popup =
-            PopupWindow(scroll, dp(316), WRAP, true).apply {
-                isOutsideTouchable = true
-                setBackgroundDrawable(chromeSurface(this@MainActivity, chromePalette.high, 16f, chromePalette.line))
-                elevation = dp(10).toFloat()
-                setOnDismissListener { if (toolDetailPopup === this) toolDetailPopup = null }
-            }
-        val location = IntArray(2)
-        anchor.getLocationOnScreen(location)
-        val maxX = (resources.displayMetrics.widthPixels - dp(316) - dp(8)).coerceAtLeast(dp(8))
-        val x = (location[0] - dp(8)).coerceIn(dp(8), maxX)
-        popup.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, location[1] + anchor.height + dp(2))
-        toolDetailPopup = popup
+        showParameterPopup(anchor, toolDetailRow, chromeSurface(this, chromePalette.high, 16f, chromePalette.line))
     }
 
     private fun showPanoramaDetails(anchor: View) {
@@ -5749,25 +4924,43 @@ class MainActivity : Activity() {
                         panoramaSensitivity = ((it + 25) / 100f).coerceIn(MINIMUM_PANORAMA_SENSITIVITY, MAXIMUM_PANORAMA_SENSITIVITY)
                         persistWorkspacePreferences()
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(44)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
                 addView(
-                    detailHint("同时作用于全景手柄和中键临时平移"),
-                    LinearLayout.LayoutParams(MATCH, dp(36)),
+                    detailHint("同时作用于全景手柄和中键临时平移").apply { minHeight = dp(36) },
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
             }
-        val popup =
-            PopupWindow(content, dp(316), WRAP, true).apply {
-                isOutsideTouchable = true
-                setBackgroundDrawable(rounded(TOOLBAR_BACKGROUND, dp(3).toFloat(), BORDER_STRONG))
-                elevation = dp(10).toFloat()
-                setOnDismissListener { if (toolDetailPopup === this) toolDetailPopup = null }
-            }
+        showParameterPopup(anchor, content, rounded(TOOLBAR_BACKGROUND, dp(3).toFloat(), BORDER_STRONG))
+    }
+
+    private fun showParameterPopup(anchor: View, content: View, surface: Drawable) {
+        val frame = android.graphics.Rect().also(anchor::getWindowVisibleDisplayFrame)
+        val inset = dp(8)
+        val width = (frame.width() - 2 * inset).coerceIn(toolbarTargetSize, dp(316))
+        val scroll = ScrollView(this).apply {
+            addView(content, ViewGroup.LayoutParams(MATCH, WRAP))
+        }
+        val popup = PopupWindow(scroll, width, WRAP, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(surface)
+            elevation = dp(10).toFloat()
+            setOnDismissListener { if (toolDetailPopup === this) toolDetailPopup = null }
+        }
+        val offsetY = dp(2)
+        val availableHeight = popup.getMaxAvailableHeight(anchor, offsetY).coerceAtLeast(1)
+        scroll.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(availableHeight, View.MeasureSpec.AT_MOST),
+        )
+        popup.height = scroll.measuredHeight
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
-        val maxX = (resources.displayMetrics.widthPixels - dp(316) - dp(8)).coerceAtLeast(dp(8))
-        val x = (location[0] - dp(8)).coerceIn(dp(8), maxX)
-        popup.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, location[1] + anchor.height + dp(2))
+        val left = frame.left + inset
+        val right = (frame.right - width - inset).coerceAtLeast(left)
+        val x = (location[0] - inset).coerceIn(left, right)
+        val alignLeft = if (anchor.layoutDirection == View.LAYOUT_DIRECTION_RTL) Gravity.END else Gravity.START
+        popup.showAsDropDown(anchor, x - location[0], offsetY, alignLeft)
         toolDetailPopup = popup
     }
 
@@ -6494,9 +5687,25 @@ class MainActivity : Activity() {
         return handleCanvasMousePointerEvent(event, event.rawX - location[0], event.rawY - location[1])
     }
 
-    private fun observeCanvasPointerEvent(event: MotionEvent): Boolean {
-        if (pageLoads.isLoading) return true
-        rememberStylusCanvasPoint(event)
+    private fun isCanvasToolbarHit(event: MotionEvent): Boolean {
+        val bounds = android.graphics.Rect()
+        val origin = android.graphics.Point()
+        if (!paperContainer.getGlobalVisibleRect(bounds, origin)) return false
+        val x = (event.x + origin.x).toInt()
+        val y = (event.y + origin.y).toInt()
+        val zoom = floatingZoomBar
+        if (zoom != null && zoom.isShown && zoom.getGlobalVisibleRect(bounds) && bounds.contains(x, y)) {
+            revealFloatingZoom()
+            return true
+        }
+        return listOf(floatingToolbox, toolbarToggle, fullPageToggle).any {
+            it.isShown && it.getGlobalVisibleRect(bounds) && bounds.contains(x, y)
+        }
+    }
+
+    private fun observeCanvasPointerEvent(event: MotionEvent, overToolbar: Boolean): Boolean {
+        if (editorPages.isLoading) return true
+        if (!overToolbar) rememberStylusCanvasPoint(event)
         val fingerCount = (0 until event.pointerCount).count { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
         val endsTouchSequence =
             (fingerCount > 0 && event.actionMasked == MotionEvent.ACTION_UP) ||
@@ -6521,16 +5730,17 @@ class MainActivity : Activity() {
         }
         // A page under conflict review is a read-only preview until a version is chosen.
         if (conflictReviewBar?.visibility == View.VISIBLE) return true
+        if (overToolbar) return false
         if (readingViewEnabled && handleReadingViewGesture(event)) return true
         if (handleXiaomiSecondaryStylusEvent(event)) return true
         val mouseIndex = (0 until event.pointerCount).firstOrNull { event.getToolType(it) == MotionEvent.TOOL_TYPE_MOUSE }
         if (mouseIndex != null && handleCanvasMousePointerEvent(event, event.getX(mouseIndex), event.getY(mouseIndex))) return true
-        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && listOfNotNull(floatingToolbox, fullPageToggle.parent as View, floatingZoomBar, titleEditor).any { control ->
+        val overChrome = event.actionMasked == MotionEvent.ACTION_DOWN && titleEditor?.let { control ->
             if (!control.isShown) false else {
                 val rect = android.graphics.Rect(); control.getGlobalVisibleRect(rect)
                 rect.contains(event.rawX.toInt(), event.rawY.toInt())
             }
-        }
+        } == true
         val penCanMoveSelection = !overChrome && !singleFingerPanEnabled && !insertSpaceModeEnabled &&
             (toolShelf.selected.kind == DrawingToolKind.PEN || toolShelf.selected.kind == DrawingToolKind.HIGHLIGHTER)
         if (selectionOverlay.handleStylusSelection(event, penCanMoveSelection)) return true
@@ -7021,7 +6231,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(TEXT_PRIMARY)
             setUiTextSize(R.dimen.ui_text_compact)
-            background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
+            background = compactToolbarBackground(
+                rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG),
+                visualHeight = 34,
+            )
             contentDescription = "显示比例"
             setDarkTooltip(this, "显示比例")
             setOnClickListener { showZoomPresetMenu(this) }
@@ -7033,11 +6246,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(TEXT_PRIMARY)
             setUiTextSize(R.dimen.ui_text_compact)
-            background = toggleBackground(false)
+            background = compactToolbarBackground(toggleBackground(false), visualHeight = 34)
             contentDescription = "恢复 100%"
             setDarkTooltip(this, "恢复 100%")
             setOnClickListener { setZoomScale(1f) }
         }
+
+    private fun floatingZoomLabelBackground(): Drawable =
+        compactToolbarBackground(chromeSurface(this, chromePalette.high, 8f, BORDER_STRONG), visualHeight = 36)
 
     private fun pageBoundCommand(
         icon: String,
@@ -7288,15 +6504,18 @@ class MainActivity : Activity() {
             }
             isSelected = selected
             setOnClickListener { action() }
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(34))
+            layoutParams = toolbarTarget(54)
         }
 
     private fun toolButton(tool: ToolPreset): View {
         val selected = !singleFingerPanEnabled && !insertSpaceModeEnabled && !readingViewEnabled && tool.id == effectiveDrawingTool().id
         return FrameLayout(this).apply {
-            background =
+            background = compactToolbarBackground(
                 if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), BORDER_STRONG)
-                else rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
+                else rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT),
+                visualWidth = 40,
+                visualHeight = 42,
+            )
             val iconName =
                 when (tool.kind) {
                     DrawingToolKind.PEN -> "pen"
@@ -7340,7 +6559,7 @@ class MainActivity : Activity() {
             }
             contentDescription = tool.displayName
             setDarkTooltip(this, "点击选择；再次点击打开参数")
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(42)).apply { marginEnd = dp(2) }
+            layoutParams = toolbarTarget().apply { marginEnd = dp(2) }
         }
     }
 
@@ -7352,7 +6571,7 @@ class MainActivity : Activity() {
         action: (View) -> Unit,
     ): View =
         FrameLayout(this).apply {
-            background = toggleBackground(selected)
+            background = compactToolbarBackground(toggleBackground(selected), visualWidth = 40, visualHeight = 42)
             val iconView =
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(icon))
@@ -7394,7 +6613,7 @@ class MainActivity : Activity() {
             contentDescription = label
             setDarkTooltip(this, label)
             layoutParams =
-                LinearLayout.LayoutParams(dp(28), dp(34)).apply {
+                toolbarTarget().apply {
                     topMargin = dp(2)
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
@@ -7402,7 +6621,7 @@ class MainActivity : Activity() {
 
     private fun canvasActionButton(icon: String, label: String, selected: Boolean, action: () -> Unit): FrameLayout =
         FrameLayout(this).apply {
-            background = toggleBackground(selected, opaqueWhenIdle = true)
+            background = compactToolbarBackground(toggleBackground(selected, opaqueWhenIdle = true), visualWidth = 30, visualHeight = 30)
             addView(
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(icon))
@@ -7417,7 +6636,17 @@ class MainActivity : Activity() {
 
     private fun updateToggleVisual(view: View, selected: Boolean) {
         view.isSelected = selected
-        view.background = toggleBackground(selected, opaqueWhenIdle = view === toolbarToggle)
+        val (width, height) = when (view) {
+            sectionPaneToggle, settingsDestinationButton -> 28 to 34
+            toolbarToggle -> 30 to 30
+            floatingZoomLock -> 36 to 36
+            else -> 40 to 42
+        }
+        view.background = compactToolbarBackground(
+            toggleBackground(selected, opaqueWhenIdle = view === toolbarToggle),
+            visualWidth = width,
+            visualHeight = height,
+        )
         (view as? ViewGroup)?.getChildAt(0)?.let { icon ->
             if (icon is ImageView) icon.imageTintList = ColorStateList.valueOf(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
         }
@@ -7429,6 +6658,23 @@ class MainActivity : Activity() {
             opaqueWhenIdle -> rounded(TOOLBAR_BACKGROUND, dp(2).toFloat(), BORDER_STRONG)
             else -> rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
         }
+
+    private val toolbarTargetSize: Int get() = kotlin.math.ceil(48 * resources.displayMetrics.density).toInt()
+
+    private fun toolbarTarget(width: Int = 48): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(maxOf(toolbarTargetSize, dp(width)), toolbarTargetSize)
+
+    private fun compactToolbarBackground(drawable: Drawable, visualHeight: Int, visualWidth: Int? = null): Drawable {
+        val horizontalInset = visualWidth?.let { toolbarTargetSize - dp(it) } ?: 0
+        val verticalInset = toolbarTargetSize - dp(visualHeight)
+        return InsetDrawable(
+            drawable,
+            horizontalInset / 2,
+            verticalInset / 2,
+            horizontalInset - horizontalInset / 2,
+            verticalInset - verticalInset / 2,
+        )
+    }
 
     private fun parameterControl(
         label: String,
@@ -7448,13 +6694,13 @@ class MainActivity : Activity() {
                     setUiTextSize(R.dimen.ui_text_caption)
                     gravity = Gravity.CENTER_VERTICAL
                 }
-            addView(text, LinearLayout.LayoutParams(dp(84), dp(42)))
+            addView(text, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(
                 SeekBar(this@MainActivity).apply {
+                    contentDescription = label
                     this.max = max
                     progress = initial
-                    progressTintList = ColorStateList.valueOf(ACCENT_PURPLE)
-                    thumbTintList = ColorStateList.valueOf(ACCENT_PURPLE)
+                    styleChromeSeekBar(chromePalette)
                     setOnSeekBarChangeListener(
                         object : SeekBar.OnSeekBarChangeListener {
                             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -7466,7 +6712,7 @@ class MainActivity : Activity() {
                         },
                     )
                 },
-                LinearLayout.LayoutParams(dp(104), dp(42)),
+                LinearLayout.LayoutParams(dp(104), toolbarTargetSize),
             )
         }
 
@@ -8429,213 +7675,37 @@ class MainActivity : Activity() {
         return InsertTarget(workspace.id, pageId, point.x, point.y)
     }
 
-    private data class ExportSelection(
-        val notebook: NotebookWorkspace,
-        val pages: List<NotePage>,
-        val title: String,
-        val folder: LibraryFolder? = null,
-    )
-
-    private fun exportSelection(scope: ExportScope): ExportSelection {
+    private fun exportSelection(scope: ExportScope): WorkspaceExportSelection {
         if (scope == ExportScope.PAGE) {
             val page = workspace.selectedPage()
-            return ExportSelection(workspace, listOfNotNull(page), page?.title ?: "页面")
+            return WorkspaceExportSelection(workspace, listOfNotNull(page), page?.title ?: "页面")
         }
         val folder = notebookLibrary.managementFolder()
-        return ExportSelection(folder?.notebook ?: workspace, folder?.allPages().orEmpty(), folder?.title ?: "文件夹", folder)
-    }
-
-    private fun exportSession(notebookId: String, pages: List<NotePage>, repository: PageContentRepository): ExportProductSession {
-        val identities=pages.map { page -> ExportPageIdentity(page.id,page.title,appearancePreferences.display(page.viewSettings),
-            page.pdfPage?.let { PdfOutputPageSize(it.widthPoints,it.heightPoints) }) }
-        return ExportProductSession(this,repository,notebookId,identities).also { richExportSessions += it }
-    }
-
-    private fun startRichExport(
-        options: ExportOptions,
-        printing: Boolean,
-        selection: ExportSelection = exportSelection(options.scope),
-        preview: Boolean = false,
-    ) {
-        val (notebook, pages, title, folder) = selection
-        val resolved = options.forOutput(printing)
-        val nativePreview = printing || preview
-        require(pages.isNotEmpty() || (!nativePreview && resolved.format == ExportFormat.PACKAGE && folder != null)) {
-            "当前范围没有页面"
-        }
-        val repository = pageContentRepository
-        val session = if (resolved.format != ExportFormat.PACKAGE || nativePreview) exportSession(notebook.id, pages, repository) else null
-        if (nativePreview) {
-            val provider=requireNotNull(session)
-            ioExecutor.execute {
-                try {
-                    val first=provider.plan(resolved).pages.first().sheet
-                    runOnUiThread {
-                        if(provider.isCancelled || isDestroyed) return@runOnUiThread
-                        val media=android.print.PrintAttributes.MediaSize("MOJIAN","墨笺页面",(first.widthPoints/72*1000).toInt(),(first.heightPoints/72*1000).toInt())
-                        val margin=(resolved.marginMm/25.4f*1000).toInt()
-                        val attributes=android.print.PrintAttributes.Builder().setMediaSize(media)
-                            .setMinMargins(android.print.PrintAttributes.Margins(margin,margin,margin,margin))
-                            .setColorMode(android.print.PrintAttributes.COLOR_MODE_COLOR).build()
-                        (getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager).print(title,
-                            PaginatedPrintAdapter(title,provider,resolved,ioExecutor) { richExportSessions.remove(provider) },attributes)
-                    }
-                } catch(error: Exception) {
-                    provider.cancel()
-                    runOnUiThread { richExportSessions.remove(provider); if(!isDestroyed) reportBackgroundFailure("导出失败",error) }
-                }
-            }
-            return
-        }
-        pendingRichExport={ uri ->
-            pendingRichExportSession=null
-            Toast.makeText(this,"正在导出…",Toast.LENGTH_SHORT).show()
-            ioExecutor.execute {
-                var count=0
-                try {
-                    val plan=session?.plan(resolved)
-                    count=plan?.pages?.size ?: 0
-                    contentResolver.openOutputStream(uri,"w").use { output ->
-                        requireNotNull(output) { "无法写入目标文件" }
-                        when(resolved.format) {
-                            ExportFormat.PDF -> {
-                                val provider=requireNotNull(session)
-                                val pdf=VectorPdfExporter.capturePages(requireNotNull(plan),provider,resolved,cancelled={ provider.isCancelled })
-                                try { if(!provider.isCancelled) pdf.writeTo(output) } finally { pdf.close() }
-                            }
-                            ExportFormat.PACKAGE -> {
-                                val exporter=NotebookPackageExporter(repository)
-                                when(resolved.scope) {
-                                    ExportScope.PAGE -> exporter.writePage(output,notebook,pages.first())
-                                    ExportScope.SECTION -> {
-                                        val section = folder?.node
-                                        if (section == null) exporter.write(output, notebook, null, emptyMap())
-                                        else exporter.writeSection(output, notebook, section, null, emptyMap())
-                                    }
-                                }
-                            }
-                            ExportFormat.PNG_ZIP -> java.util.zip.ZipOutputStream(output).use { zip ->
-                                val provider=requireNotNull(session)
-                                VectorPdfExporter.forEachPage(requireNotNull(plan),provider,resolved,cancelled={ provider.isCancelled }) { index,page ->
-                                    val bitmap=run {
-                                        val scale=200f/72
-                                        val width=kotlin.math.ceil(page.sheet.widthPoints*scale).toInt()
-                                        val height=kotlin.math.ceil(page.sheet.heightPoints*scale).toInt()
-                                        require(width.toLong()*height<=32_000_000L) { "输出图片过大，请选择较小纸张" }
-                                        val image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
-                                        try {
-                                            val canvas=Canvas(image); canvas.scale(scale,scale)
-                                            VectorPdfExporter.renderPage(canvas,page)
-                                            image
-                                        } catch(error: Throwable) { image.recycle(); throw error }
-                                    }
-                                    try {
-                                        zip.putNextEntry(java.util.zip.ZipEntry("page-%04d.png".format(java.util.Locale.ROOT,index+1)))
-                                        check(bitmap.compress(Bitmap.CompressFormat.PNG,100,zip)) { "图片编码失败" }
-                                        zip.closeEntry()
-                                    } finally { bitmap.recycle() }
-                                }
-                            }
-                        }
-                    }
-                    if(session?.isCancelled!=true) runOnUiThread {
-                        if(!isDestroyed) Toast.makeText(this,"导出完成${if(count>0) " · $count 页" else ""}",Toast.LENGTH_LONG).show()
-                    }
-                } catch(error: Exception) {
-                    if(session?.isCancelled!=true) runOnUiThread { if(!isDestroyed) reportBackgroundFailure("导出失败",error) }
-                } finally {
-                    session?.cancel()
-                    runOnUiThread { richExportSessions.remove(session) }
-                }
-            }
-        }
-        pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
-        pendingRichExportSession=session
-        pendingExport=PendingExport.PDF
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE); type=resolved.format.mime
-            putExtra(Intent.EXTRA_TITLE,"${safeFileName(title)}.${resolved.format.extension}")
-        },REQUEST_EXPORT)
+        return WorkspaceExportSelection(folder?.notebook ?: workspace, folder?.allPages().orEmpty(), folder?.title ?: "文件夹", folder)
     }
 
     private fun showExportDialog(printing: Boolean = false) {
-        if(!saveBoundPageSession()) return
-        val repository = pageContentRepository
-        val scopes = ExportScope.entries.associateWith(::exportSelection)
-        val sessions = scopes.mapValues { (_, selection) -> exportSession(selection.notebook.id, selection.pages, repository) }
-        ExportOptionsDialog(this,chromePalette,printing,images={ options -> sessions.getValue(options.scope).images() },
-            describe={ options ->
-                val (_, pages, title, folder) = scopes.getValue(options.scope)
-                val packageFormat = !printing && options.format == ExportFormat.PACKAGE
-                require(pages.isNotEmpty() || (packageFormat && folder != null)) { "请先选择要导出的${options.scope.label}" }
-                if (packageFormat) "$title\n${pages.size} 个笔记页面，包含可编辑内容和原始附件"
-                else {
-                    val plan=sessions.getValue(options.scope).plan(options)
-                    "$title\n${pages.size} 个笔记页面 → 本次输出 ${plan.pages.size} 页"
-                }
-            },action={ options,preview ->
-                runCatching { startRichExport(options, printing, scopes.getValue(options.scope), preview) }
-                    .onFailure { reportBackgroundFailure("导出失败",it) }
-            },summaryExecutor=ioExecutor,onDismiss={
-                sessions.values.forEach { it.cancel(); richExportSessions.remove(it) }
-            },initialOptions=if(printing) PrintPreferences.restore(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).getString(KEY_LAST_PRINT_OPTIONS,null)) else ExportOptions(),
-            onOptionsChanged={ options -> if(printing) getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
-                .putString(KEY_LAST_PRINT_OPTIONS, PrintPreferences.save(options)).apply() }).show()
+        if (!saveBoundPageSession()) return
+        val prefs = getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE)
+        val options = if (printing) PrintPreferences.restore(prefs.getString(KEY_LAST_PRINT_OPTIONS, null)) else ExportOptions()
+        exports.showOptions(chromePalette, printing, ExportScope.entries.associateWith(::exportSelection),
+            pageContentRepository, appearancePreferences, options) { changed ->
+            if (printing) prefs.edit().putString(KEY_LAST_PRINT_OPTIONS, PrintPreferences.save(changed)).apply()
+        }
     }
 
     private fun startFolderExport(folder: LibraryFolder) {
-        if (!saveBoundPageSession()) return
-        pendingRichExport = null
-        pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
-        pendingRichExportSession = null
-        pendingFolderExportId = folder.id
-        pendingExport = PendingExport.SECTION_PACKAGE
-        startActivityForResult(
-            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = ExportFormat.PACKAGE.mime
-                putExtra(Intent.EXTRA_TITLE, "${safeFileName(folder.title)}.${ExportFormat.PACKAGE.extension}")
-            },
-            REQUEST_EXPORT,
-        )
+        if (saveBoundPageSession()) exports.startFolderPackage(folder)
     }
 
-    private fun exportToUri(uri: Uri, type: PendingExport) {
-        pendingRichExport?.let { action ->
-            pendingRichExport=null
-            runCatching { action(uri) }.onFailure { reportBackgroundFailure("导出失败",it) }
-            return
-        }
-        if (type == PendingExport.PDF) {
-            reportBackgroundFailure("导出失败", IllegalStateException("导出任务已失效，请重新导出"))
-            return
-        }
-        val folder = pendingFolderExportId?.let(notebookLibrary::findFolder)
-        if (folder == null) {
-            reportBackgroundFailure("导出失败", IllegalStateException("文件夹已不存在"))
-            return
-        }
+    private fun folderPackageSource(folderId: String): FolderPackageSource? {
+        val folder = notebookLibrary.findFolder(folderId) ?: return null
         val currentPageId = workspace.selectedPageId.takeIf { id -> folder.allPages().any { it.id == id } }
-        val layers = if (currentPageId != null) captureExportLayers()?.layers.orEmpty() else emptyMap()
-        val repository = pageContentRepository
-        Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
-        ioExecutor.execute {
-            runCatching {
-                contentResolver.openOutputStream(uri, "w").use { output ->
-                    requireNotNull(output) { "无法写入目标文件" }
-                    val pngLayers = layers.entries.associate { (name, bitmap) -> name to bitmapToPng(bitmap) }
-                    val exporter = NotebookPackageExporter(repository)
-                    val node = folder.node
-                    if (node == null) exporter.write(output, folder.notebook, currentPageId, pngLayers)
-                    else exporter.writeSection(output, folder.notebook, node, currentPageId, pngLayers)
-                }
-            }.onSuccess { runOnUiThread { Toast.makeText(this, "导出完成", Toast.LENGTH_LONG).show() } }
-                .onFailure { reportBackgroundFailure("导出失败", it) }
-            layers.values.forEach(Bitmap::recycle)
-        }
+        val layers = if (currentPageId == null) emptyMap() else captureExportLayers().orEmpty()
+        return FolderPackageSource(pageContentRepository, folder, currentPageId, layers)
     }
 
-    private fun captureExportLayers(): ExportSnapshot? {
+    private fun captureExportLayers(): Map<String, Bitmap>? {
         val page = workspace.selectedPage() ?: return null
         val pdfInfo = page.pdfPage
         val documentWidth = page.viewSettings.documentWidth
@@ -8678,34 +7748,8 @@ class MainActivity : Activity() {
             tagLayer.renderForExport(canvas, documentMatrix)
             textInputLayer.renderForExport(canvas, documentMatrix)
         }
-        return ExportSnapshot(
-            layers = linkedMapOf("页面背景" to background, "插入内容" to inserted, "墨迹与文字" to inkAndText),
-            pageSize = pdfInfo?.let { PdfOutputPageSize(it.widthPoints, it.heightPoints) }
-                ?: contentCrop?.let { PdfOutputPageSize((it.right - it.left) / DOCUMENT_UNITS_PER_PDF_POINT, (it.bottom - it.top) / DOCUMENT_UNITS_PER_PDF_POINT) },
-        )
+        return linkedMapOf("页面背景" to background, "插入内容" to inserted, "墨迹与文字" to inkAndText)
     }
-
-    private fun bitmapToPdfLayer(name: String, bitmap: Bitmap): PdfRasterLayer {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        val rgb = ByteArray(pixels.size * 3)
-        val alpha = ByteArray(pixels.size)
-        var hasTransparency = false
-        pixels.forEachIndexed { index, color ->
-            rgb[index * 3] = Color.red(color).toByte()
-            rgb[index * 3 + 1] = Color.green(color).toByte()
-            rgb[index * 3 + 2] = Color.blue(color).toByte()
-            alpha[index] = Color.alpha(color).toByte()
-            if (Color.alpha(color) != 255) hasTransparency = true
-        }
-        return PdfRasterLayer(name, bitmap.width, bitmap.height, rgb, alpha.takeIf { hasTransparency })
-    }
-
-    private fun bitmapToPng(bitmap: Bitmap): ByteArray =
-        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-
-    private fun safeFileName(value: String): String =
-        value.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifBlank { "导出" }
 
     private fun sectionCaption(label: String): TextView =
         TextView(this).apply {
@@ -8715,17 +7759,6 @@ class MainActivity : Activity() {
             setUiTextSize(R.dimen.ui_text_section)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(14), 0, dp(10), 0)
-        }
-
-    private fun titleIconButton(icon: String, description: String, action: (View) -> Unit): TextView =
-        TextView(this).apply {
-            contentDescription = description
-            setDarkTooltip(this, description)
-            gravity = Gravity.CENTER
-            setCompoundDrawablesRelativeWithIntrinsicBounds(fluentIcon(icon), null, null, null)
-            compoundDrawableTintList = ColorStateList.valueOf(if (description == "导航") Color.WHITE else TEXT_PRIMARY)
-            background = rounded(Color.TRANSPARENT, 0f, Color.TRANSPARENT)
-            setOnClickListener { action(this) }
         }
 
     private fun verticalDivider(): View =
@@ -8851,6 +7884,9 @@ class MainActivity : Activity() {
     companion object {
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        private const val CANVAS_ACTION_TOP_MARGIN = 6
+        private const val CANVAS_ACTION_END_MARGIN = 7
+        private const val CANVAS_ACTION_SPACING = 4
         private const val INTERNAL_UNITS_PER_MM = 12.16225f
         private const val MINIMUM_PANORAMA_SENSITIVITY = 0.25f
         private const val MAXIMUM_PANORAMA_SENSITIVITY = 3f
@@ -8897,7 +7933,6 @@ class MainActivity : Activity() {
         private const val PDF_EXPORT_LONGEST_SIDE_PX = 1800f
         private const val SPLIT_FOCUS_PULSE_MILLIS = 500L
         private const val DARK_TOOLTIP_DELAY_MILLIS = 500L
-        private const val NAVIGATION_DRAG_ARM_MILLIS = 180L
         private const val TOOLBAR_ID_SEPARATOR = "\u001F"
         private val ZOOM_PRESETS = ViewportState.ZOOM_PRESETS
         private val PAPER_COLOR = Color.rgb(10, 10, 10)

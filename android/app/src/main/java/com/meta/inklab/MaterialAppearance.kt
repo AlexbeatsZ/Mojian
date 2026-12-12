@@ -2,6 +2,7 @@ package com.meta.inklab
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -9,6 +10,8 @@ import android.graphics.drawable.RippleDrawable
 import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.SeekBar
+import androidx.core.graphics.ColorUtils
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.color.utilities.Hct
@@ -114,6 +117,24 @@ internal fun chromeBackground(context: Context, fill: Int, primary: Int, radius:
         chromeSurface(context, Color.WHITE, radius),
     )
 
+internal fun SeekBar.styleChromeSeekBar(palette: ChromePalette) {
+    fun colors(enabled: Int, disabled: Int) = ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(disabled, enabled),
+    )
+    val disabledControl = ColorUtils.setAlphaComponent(palette.text, 97)
+    val disabledTrack = ColorUtils.setAlphaComponent(palette.text, 31)
+    val active = colors(palette.primary, disabledControl)
+    thumbTintList = active
+    progressTintList = active
+    progressBackgroundTintList = colors(palette.selected, disabledTrack)
+    secondaryProgressTintList = colors(palette.outline, disabledTrack)
+    tickMarkTintList = colors(palette.muted, disabledControl)
+    (background?.mutate() as? RippleDrawable)?.setColor(
+        colors(ColorUtils.setAlphaComponent(palette.primary, 31), Color.TRANSPARENT),
+    )
+}
+
 /** One 196 dp file tree overlays the canvas, matching Shale without changing its viewport. */
 internal class MaterialWorkspaceLayout(context: Context, private var tree: View, private val canvas: View) : FrameLayout(context) {
     private var preferred = true
@@ -174,15 +195,5 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
                 tree.alpha = 1f
             }
         }
-    }
-}
-
-internal class MaterialFloatingToolbar(context: Context) : android.widget.HorizontalScrollView(context) {
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val density = resources.displayMetrics.density
-        val available = MeasureSpec.getSize(widthMeasureSpec)
-        val reserve = ((if (available / density >= 600) 236 else 24) * density).roundToInt()
-        val limit = (available - reserve).coerceAtLeast((44 * density).roundToInt())
-        super.onMeasure(MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST), heightMeasureSpec)
     }
 }
