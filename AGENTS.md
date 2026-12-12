@@ -9,16 +9,18 @@
 
 # Current State
 
+- **2026-12-11 folder review**: folder row selection is independent of the open canvas; disclosure
+  controls expansion. Windows/Android create and paste into the selected or explicit folder, offer
+  the same top-level/nested commands, allow cross-top-level moves, and keep the last deletion empty.
+  Read-only AppKit browses and exports subtrees, restores folder/page IDs independently, and receives
+  validated empty workspaces. Read folder-library.md, workspace-ui.md and macos-readonly-sync.md.
+
 - **2026-12-10 0.9.6/code57**: persistent Notes/Settings rail, Shale-style overlay multi-level tree,
   unchanged canvas width, native tree/context/menu/save models reused; no Search/upper-left duplicate.
   Zoom lock uses open/closed Material icons; all74 registered aliases have native Material resources.
   Windows31 targeted regressions and Android357 JVM (0fail/1skip), both lints and two native emulator
   sizes pass. OMEN in-place delivery and GitHub release receipts are in December log. Physical Android
   devices are offline; do not claim installation there. Read material-expressive.md/workspace-ui.md.
-
-- Navigation review fixes preserve both Windows canvas sessions on rename and route Android directory
-  commands through one save/rollback boundary. Android tree drops resolve the actual folder or page row
-  under the pointer. Read folder-library.md, android-page-navigation.md and workspace-ui.md.
 
 - **2026-12-09 Windows 0.9.5 / macOS 0.3.2 (code8)**: desktop scroll/two-finger pan follows camera
   direction (down shows lower content) while pen Hand/middle drag and Android tablet two-finger pan
@@ -65,15 +67,15 @@
   Earlier release/CI/platform receipts are in December log; physical pen/system-color checks remain open.
 
 - Folder-library v3 is live; no pre-v3 clients or rejected90 pages. Mac0.3.1 remains GET-only
-  receive-only with its own checkpoint/credentials, never writable. Read folder-library.md and
+  for synchronized copies, with its own checkpoint/credentials. Read folder-library.md and
   macos-readonly-sync.md. Earlier migration/deployment receipts are in November/December logs.
 - User authorized Mojian deployment and future routine updates on 2026-11-25 without repeated
   approval. Preserve notes/settings/signers/sync. The 2026-11-26 request separately authorizes the Mac
   read-only sync update; retired iOS stays outside scope.
 
 - Windows/Android admit file-manager copies with their page-owned assets. Missing assets defer the
-  copy as one failed path during sync. Canonical note links resolve pages by ID within the same
-  notebook. Read folder-library.md and insert-and-export.md before changing these contracts.
+  copy as one failed path during sync. Windows/Android resolve page and folder IDs across the library;
+  legacy path fields are hints. Read folder-library.md and insert-and-export.md.
 
 - One chronological per-page history covers ink/objects/text/appearance, one entry per gesture;
   undo retains viewport/assets/unknown metadata. Read document-history.md before changing it.
@@ -110,12 +112,15 @@
 
 # Active Work
 
+- The user requested a writable macOS v3 workspace and two-way native sync on 2026-12-11.
+  The AppKit folder changes and GET-only receiver are the current baseline. The write side is pending.
+
 - v3遗留：K70首次接收、Windows真机导航、真机编辑器冲突审阅、Mac检查点自动回归仍待验证。
   外部设备改结构后目录编辑仍需重载。Shale同类保存锁审查是另一项目未完成工作。
 
 - Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
-  real-device wallpaper/accent changes remain separate acceptance work. Mac0.3.1 stays receive-only;
-  tablet now has0.9.1; other live client installation receipts remain historical.
+  real-device wallpaper/accent changes remain separate acceptance work. Client installation receipts
+  are in the release logs.
   Read `docs/design/material-expressive.md` before changing the accepted editor constraints.
 
 - 0.7.28 PDF import/inversion awaits physical device acceptance; Android native fixture is compile-only.

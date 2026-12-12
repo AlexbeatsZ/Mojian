@@ -205,5 +205,11 @@ The tree's rename, create-folder, move, merge and drag actions share the navigat
 path. If a page snapshot is still writing, the worker waits for it while the editor and tree stay responsive.
 Before executing the directory command, the activity checks that the workspace, selection, bound page and
 edit revision still match. A newer edit or a changed selection cancels that pending command with a retry
-message. Rejected directory saves restore the prior library and clipboard state. Same-notebook moves
-keep the page identity, document history and viewport when that page is already bound.
+message. Rejected directory saves restore the prior library and clipboard state. Moves preserve stable
+page IDs, document history and viewport for pages already bound. Resolve their new owner as needed.
+
+Folder-name clicks update the tree's management selection only. The disclosure arrow expands and
+collapses. Explicit page selection opens a page and selects its owner. Page/PDF creation and paste
+use the selected folder or the explicit row that owns the command. Before executing pending work,
+recheck the selected folder as well as the bound page. Directory commands preserve the existing
+page binding unless that page was deleted. See `workspace-ui.md` for drag, menus and root placement.

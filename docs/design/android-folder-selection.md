@@ -1,6 +1,6 @@
 # Android 笔记文件夹选择
 
-Last verified: 2026-10-28
+Last verified: 2026-12-11 for v3 empty-library handling
 
 ## 入口和记忆
 
@@ -20,12 +20,13 @@ Last verified: 2026-10-28
   只有 `com.android.externalstorage.documents` 的树 ID 会在已枚举的本地卷中解析，拒绝路径穿越、
   云盘和虚拟提供者。此选择器不是通用 SAF/DocumentFile 存储后端；没有撤销已有广泛存储权限需求。
 - 授权后返回选择器；取消授权/选目录不改变原路径。选择器返回时以及真正切换时均检查保存屏障。
-- 现有目录必须有可读取的 `library.json`。空目录必须再次确认才创建 v2 标准笔记库；非空的
-  非笔记库目录拒绝初始化。新建不会复制当前库、删除旧笔记或更改 Syncthing。
+- 已有文件夹库按 v3 目录和描述文件打开。最后一个顶层文件夹删除后的空库按本地记录或已验证
+  的同步检查点重开。普通空目录须再次确认才创建笔记库，非空的非笔记库目录拒绝初始化。
+  旧版 `library.json` 走独立迁移流程。见 `folder-library.md`。
 - 路径偏好提交成功才重新创建 Activity；读取、写入或提交失败保留原编辑器和路径。
   原生同步 incoming journal 在新编辑器正式加载前仍须离线恢复并重载，不能跳过恢复。
 
 ## 验证边界
 
-`WorkspaceFolderSelectionTest` 覆盖主存储/可移除卷解析、路径穿越拒绝、v2 创建及已有文件保护。
+`WorkspaceFolderSelectionTest` 覆盖主存储/可移除卷解析、路径穿越拒绝、目录创建及已有文件保护。
 Activity 的系统选择器、权限页往返、切换时保存失败和重启记忆仍需实体 Android 验收；编译不等于验收。

@@ -1,8 +1,8 @@
 # Workspace Navigation and Drawing UI
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
-Read this document before changing notebook/section/page navigation, drawing-tool configuration, or
+Read this document before changing folder/page navigation, drawing-tool configuration, or
 the dark workspace chrome.
 
 Android explicit folder opening/creation and first-run selection follow `android-folder-selection.md`.
@@ -20,25 +20,13 @@ bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The
 manual ordering, context menus and save/loading/conflict barriers remain the owners of all file
 operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
 
-Android tree drops use the row under the pointer at release. A page drops into a folder row
-(including an empty folder or its owning top folder), or before/after a page by row half. Drops on
-the source page, outside a row, or in a different top folder have no effect. The source folder
-does not have to be active. Folder drags retain adjacent placement above or below a child folder
-within their own top folder. Windows file-tree moves remain context-menu commands.
-
 Normal chrome retains the 34/50 px/dp category row/ribbon. Full-page hides those two rows and keeps
 the compact Notes/Settings rail plus content-sized floating tools; Notes restores its temporary
 tree. The duplicate upper-left file action and canvas Search action are removed; the upper-right
 expand/exit action stays. Android category selection now matches Windows' underline.
 Full-page quick tools keep the exact normal ribbon glyphs and tints.
 
-复用其他项目代码时须重新审查相关 `docs/design/`，不能直接复制。The following historical two-pane
-specification is superseded where it conflicts with this compact, single-tree navigation contract.
-
-The user confirmed that every folder level can directly contain pages, including top-level
-folders. The internal compatibility adapter must never appear as another visible folder;
-creation and page destinations must work at the top level too (folder-library.md). Theme source and
-light/dark mode are independent device-local settings and never recolor stored document data.
+复用其他项目代码时须重新审查相关 `docs/design/`，不能直接复制。
 
 Native-sync status is a compact canvas bottom-right overlay on both clients, rather than a
 left-corner badge or a full-width Android row. Windows save errors stack above it. Browsing
@@ -59,16 +47,9 @@ changing these; Android display density must never change their position relativ
 
 ## Product intent
 
-Turn the handwriting lab into a usable tablet workspace whose hierarchy can later be shared with a
-Windows client. The interaction language is inspired by the user's installed desktop OneNote, but
-the product remains an independent clean-room application with its own recursively nestable section
-model.
-
-The notebook hierarchy, manual ordering, names, and active navigation persist in product-owned
-preferences. Ink/text/tag layers remain prototype state, while inserted page objects and their
-embedded assets persist in the product-owned private store. Full notebook import and
-sync remain later product layers; their visible entry points may be shells, but drawing, hierarchy
-selection, insertion, and export must be real.
+墨笺 uses one recursively nestable directory hierarchy shared by Windows, Android and receive-only
+macOS. Folder and page names come from their on-disk names. See `folder-library.md` for structure,
+manual ordering and identity. Native input, clipboard and system pickers retain their platform roles.
 
 ## Visual evidence and asset boundary
 
@@ -89,97 +70,39 @@ the OneNote logo, brand illustrations, application screenshots, or proprietary O
 
 ## Navigation contract
 
-The two left panes have deliberately non-overlapping responsibilities.
+- Each folder level can hold pages and subfolders directly. A top-level folder uses the same row
+  and management concepts as a nested one. The library root is a container for top-level folders.
+  Internal direct-page adapters stay hidden.
+- Clicking a folder name selects that folder without loading its first page. The current canvas
+  keeps its document, local viewport, selection and editing session. The disclosure arrow changes
+  only expansion. On Windows and Android, opening a page explicitly also selects its owning folder.
+  A successfully created page opens in the editor.
+- Folder selection is the destination for contextual new-page, PDF import and page paste commands
+  on Windows and Android. An explicit row menu target takes precedence. The tree toolbar can create
+  a top-level folder even when the library is empty. Creating a folder selects it and retains the
+  current canvas.
+- Right-click or long-press opens the command menu for the row under the pointer without selecting
+  another page. The common folder menu supports rename, export, delete, cut, copy, paste, move/copy,
+  merge, copying the folder link, new child folder and new page. Pasting a folder can target the
+  library root. Pasting a page requires a folder, and a page-row paste may anchor beside that page.
+  Folder export includes only that folder's subtree.
+- Move/copy can cross top-level folders. A folder may move to the library root or into a folder
+  outside its own subtree. Moving retains identity and page-owned assets. Copying
+  creates independent identities and assets. Merge moves source pages and children to the destination
+  before removing the source folder. A page always goes inside a folder.
+- Confirmed folder deletion includes its descendant folders, pages and page-owned assets. Deleting
+  a folder outside the current canvas leaves that canvas bound. Deleting the last top-level folder
+  leaves an empty workspace. Save, reload, recovery and late-autosave barriers remain in force.
+- On Android, long-press and drag use the existing mutually exclusive gesture. A drop uses the
+  actual row under the pointer, with page insertion before/after a page row and placement into a
+  folder row, including an empty folder. A folder drop at a row's center nests into that folder;
+  its upper and lower edges place it beside that row. Both types of drag support cross-top-level
+  destinations. Windows exposes structure moves in the command menu.
 
-Both clients render disclosure arrows from the same Fluent `chevron_right` vector in a 16 px/dp
-viewport, rotating it 90 degrees when expanded. The enclosing 24 px/dp slot remains present for
-childless sections but does not consume their row clicks. Do not switch font glyphs between the
-expanded and collapsed states: font fallback changes their apparent size, baseline, and center.
-Dropdowns and selected-tool indicators use the shared filled `caret_down` vector. Android submenu
-arrows use the same `chevron_right` source; Windows resources are generated from these Android assets.
-
-### Black pane: sections only
-
-- Display notebook nodes in the black tree; expanding a notebook reveals only its section tree.
-- Render each expanded notebook's section rows immediately beneath that notebook row; never append
-  the active notebook's section tree after later sibling notebooks.
-- Selecting a notebook switches the active workspace and therefore the gray page pane and canvas
-  header. Do not copy OneNote's repeated per-notebook `新建分区` row.
-- Do not copy the desktop notebook picker footer entries `更多笔记本` or `快速笔记`. The prototype
-  sample contains one ordinary notebook; the model may still support additional real notebooks.
-- Recursively display sections nested inside sections with no fixed depth.
-- Never display a page, even when pages and child sections share the same parent section.
-- Expanding/collapsing a branch changes only section visibility in this pane.
-- Expansion is independent of the active notebook: every expanded notebook renders its own
-  section tree, while only the active notebook's focused section is highlighted. Selecting a
-  section switches to its owning notebook; its disclosure arrow does not switch notebooks or
-  reload the current page. Section menus, export and mutations resolve the section's actual
-  notebook rather than assuming the active notebook, and opening a menu does not change focus.
-- Windows regression coverage lives in `NotebookNavigationUiTests` and `MainViewModelTests`.
-  The 2026-10-29 repair is Windows-specific: Android `renderSections` already follows this
-  owner/expansion contract and requires no second navigation implementation.
-- Selecting a section establishes the root for the gray page pane.
-- The black-pane header has one `+` control, aligned with the gray pane's add-page control. It opens
-  a compact menu with exactly `新建笔记本` and `新建分区`. A notebook is always created at library
-  root and can never nest. A section is created beneath the focused section; focusing a notebook
-  row or clicking black-pane blank space makes the notebook itself the focus, so the next section is
-  created at that notebook's root.
-- Do not render `笔记本`, `分区`, or `页面` as pane-header titles. The panes' content already conveys
-  its type; keep only the black-pane add menu and gray-pane add-page action in compact headers.
-- The black pane has no local search box. Full-notebook search belongs to the single top-right search
-  entry point.
-
-### Gray pane: selectable page modes
-
-The page pane supports two modes. The default is `本层`; the mode selector belongs in
-`文件 > 选项`, not in the page-pane header.
-
-1. **本层 / Current section**
-   - Display only pages directly owned by the selected black-pane section.
-   - Never display child sections or pages owned by child sections.
-2. **递归 / Recursive**
-   - Treat the selected black-pane section as a stable root.
-   - Display its direct pages, then each child-section header followed by that child's pages, and
-     continue recursively to the deepest descendant.
-   - Selecting a deep page does not change the black-pane root. The canvas breadcrumb reflects the
-     page's real owning section.
-
-The recursive page pane ignores black-pane collapse state: collapse controls navigation density,
-not which descendant pages exist in recursive page mode.
-
-### Long-press management and manual ordering
-
-Notebook rows open the app-owned dark management menu on Windows right-click and Android
-long-press or mouse right-click. It offers `重命名`, `删除`, and `新建分区`; opening the menu
-does not select a different notebook. Deletion requires an explicit confirmation naming the
-notebook and counting every descendant section/page, and removes its complete page/asset directory.
-Both split slots, runtime page sessions, and navigation clipboards must stop referencing the deleted
-notebook; late autosave and shutdown must not recreate it. Deleting an inactive notebook preserves
-the active notebook/page. Deleting the active notebook selects an adjacent survivor. Deleting the
-last notebook creates a new empty notebook with a fresh ID, preserving the page-pane preference
-without restoring the example hierarchy. Rename rejects blank names and persists without switching
-focus. `新建分区` from this menu creates a section at the chosen notebook's root.
-
-Section and page rows use one mutually exclusive long-press gesture:
-
-- reaching Android's long-press threshold shows that row's context menu immediately, without
-  waiting for release;
-- after a short 180 ms drag-arm delay, moving beyond touch slop enters drag-and-drop ordering;
-- after drag has started, releasing performs only the drop and must never also open the menu;
-- movement before the drag-arm delay remains ordinary list scrolling and cancels the menu timer.
-
-Dragging a section places it immediately before or after another visible section and adopts that
-target's parent. Dragging a page places it before or after another visible page and adopts that
-page's owning section. This makes both same-parent ordering and deliberate cross-parent moves
-possible without inventing a second sort mode. Dragging and the current move/copy destination list
-stay within the source notebook; cross-notebook hierarchy transfer remains later storage work.
-
-The section menu contains `重命名`, `导出`, `删除`, `移动或复制`, `与其他分区合并`,
-`复制指向分区的链接`, and `新建分区`. The page menu contains `重命名`, `删除`, `剪切`,
-`复制`, `粘贴`, `复制指向页面的链接`, and `移动或复制`. These are real hierarchy/data
-operations: deletion removes product-owned page data, copying includes embedded assets, section
-export writes a scoped private package, and changes survive restart. Destructive operations require
-confirmation; a section deletion explicitly includes its descendant sections and pages.
+macOS retains its separate AppKit folder and page panes. Clicking a folder selects the page-pane
+root. `本层` shows direct pages and `递归` shows direct pages followed by descendant groups. Clicking
+a page shown recursively retains the browsed folder. The read-only panes show browsing and export
+actions. See `macos-client.md` and `macos-readonly-sync.md`.
 
 ## Drawing-tool contract
 
@@ -265,10 +188,9 @@ The dark canvas displays logical black ink as light ink, mirroring the readabili
 dark note theme. A future persisted document must store the logical palette value and theme-map it
 at render time rather than serializing the temporary display color.
 
-The canvas has no permanent breadcrumb card and no permanent current-tool/zoom card. The optional
-page title is document-surface content near the paper's top edge, not floating chrome, and the View
-ribbon can hide it. The gray page pane already identifies the selected page, while tool details
-belong to the second-tap flyout.
+The optional page title sits near the paper's top edge. The View ribbon can hide it. The file tree
+marks the open page, and the second-tap flyout shows the selected tool's details. Keep the canvas
+clear of permanent breadcrumb and tool cards.
 
 ## View ribbon and page surface
 
@@ -329,11 +251,9 @@ canvas into left and right page slots with a one-physical-pixel center rule insi
 gutter. A restrained lavender focus border pulses for 500 ms when focus changes, then disappears;
 there is no permanent accent frame, pane title, or instruction.
 
-- Each slot retains its own notebook, focused section root, owning section, page, viewport, and
-  session ink/tag/text state.
-- The black and gray sidebars always reflect the focused slot. Selecting a notebook, section, or
-  page changes only that slot, so the other slot keeps its prior location.
-- Tapping the other page focuses it and immediately switches both sidebars to its saved context.
+- Each Windows slot retains its own browsed folder, bound page, viewport and session ink/tag/text
+  state. Folder selection and page binding affect only the focused slot.
+- Tapping the other page focuses its slot and restores that slot's folder selection and page context.
 - Full-page mode may be entered while split view is active. It hides normal chrome but preserves
   both slots and their focus; leaving full-page mode restores the same split state.
 - Leaving split view always keeps the right slot as the single visible page, regardless of which
@@ -376,15 +296,13 @@ asset, filter, and export behavior is owned by `docs/design/insert-and-export.md
 
 ## File and options surface
 
-`文件` opens a full-screen Backstage-style surface rather than a small popup. Its default information
-view lists every notebook and can switch the active notebook. New/open, backup, print, share, and
-account entries remain explicit shells until their underlying product layers exist. Export is
-working and offers layered PDF for the current page plus the private notebook package.
+The Settings rail opens the existing Backstage/options surface on Windows and Android. It reuses
+the workspace, export, print and sync commands. Folder commands live in the file tree. Layered PDF
+and the private `.mjn` folder package keep their existing output formats.
 
 `选项` stays at the bottom of the Backstage navigation and opens as a full-screen settings surface,
 not a floating dialog. The working general-options panel owns the
-global motion-prediction toggle and the global page-pane mode (`本层` or `递归`); neither preference is
-shown as a permanent workspace control.
+global motion-prediction toggle. The macOS page-pane mode (`本层` or `递归`) is device-local.
 
 The shortcut panel is a peer of `常规` inside that same Backstage/options shell: it keeps the same
 160 dp navigation column, heading rhythm, dividers, row density, and value buttons. The device
@@ -412,21 +330,5 @@ The workspace does not reserve a separate application-brand/title row or a botto
 bar. The drawing tabs and ribbon should hand the remaining vertical area directly to navigation and
 the page canvas.
 
-A persistent 32 dp near-black vertical rail sits beside a 196 dp black section pane. Its two
-controls are independently centered and show the same compact selected frame as the drawing ribbon
-while their pane is expanded:
-
-- the navigation icon hides or reveals only the black section pane, matching desktop OneNote;
-- the Fluent `panel_left` icon hides or reveals only the 196 dp gray page pane.
-
-The rail never disappears in normal view, so either pane can be restored after both are hidden. Independent pane
-visibility allows a user to keep pages visible while reclaiming the section width, or return almost
-the full width to handwriting without sacrificing a recovery control.
-
-The paper's top-right controls are context-sensitive. Normal view shows search and enter-full-page;
-the regular drawing ribbon cannot be hidden there. Full-page view hides tabs, the regular ribbon,
-rail, and both panes, then leaves the two pane controls as independent floating buttons at the
-original left edge. They reopen the same black/gray panes without restoring the black rail. Full
-page also shows the configurable quick toolbar plus pen, search, and exit-full-page controls. Only
-the full-page pen control toggles that toolbar. Search remains directly to the right of that pen
-control.
+Windows and Android use the compact overlay navigation and full-page behavior specified above.
+The independent pane toggles for the AppKit client are in `macos-client.md`.

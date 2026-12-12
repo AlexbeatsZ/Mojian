@@ -24,9 +24,11 @@ reads do not repair source bytes, and a later write never rotates corrupt bytes 
 First launch requires an explicit empty-folder create or existing-folder open. Only libraries
 created by this Mac client are writable. External folders are read-only; native-sync/Syncthing
 markers prohibit local writing. Version 0.2.4 adds an explicitly configured, GET-only HTTPS
-receiver for external read-only copies; see `macos-readonly-sync.md`. Version 0.3.0 reads and receives the v3 folder library (`folder-library.md`). Writable adoption and uploads
-remain unsupported. Private per-library credentials live in Application Support, outside notes.
-Opening read-only must not create a lock, settings, notebooks, recovery files or directories.
+receiver for external read-only copies; see `macos-readonly-sync.md`. Version 0.3.0 added read
+and receive support for v3 folder libraries (`folder-library.md`). The user requested v3 write
+support and two-way sync on 2026-12-11. That work is pending. Private per-library credentials
+live in Application Support, outside notes. Opening in read-only mode leaves the workspace files
+and directories untouched.
 
 Writable local folders use an advisory OS lock. Safe relative IDs and symlink rejection protect
 page/asset paths. Observed file stat changes refuse stale writes. This is a single-local-writer
@@ -39,13 +41,14 @@ Failed imports may leave unindexed staged page-owned files but never announce a 
 
 ## Desktop chrome (0.2) and macOS adaptation
 
-The window uses the Windows/Android information architecture and palette from `windows-desktop.md`
-and `workspace-ui.md`, not a generic source-list skin: ribbon tabs, a 50 pt icon-only ribbon
-(`#232323`), a 32 pt rail with independent section/page pane toggles, a 196 pt black section pane,
-a 196 pt gray page pane, then the `#0A0A0A` workspace. Rows are draw-based in virtualized tables:
-notebooks show the Fluent notebook icon in the shared accent cycle, sections a 4 pt color bar and
-Fluent chevron (rotated, never a font glyph), pages title plus time/date and a muted `PDF` suffix.
-Selection is `#374048`; the focused section text is lavender `#DAB2E9`. No pane-header titles.
+The AppKit window retains the original desktop palette and two independently collapsible navigation
+panes. Ribbon tabs sit above the 50 pt icon-only ribbon (`#232323`). A 32 pt rail controls the
+196 pt black folder pane and the 196 pt gray page pane beside the `#0A0A0A` workspace. In read-only
+libraries, top-level and nested rows use the same color bar and disclosure arrow. Indentation shows
+nesting depth.
+Pages show title, time/date and a muted `PDF` suffix. Selected folder rows use `#374048` with
+lavender `#DAB2E9` text. No pane-header titles. The older writable local workspace retains its
+existing notebook/section surface.
 
 Icons are generated mechanically from `android/app/src/main/res/drawable` by
 `macos/tools/generate-icons.py` into `Resources/fluent-icons.json` (absolute M/L/C/Z, arcs converted,
@@ -74,8 +77,12 @@ pointer, add-only tool presets (lasso, eraser, highlighters, pens, shape, hand),
 clear page, full page, zoom lock/presets/in/out/100%/page width, baseline, paper size, title
 visibility and the global dark mode. Presets follow the two-click contract; a click that dismissed a
 transient popover must not reopen it. Presets, pane visibility, expansion and mouse routing are
-device-local preferences and never rewrite canonical files. Context menus offer rename, new
-(sub)section, export/print and delete only; move/copy/merge/link remain absent until implemented.
+device-local preferences and never rewrite canonical files. In a read-only copy, folder-name clicks
+select the browse target independently of the canvas; disclosure arrows only change expansion.
+The page pane can show direct or recursive pages. Its page actions open, export PDF and print;
+folder context menus and the File menu export the chosen subtree as `.mjn`. The read-only
+hierarchy hides creation, rename and deletion commands. Older writable local workspaces keep their
+existing editing capabilities.
 
 ## Native interaction and rendering
 

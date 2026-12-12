@@ -1,6 +1,7 @@
 # Material 3 Expressive experiment
 
-Last verified: 2026-12-10. The accepted Material baseline is integrated into `master`.
+Last verified: 2026-12-11 for folder navigation and menus. The accepted Material baseline is
+integrated into `master`.
 Status: preview accepted by the user on 2026-12-03. The user explicitly chose to finish
 Android/Windows native implementation and verification before merging into master.
 Native Android/Windows implementation, runtime verification and both 0.9.0 deliverables are
@@ -219,6 +220,32 @@ loading architecture, all dialogs, all colors or all motion.
   target are the user's explicit editor requirement.] [Compact file tree beside the Notes/Settings
   destination rail and icon-only ribbons without labels.] [Windows indicator is a replay of the official
   reference, not a native component, as accepted.]
+
+## Folder navigation and menus review (2026-12-11)
+
+The native Windows and Android editor follows selected Material 3 conventions and the compact
+layout the user accepted. The folder-panel review confirmed the following behavior and gaps.
+
+- On 1280 × 800 and 1080 × 2400 Android emulators at densities 1.0 and 2.625, the tree measures
+  about 196 dp wide. Tapping the folder name selects it, and tapping the arrow expands or collapses
+  it independently. The arrow measures about 20 × 36 dp, rows about 36 dp high and menu items
+  about 40 dp high. These controls fall
+  below Google's 48 × 48 dp touch-target guidance. The user specified the compact editor layout.
+  [Android touch-target guidance](https://developer.android.com/guide/topics/ui/accessibility/apps)
+- On the 1080 × 2400 portrait emulator, opening the file tree covers the zoom-out control and
+  part of the zoom percentage. The overlay retains the canvas size.
+- On both clients, the selected folder and the open page use the same container fill. Their icons
+  differ, but seeing both rows highlighted can look like multi-selection.
+- The dark Windows menu shows a bright divider, and Windows `MessageBox` uses platform styling.
+  The Android create, delete and merge folder dialogs use `MaterialAlertDialogBuilder`. In the
+  light green editor, the folder dialogs still use the default lavender palette. Export and print
+  use the platform `AlertDialog` with a fixed dark surface. The primary action in the custom
+  page-creation dialog uses fixed near-black text (`#1E1422`) on the theme's primary color. In the
+  light green capture, the button color (`#196B52`) gives 2.77:1 contrast for its 11 sp label.
+  [Android text contrast guidance](https://developer.android.com/guide/topics/ui/accessibility/apps)
+
+These checks establish partial Material 3 alignment. Full theme contrast, motion and physical
+device behavior remain unverified. macOS has a separate AppKit design contract in `macos-client.md`.
 
 ## Official references
 

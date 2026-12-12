@@ -24,7 +24,7 @@ Obsidian): the file system is the hierarchy, a page is a file named by its title
     <Child folder>/                          # any nesting depth
       .mojian-folder.json
       <Page title>.mojian                    # page = file named by its title
-      <Child section>/ …
+      <Child folder>/ …
 ```
 
 - The folder or file name is the title. There is no second copy of a title.
@@ -52,17 +52,40 @@ Obsidian): the file system is the hierarchy, a page is a file named by its title
   writes use short names. Adding or moving an item fails before touching files if its new
   relative path or folder descriptor would reach 1,000 UTF-16 units. Existing names stay in place
   on unrelated edits. The server and clients retain the existing wire policy and old tombstones.
-- `activeNotebookId` and other navigation stay device-local, as before.
+- Device-local navigation tracks the selected folder and the open page separately. Resolve folder
+  and page IDs across the library after rename, move or reload. When a top-level folder is nested or
+  a child is promoted, keep the IDs and resolve their new containing top-level folder as needed.
+  Legacy notebook and section IDs in link and clipboard records remain readable as location hints.
+  Copying allocates independent IDs and page-owned assets.
+- Root remains the container for visible folders. New pages and page paste require a real folder.
+  Folder moves and copies may target another top-level folder, a child at any depth, or the root.
+  Reject destinations equal to or beneath the source folder. A merge reparents the source contents
+  before deleting the source. Find the current owner by ID before building disk paths.
 
 ## Synchronization
 
-Uses file-sync-core 0.4.0 directory entries (`{hash:null, directory:true}`) like Shale protocol v2:
-folders are versioned items, so empty sections, folder rename and delete replicate; a case-only
-rename is a tombstone plus a live item in one batch and is applied by renaming, never
-delete-then-create. Renaming a section is a folder rename (delete + add of the folder and its
-descendants in one batch); the page ids inside stay the same, so open pages and assets follow.
+Uses file-sync-core 0.4.0 directory entries (`{hash:null, directory:true}`) like Shale protocol v2.
+Versioned folders let empty folders, renames and deletes replicate. A rename removes the old paths
+and adds the new paths of the folder and its descendants in one batch at any depth. A case-only
+rename is applied locally as a rename. Open pages and assets follow their stable IDs.
 Path policy accepts `.mojian/assets/<page-id>/<name>`, `.mojian-folder.json` and `*.mojian` below
 any folder, plus folders. One invalid item is a failed item shown in the UI; others keep syncing.
+
+## Empty libraries
+
+Deleting the final top-level folder on Windows or Android leaves the workspace empty and commits
+a device-local `.mojian/empty-library` record with the exact text `empty-v3\n`. Its publication and
+rollback belong to the structure transaction. Creation, successful reception with live folders and
+a stable scan of a populated library clear the marker. The marker never synchronizes. Empty
+directories without a valid workspace marker retain the existing explicit create/receive flow.
+
+A synchronized empty workspace requires an established, valid checkpoint, at least one top-level
+tombstone outside hidden paths and retired v2 path shapes, and no surviving visible v3 paths.
+A version-zero, blank, malformed, or unproven manifest cannot empty or initialize a local copy.
+Ordinary workspace/revision validation and the conflict, incoming and deferred receive barriers
+still apply. macOS supports the same deletion history on established read-only copies and keeps
+the normal `.mojian` directory so the empty copy can reopen offline. See `native-sync.md` and
+`macos-readonly-sync.md` for the client-specific boundaries.
 
 ## Local structure transactions (Windows and Android)
 

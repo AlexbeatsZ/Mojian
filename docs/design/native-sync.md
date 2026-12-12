@@ -190,6 +190,16 @@ Both sides of a conflict and deletion metadata are retained under `.mojian-sync/
 Conflicts block synchronization across restart. Before a path becomes a conflict, both clients
 try the JSON three-way merge below; anything it cannot merge is preserved for reviewed resolution.
 
+### Receiving the final folder deletion
+
+Windows and Android may reopen a synchronized empty library when the native workspace marker and
+device checkpoint validate, there is no unresolved conflict or incoming/deferred publication, and
+the checkpoint records a non-hidden, non-legacy top-level tombstone with no remaining live visible
+v3 paths. A tombstone has no type on the wire. Retired v2 records cannot establish the history of a
+v3 folder. The device-local last-folder marker uses the ordinary structure transaction and stays
+outside sync. See `folder-library.md` for the marker and `macos-readonly-sync.md` for AppKit's
+separate checkpoint and GET-only receiver.
+
 ### JSON three-way merge (0.7.40)
 
 Byte hashes alone turned re-encodings into conflicts: materialized default fields (11-08),

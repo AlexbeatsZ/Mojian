@@ -65,11 +65,12 @@ ribbon. `屏幕剪辑` and `页面模板` are intentionally omitted.
   A page object never depends on the picker URI remaining available.
 - A file attachment is a compact link object backed by an embedded asset. Tapping it opens the
   embedded copy through a read-only `FileProvider` URI.
-- A note link stores notebook, section, and page IDs plus a display title. Page links and
-  Android's page clipboard resolve the page by ID in the same notebook after a folder move.
-  The original folder ID is a location hint. Moving outside that notebook can invalidate a
-  link. Copied addresses use `mojian://open/notebook/<id>/section/<id>[/page/<id>]`.
-  Both clients also parse the earlier `mojian://notebook/<id>/section/<id>[/page/<id>]` format.
+- On Windows and Android, a page link or page clipboard resolves its stable page ID across the
+  open library. Folder addresses and folder clipboard resolve the stable folder ID across all top-level
+  folders. A folder link selects the folder without rebinding the canvas. A page link opens that page.
+  Existing addresses use the `mojian://open/notebook/<id>/section/<id>[/page/<id>]` shape, and both
+  clients also parse `mojian://notebook/<id>/section/<id>[/page/<id>]`. The notebook component is
+  a location hint. A page address's section component is also a hint to where the page used to live.
   Android handles URI activation through its manifest. Windows accepts the URI as a launch
   argument and forwards it to the open editor in a running instance. Windows shell activation
   requires a separate protocol registration.
