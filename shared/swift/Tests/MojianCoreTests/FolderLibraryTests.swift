@@ -10,6 +10,13 @@ final class FolderLibraryTests: XCTestCase {
         return url
     }
 
+    private func seed(_ store: CanonicalStore) throws -> [Notebook] {
+        let page = CanonicalStore.newPage(title: "开始书写")
+        let top = Notebook(title: "文件夹", sections: [Section(title: "子目录", pages: [page])])
+        try store.saveLibrary([top])
+        return try store.loadLibrary()
+    }
+
     /// Names and keys must match tools/folder-library, Windows and Android exactly (shared/fixtures/folder-library.json).
     func testNamesAndOrderKeysMatchTheSharedFixture() throws {
         let fixture = try JSON.read(Data(contentsOf: shared.appendingPathComponent("fixtures/folder-library.json")))
@@ -48,7 +55,7 @@ final class FolderLibraryTests: XCTestCase {
         let store = try CanonicalStore(root: root, create: true)
         var discarded = [String]()
         store.discard = { discarded.append($0.lastPathComponent); try FileManager.default.removeItem(at: $0) }
-        let books = try store.loadLibrary()
+        let books = try seed(store)
         let book = books[0], section = book.sections[0], first = section.pages[0]
         let second = CanonicalStore.newPage(title: "第二页"), third = CanonicalStore.newPage(title: "第二页")
         try store.writePage(PageDocument(notebook: book.id, page: second.id), incrementRevision: false)
@@ -88,7 +95,7 @@ final class FolderLibraryTests: XCTestCase {
         let root = try scratch().appendingPathComponent("library")
         let store = try CanonicalStore(root: root, create: true)
         store.discard = { try FileManager.default.removeItem(at: $0) }
-        let books = try store.loadLibrary()
+        let books = try seed(store)
         let book = books[0], source = book.sections[0], page = source.pages[0]
         let target = Section(title: "目标"); book.sections.append(target)
         try store.saveLibrary(books)
@@ -117,7 +124,7 @@ final class FolderLibraryTests: XCTestCase {
     func testTopFolderPagesWriteDirectlyAndReadOnlyCanOpenThem() throws {
         let root = try scratch().appendingPathComponent("library")
         let store = try CanonicalStore(root: root, create: true)
-        let books = try store.loadLibrary(), book = books[0]
+        let books = try seed(store), book = books[0]
         let page = CanonicalStore.newPage(title: "直接页面")
         book.sections.insert(Section(id: book.id, title: book.title, pages: [page]), at: 0)
         try store.saveLibrary(books)

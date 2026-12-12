@@ -239,8 +239,8 @@ public enum PageFileFormat {
 }
 
 /// The v3 folder library as the v2-shaped library JSON (`{"version":2,"notebooks":[…]}`) the models understand.
-/// Reading walks the folder tree, adopting folders and pages made in a file manager; applying turns a changed library
-/// into folder operations. A read-only library is never written: missing identities are derived from paths instead.
+/// Applying turns a changed library into folder operations. Read-only navigation derives display IDs where needed;
+/// writable navigation reports damaged canonical identities before saving or synchronizing.
 public final class FolderLibrary: @unchecked Sendable {
     public struct Index {
         public var folders = [String: String]()     // notebook/section id -> relative folder
@@ -268,7 +268,7 @@ public final class FolderLibrary: @unchecked Sendable {
     }
     private func combine(_ parent: String, _ name: String) -> String { parent.isEmpty ? name : parent + "/" + name }
     public func relative(_ url: URL) -> String {
-        let base = root.standardizedFileURL.path, path = url.standardizedFileURL.path
+        let base = root.path, path = url.path
         return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
     }
     public func pendingURL(_ pageId: String) throws -> URL { url("\(FolderNames.hiddenRoot)/pending/\(try WorkspaceStore.safe(pageId)).json") }
@@ -286,10 +286,12 @@ public final class FolderLibrary: @unchecked Sendable {
     /// True when `root` holds a folder library.
     public static func isLibrary(_ root: URL) -> Bool {
         let fm = FileManager.default
-        var directory: ObjCBool = false
-        if fm.fileExists(atPath: root.appendingPathComponent(FolderNames.hiddenRoot).path, isDirectory: &directory), directory.boolValue { return true }
+        if (try? WorkspacePaths.identity(root.appendingPathComponent(FolderNames.hiddenRoot)))?.isDirectory == true { return true }
         return ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).contains { name in
-            !name.hasPrefix(".") && fm.fileExists(atPath: root.appendingPathComponent(name).appendingPathComponent(FolderNames.descriptor).path)
+            guard !name.hasPrefix("."), let file = try? WorkspacePaths.checked(name + "/" + FolderNames.descriptor, in: root),
+                  (try? WorkspacePaths.identity(file))?.isRegular == true,
+                  let bytes = try? Data(contentsOf: file), let json = try? JSON.read(bytes) else { return false }
+            return json["version"].number() == 3 && Self.safe(json["id"].string)
         }
     }
 
@@ -298,6 +300,10 @@ public final class FolderLibrary: @unchecked Sendable {
     private struct FolderRead { var id: String; var name: String; var extras: JSON; var folders: [FolderRead]; var pages: [String] }
 
     public func read() throws -> JSON {
+        try CanonicalStore.requireStructureReady(root)
+        if !readOnly, let page = try fm.contentsOfDirectory(atPath: root.path).first(where: {
+            !$0.hasPrefix(".") && $0.hasSuffix(FolderNames.pageExtension) && isRegular(url($0))
+        }) { throw MojianError.invalid("页面必须位于文件夹：\(page)") }
         var next = Index()
         recovered = []
         let notebooks = try readFolders("", &next, notebook: nil)
@@ -328,29 +334,24 @@ public final class FolderLibrary: @unchecked Sendable {
         guard let a = try? fm.attributesOfItem(atPath: url.path) else { return false }
         return a[.type] as? FileAttributeType == .typeRegular
     }
-    /// A stable identity for an item without one: random when this device may record it, else derived from its path.
+    /// Stable display identity for an external item that has no canonical ID.
     private func newId(_ prefix: String, relative: String) -> String {
-        if !readOnly { return "\(prefix)-\(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))" }
         let digest = SHA256.hash(data: Data(relative.utf8)).map { String(format: "%02x", $0) }.joined()
         return "\(prefix)-\(digest.prefix(32))"
     }
     private static func safe(_ id: String) -> Bool { (try? WorkspaceStore.safe(id)) != nil }
 
     private func readDescriptor(_ file: URL) throws -> JSON {
+        _ = try WorkspacePaths.checked(file, in: root)
         guard isRegular(file) else { return .object([:]) }
-        if let json = try? JSON.read(Data(contentsOf: file)), case .object = json { return json }
-        let previous = previousURL(file)
+        if let json = try? JSON.read(Data(contentsOf: file)), json["version"].number() == 3 { return json }
         recovered.append(relative(file))
-        if !readOnly {
-            let corrupt = url(".mojian-corrupt.previous/\(relative(file)).\(UUID().uuidString)")
-            try fm.createDirectory(at: corrupt.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: file, to: corrupt)
-        }
-        if let json = try? JSON.read(Data(contentsOf: previous)), case .object = json {
-            if !readOnly { try atomic(Data(contentsOf: previous), to: file) }
+        if let previous = try? WorkspacePaths.checked(previousURL(file), in: root), isRegular(previous),
+           let json = try? JSON.read(Data(contentsOf: previous)), json["version"].number() == 3 {
             return json
         }
-        return .object([:])
+        if readOnly { return .object([:]) }
+        throw MojianError.invalid("目录描述文件无效：\(relative(file))")
     }
 
     private func readFolders(_ relative: String, _ index: inout Index, notebook: String?) throws -> [FolderRead] {
@@ -361,13 +362,15 @@ public final class FolderLibrary: @unchecked Sendable {
             guard isDirectory(folder) else { continue }
             let childRelative = combine(relative, name)
             let descriptorFile = folder.appendingPathComponent(FolderNames.descriptor)
-            var descriptor = try readDescriptor(descriptorFile)
+            if !readOnly, try WorkspacePaths.identity(descriptorFile) == nil {
+                if try containsCanonicalNotes(folder) { throw MojianError.invalid("缺少目录描述文件：\(childRelative)") }
+                continue
+            }
+            let descriptor = try readDescriptor(descriptorFile)
             var id = descriptor["id"].string
             if id.isEmpty || index.folders[id] != nil || !Self.safe(id) {
-                // A folder made in a file manager, or a copied descriptor, becomes its own notebook/section.
-                id = newId(notebook == nil ? "notebook" : "section", relative: childRelative)
-                descriptor["id"] = .string(id); descriptor["version"] = .number(3)
-                if !readOnly { try atomic(descriptor.data(), to: descriptorFile) }
+                guard readOnly else { throw MojianError.invalid("目录标识重复或无效：\(childRelative)") }
+                id = newId("folder", relative: childRelative)
             }
             index.folders[id] = childRelative
             var extras = descriptor.dictionary
@@ -384,21 +387,39 @@ public final class FolderLibrary: @unchecked Sendable {
         return result.sorted { (index.keys[$0.id]!, $0.name) < (index.keys[$1.id]!, $1.name) }
     }
 
+    private func containsCanonicalNotes(_ directory: URL) throws -> Bool {
+        for name in try fm.contentsOfDirectory(atPath: directory.path) {
+            if name == FolderNames.descriptor || (!name.hasPrefix(".") && name.hasSuffix(FolderNames.pageExtension)) { return true }
+            if !name.hasPrefix(".") {
+                let child = directory.appendingPathComponent(name)
+                if isDirectory(child), try containsCanonicalNotes(child) { return true }
+            }
+        }
+        return false
+    }
+
     private func readPages(_ relative: String, _ index: inout Index, notebook: String) throws -> [String] {
         var pages = [(String, String)]()   // relative file, title
         for name in try fm.contentsOfDirectory(atPath: url(relative).path).sorted()
         where name.hasSuffix(FolderNames.pageExtension) && !name.hasPrefix(".") {
             let file = url(relative).appendingPathComponent(name)
+            guard isRegular(file) else { continue }
             // A corrupt page keeps its place through the previous version's head; loading it recovers the content.
-            guard isRegular(file), let head = (try? PageFileFormat.readHead(file)) ?? (try? PageFileFormat.readHead(previousURL(file))) else { continue }
+            let previous = try? WorkspacePaths.checked(previousURL(file), in: root)
+            let head = (try? PageFileFormat.readHead(file)) ?? previous.flatMap { try? PageFileFormat.readHead($0) }
             let relativeFile = combine(relative, name)
+            guard let head, head.version == 3 else {
+                if readOnly { continue }
+                throw MojianError.invalid("页面头无效：\(relativeFile)")
+            }
             var id = head.id ?? ""
             if !id.isEmpty && Self.safe(id) && index.pages[id] != nil {
+                guard readOnly else { throw MojianError.invalid("页面标识重复：\(relativeFile)") }
                 index.duplicates.append((relativeFile, id))
                 id = newId("page", relative: relativeFile)
             } else if id.isEmpty || !Self.safe(id) {
+                guard readOnly else { throw MojianError.invalid("页面标识无效：\(relativeFile)") }
                 id = newId("page", relative: relativeFile)
-                if !readOnly { try rewriteHead(file, id: id, sortKey: head.sortKey ?? "", page: head.page) }
             }
             let meta: JSON = head.page == .null ? .object([:]) : head.page
             let title = String(name.dropLast(FolderNames.pageExtension.count))
@@ -428,15 +449,10 @@ public final class FolderLibrary: @unchecked Sendable {
             let firstPath = next.pages[originalId]!
             let copyId = next.pageObjects[copyPath]!["id"].string
             let copyWins = index.pages[originalId].map { $0 == copyPath } ?? (created(url(copyPath)) < created(url(firstPath)))
-            let loserPath = copyWins ? firstPath : copyPath
             if copyWins {
                 next.pageObjects[firstPath]!["id"] = .string(copyId); next.pageObjects[copyPath]!["id"] = .string(originalId)
                 next.pages[originalId] = copyPath; next.pages[copyId] = firstPath
                 swap(&next.pageMeta, originalId, copyId); swap(&next.keys, originalId, copyId); swap(&next.pageOwner, originalId, copyId)
-            }
-            if !readOnly {
-                let loser = url(loserPath), head = try PageFileFormat.readHead(loser)
-                try rewriteHead(loser, id: copyId, sortKey: head.sortKey ?? "", page: head.page)
             }
         }
         next.duplicates.removeAll()
@@ -452,21 +468,23 @@ public final class FolderLibrary: @unchecked Sendable {
     }
 
     /// Folder names, page files and descriptor stamps; page saves change only content and never look structural.
-    public func signature() -> String {
+    func signature() throws -> String {
         var hasher = SHA256()
-        func walk(_ directory: URL, _ relative: String) {
-            for name in ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).sorted() {
+        func walk(_ directory: URL, _ relative: String) throws {
+            for name in try fm.contentsOfDirectory(atPath: directory.path).sorted() {
                 if name.hasPrefix(".") && name != FolderNames.descriptor { continue }
                 let entry = directory.appendingPathComponent(name), path = combine(relative, name)
-                if isDirectory(entry) { hasher.update(data: Data("D \(path)\n".utf8)); walk(entry, path) }
+                if isDirectory(entry) { hasher.update(data: Data("D \(path)\n".utf8)); try walk(entry, path) }
                 else if name == FolderNames.descriptor {
-                    let a = try? fm.attributesOfItem(atPath: entry.path)
-                    let size = (a?[.size] as? NSNumber)?.int64Value ?? 0, modified = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-                    hasher.update(data: Data("F \(path) \(size):\(modified)\n".utf8))
+                    let a = try fm.attributesOfItem(atPath: entry.path)
+                    let size = (a[.size] as? NSNumber)?.int64Value ?? 0
+                    let inode = (a[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+                    let modified = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                    hasher.update(data: Data("F \(path) \(size):\(inode):\(modified)\n".utf8))
                 } else if name.hasSuffix(FolderNames.pageExtension) { hasher.update(data: Data("P \(path)\n".utf8)) }
             }
         }
-        walk(root, "")
+        try walk(root, "")
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -475,198 +493,302 @@ public final class FolderLibrary: @unchecked Sendable {
     private struct Placement { var id: String; var title: String; var isPage: Bool; var parent: String?; var owner: String; var json: JSON }
     private static let navigation = ["expanded", "focusedSectionId", "selectedPageSectionId", "selectedPageId", "pagePaneMode", "activeNotebookId"]
 
-    /// Turns `library` into folder and file operations. `beforeWrite` sees every existing page file about to change;
-    /// `afterWrite(pageId, file)` every page file written or moved.
-    public func apply(_ library: JSON, beforeWrite: (String, URL) throws -> Void = { _, _ in }, afterWrite: (String, URL) throws -> Void = { _, _ in }) throws {
+    /// Applies the complete candidate and related page/asset changes as one local transaction.
+    func apply(_ library: JSON, content: [String: Data] = [:], newAssets: [String: [String: Data]] = [:],
+               beforeWrite: (String, URL) throws -> Void = { _, _ in },
+               afterWrite: (String, URL) throws -> Void = { _, _ in }) throws {
         guard !readOnly else { throw MojianError.invalid("当前笔记库为只读") }
         try ensureIndex()
-        var placements = [Placement]()
-        func addSection(_ section: JSON, parent: String, owner: String) {
-            let id = section["id"].string
-            if id != parent { placements.append(Placement(id: id, title: section["title"].string, isPage: false, parent: parent, owner: owner, json: section)) }
-            for page in section["pages"].array {
-                placements.append(Placement(id: page["id"].string, title: page["title"].string, isPage: true, parent: id, owner: owner, json: page))
-            }
-            for child in section["children"].array { addSection(child, parent: id, owner: owner) }
-        }
-        for notebook in library["notebooks"].array {
-            let id = notebook["id"].string
-            placements.append(Placement(id: id, title: notebook["title"].string, isPage: false, parent: nil, owner: id, json: notebook))
-            for section in notebook["sections"].array { addSection(section, parent: id, owner: id) }
-        }
+        let placements = try placements(in: library)
         let wanted = Set(placements.map(\.id))
-        guard wanted.count == placements.count, placements.allSatisfy({ Self.safe($0.id) }) else { throw MojianError.invalid("笔记库中存在重复或无效标识") }
-
-        for (id, relative) in index.pages where !wanted.contains(id) {
-            let file = url(relative)
-            if fm.fileExists(atPath: file.path) { try beforeWrite(id, file); try discard(file) }
-            let assets = try assetDirectory(id)
-            if fm.fileExists(atPath: assets.path) { try discard(assets) }
-            index.pages.removeValue(forKey: id); index.pageMeta.removeValue(forKey: id); index.keys.removeValue(forKey: id); index.pageOwner.removeValue(forKey: id)
+        let pageIDs = Set(placements.filter(\.isPage).map(\.id))
+        guard Set(content.keys).isSubset(of: pageIDs), Set(newAssets.keys).isSubset(of: pageIDs) else {
+            throw MojianError.invalid("修改包含没有目录位置的页面或附件")
         }
-        // A removed folder is only renamed aside here: pages and sections moved out of it (a merge, a move before a
-        // delete) still live inside it. What remains is discarded once every kept item is in place.
-        var removedFolders = [(URL, String)]()
-        for (id, relative) in index.folders.filter({ !wanted.contains($0.key) }).sorted(by: { $0.value.count > $1.value.count }) {
-            index.folders.removeValue(forKey: id); index.folderMeta.removeValue(forKey: id); index.keys.removeValue(forKey: id)
-            let folder = url(relative)
-            guard isDirectory(folder) else { continue }
-            let aside = folder.deletingLastPathComponent().appendingPathComponent(".mojian-remove-\(UUID().uuidString)")
-            try move(folder, to: aside)
-            moveIndex(relative, to: self.relative(aside), page: false)
-            removedFolders.append((aside, folder.lastPathComponent))
+        let keys = ordering(for: placements)
+        let names = try names(for: placements)
+        var paths = [String: String]()
+        for item in placements {
+            let parent = item.parent.flatMap { paths[$0] } ?? ""
+            let path = combine(parent, names[item.id]!)
+            let old = item.isPage ? index.pages[item.id] : index.folders[item.id]
+            let limitPath = item.isPage ? path : combine(path, FolderNames.descriptor)
+            guard path == old || limitPath.utf16.count < 1000 else { throw MojianError.invalid("笔记目录层级过深：\(path)") }
+            paths[item.id] = path
         }
+        let existingPages = index.pages
+        let existingFolders = index.folders
+        let assetOwners = Set(placements.filter(\.isPage).map { $0.json["pdfPage"]["sourceOwnerPageId"].string }.filter { !$0.isEmpty })
+        let removedPages = existingPages.filter { !wanted.contains($0.key) }.sorted { $0.value < $1.value }
+        let removedFolders = existingFolders.filter { !wanted.contains($0.key) }
+        let oldOwners = Set(index.pageMeta.values.map { $0["pdfPage"]["sourceOwnerPageId"].string }.filter(Self.safe))
+        let unneededOwners = oldOwners.subtracting(assetOwners).subtracting(pageIDs).subtracting(Set(removedPages.map(\.key)))
+        let changedPages = placements.filter { item in
+            item.isPage && (existingPages[item.id] != paths[item.id] || content[item.id] != nil ||
+                index.pageMeta[item.id] != .object(metadata(for: item)) || index.keys[item.id] != keys[item.id])
+        }
+        // Validate the original page identities before renaming any directory that contains them.
+        for (id, relative) in removedPages + changedPages.compactMap({ item in existingPages[item.id].map { (item.id, $0) } }) {
+            let file = try WorkspacePaths.checked(relative, in: root)
+            guard isRegular(file) else { throw MojianError.invalid("页面文件已移动或删除：\(relative)") }
+            try beforeWrite(id, file)
+        }
+        var next = Index()
+        next.keys = keys
+        var staged = [String: URL]()
+        var backups = [String: URL]()
+        let transaction = try FolderTransaction(root: root)
+        do {
+            for (id, relative) in removedPages {
+                try transaction.retainDeleted(url(relative))
+                try transaction.retainDeleted(previousURL(url(relative)))
+                if !assetOwners.contains(id) { try transaction.retainDeleted(assetDirectory(id)) }
+            }
+            for id in unneededOwners { try transaction.retainDeleted(assetDirectory(id)) }
+            let independentMoves = placements.compactMap { item -> (id: String, path: String)? in
+                guard let old = item.isPage ? existingPages[item.id] : existingFolders[item.id] else { return nil }
+                let oldParent = parentPath(old), targetParent = item.parent == nil ? "" : item.parent.flatMap { existingFolders[$0] }
+                return oldParent != targetParent || pathName(old) != names[item.id] ? (item.id, old) : nil
+            }
+            let operations = independentMoves + removedFolders.map { ($0.key, $0.value) }
+            for (id, old) in operations.sorted(by: { $0.path.count > $1.path.count }) {
+                let source = url(old)
+                if removedFolders[id] != nil {
+                    let entries = try fm.contentsOfDirectory(atPath: source.path)
+                    try transaction.retainDeleted(source, offerToTrash: entries.allSatisfy { $0 == FolderNames.descriptor || $0 == ".DS_Store" })
+                } else {
+                    let destination = try transaction.stage()
+                    try transaction.move(source, to: destination)
+                    staged[id] = destination
+                }
+            }
+            // Recovery content follows every moved page and folder descriptor, including inherited renames.
+            for item in placements {
+                let old = item.isPage ? existingPages[item.id] : existingFolders[item.id]
+                guard let old, old != paths[item.id] else { continue }
+                let previous = previousURL(url(item.isPage ? old : combine(old, FolderNames.descriptor)))
+                _ = try WorkspacePaths.checked(previous, in: root)
+                if try WorkspacePaths.identity(previous) != nil {
+                    let destination = try transaction.stage()
+                    try transaction.move(previous, to: destination)
+                    backups[item.id] = destination
+                }
+            }
+            for id in newAssets.keys.sorted() {
+                for (name, data) in newAssets[id]!.sorted(by: { $0.key < $1.key }) {
+                    let target = try assetDirectory(id).appendingPathComponent(WorkspaceStore.safe(name))
+                    _ = try WorkspacePaths.checked(target, in: root)
+                    guard try WorkspacePaths.identity(target) == nil else { throw MojianError.invalid("资源文件已存在：\(name)") }
+                    try transaction.replace(data, at: target)
+                }
+            }
+            for item in placements {
+                let relative = paths[item.id]!, target = url(relative), key = keys[item.id]!
+                if let source = staged[item.id] { try transaction.move(source, to: target) }
+                if !item.isPage, existingFolders[item.id] == nil {
+                    _ = try WorkspacePaths.checked(target, in: root)
+                    guard try WorkspacePaths.identity(target) == nil else { throw MojianError.invalid("文件夹目标已占用：\(relative)") }
+                    try transaction.ensureDirectory(target)
+                }
+                let file = item.isPage ? target : target.appendingPathComponent(FolderNames.descriptor)
+                if let backup = backups[item.id] {
+                    let previous = previousURL(file)
+                    try transaction.ensureDirectory(previous.deletingLastPathComponent())
+                    try transaction.retainDeleted(previous)
+                    try transaction.move(backup, to: previous)
+                }
+                let meta = metadata(for: item)
+                if item.isPage {
+                    if existingPages[item.id] == nil || content[item.id] != nil || index.pageMeta[item.id] != .object(meta) || index.keys[item.id] != key {
+                        try writePageHead(item, target: file, key: key, meta: .object(meta), content: content[item.id], transaction: transaction)
+                    }
+                    next.pages[item.id] = relative
+                    next.pageOwner[item.id] = item.owner
+                    next.pageMeta[item.id] = .object(meta)
+                    next.pageObjects[relative] = item.json
+                } else {
+                    if existingFolders[item.id] == nil || index.folderMeta[item.id] != .object(meta) || index.keys[item.id] != key {
+                        var json = meta
+                        json["version"] = .number(3); json["id"] = .string(item.id); json["sortKey"] = .string(key)
+                        let valid = (try? JSON.read(Data(contentsOf: file)))?["version"].number() == 3
+                        try transaction.replace(JSON.object(json).data(), at: file, previous: valid ? previousURL(file) : nil)
+                    }
+                    next.folders[item.id] = relative
+                    next.folderMeta[item.id] = .object(meta)
+                }
+            }
+            let marker = try WorkspacePaths.checked(FolderTransaction.emptyLibrary, in: root)
+            if next.folders.isEmpty {
+                if (try? Data(contentsOf: marker)) != FolderTransaction.emptyLibraryData {
+                    try transaction.replace(FolderTransaction.emptyLibraryData, at: marker)
+                }
+            } else if try WorkspacePaths.identity(marker) != nil {
+                try transaction.move(marker, to: transaction.stage())
+            }
+            for item in changedPages { try afterWrite(item.id, url(paths[item.id]!)) }
+            try transaction.commit()
+        } catch {
+            try FolderTransaction.recover(root)
+            throw error
+        }
+        index = next
+        indexed = true
+        transaction.cleanDeleted(using: discard)
+    }
 
+    private func placements(in library: JSON) throws -> [Placement] {
+        func array(_ value: JSON) throws -> [JSON] {
+            guard case .array(let items) = value else { throw MojianError.invalid("笔记目录快照无效") }
+            return items
+        }
+        var result = [Placement]()
+        var seen = Set<String>()
+        func add(_ json: JSON, isPage: Bool, parent: String?, owner: String) throws {
+            let id = json["id"].string
+            guard Self.safe(id), seen.insert(id).inserted else { throw MojianError.invalid("笔记库中存在重复或无效标识") }
+            result.append(Placement(id: id, title: json["title"].string, isPage: isPage, parent: parent, owner: owner, json: json))
+        }
+        func addSection(_ section: JSON, parent: String, owner: String, topLevel: Bool) throws {
+            let id = section["id"].string
+            let children = try array(section["children"])
+            if !topLevel || id != owner { try add(section, isPage: false, parent: parent, owner: owner) }
+            else if !children.isEmpty { throw MojianError.invalid("根目录的页面适配项不能包含文件夹") }
+            for page in try array(section["pages"]) { try add(page, isPage: true, parent: id, owner: owner) }
+            for child in children { try addSection(child, parent: id, owner: owner, topLevel: false) }
+        }
+        for notebook in try array(library["notebooks"]) {
+            let id = notebook["id"].string
+            try add(notebook, isPage: false, parent: nil, owner: id)
+            var direct = false
+            for section in try array(notebook["sections"]) {
+                if section["id"].string == id {
+                    guard !direct else { throw MojianError.invalid("同一文件夹的直属页面重复") }
+                    direct = true
+                }
+                try addSection(section, parent: id, owner: id, topLevel: true)
+            }
+        }
+        guard result.allSatisfy({ $0.isPage ? index.folders[$0.id] == nil : index.pages[$0.id] == nil }) else {
+            throw MojianError.invalid("目录和页面不能共用标识")
+        }
+        return result
+    }
+
+    private func ordering(for placements: [Placement]) -> [String: String] {
+        let groups = Dictionary(grouping: placements) { "\($0.parent ?? "")|\($0.isPage)" }
         var keys = [String: String]()
-        var groups = [String: [String]](), order = [String]()
-        for item in placements {
-            let group = "\(item.parent ?? "")|\(item.isPage)"
-            if groups[group] == nil { order.append(group) }
-            groups[group, default: []].append(item.id)
-        }
-        for group in order { keys.merge(FractionalIndex.assign(groups[group]!, existing: index.keys)) { $1 } }
+        for group in groups.values { keys.merge(FractionalIndex.assign(group.map(\.id), existing: index.keys)) { $1 } }
+        return keys
+    }
 
-        func current(_ item: Placement) -> String? { item.isPage ? index.pages[item.id] : index.folders[item.id] }
-        func parentOf(_ path: String) -> String { path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "" }
-        func nameOf(_ path: String) -> String { path.contains("/") ? String(path[path.index(after: path.lastIndex(of: "/")!)...]) : path }
+    private func names(for placements: [Placement]) throws -> [String: String] {
+        let managed = Set(index.pages.values).union(index.folders.values)
+        let parents = Dictionary(grouping: placements) { $0.parent ?? "" }
         var names = [String: String]()
-        var byParent = [String: [Placement]](), parents = [String]()
-        for item in placements {
-            let key = item.parent ?? ""
-            if byParent[key] == nil { parents.append(key) }
-            byParent[key, default: []].append(item)
-        }
-        for parent in parents {
-            let parentRelative = parent.isEmpty ? "" : index.folders[parent]
-            var taken: Set<String> = [FolderNames.descriptor.lowercased()]
-            var decided = [(Placement, String?)]()
-            for item in byParent[parent]! {
+        for (parent, items) in parents {
+            let relative = parent.isEmpty ? "" : index.folders[parent]
+            var taken: Set<String> = [FolderNames.descriptor]
+            if let relative {
+                let directory = relative.isEmpty ? root : try WorkspacePaths.checked(relative, in: root)
+                for name in try fm.contentsOfDirectory(atPath: directory.path) where !managed.contains(combine(relative, name)) {
+                    taken.insert(name.lowercased())
+                }
+            }
+            for item in items {
                 let suffix = item.isPage ? FolderNames.pageExtension : ""
-                var keep: String?
-                if let path = current(item), parentOf(path) == parentRelative, FolderNames.represents(nameOf(path), title: item.title, suffix: suffix),
-                   taken.insert(nameOf(path).lowercased()).inserted { keep = nameOf(path) }
-                decided.append((item, keep))
-            }
-            for (item, name) in decided {
-                names[item.id] = name ?? FolderNames.unique(FolderNames.storable(item.title), suffix: item.isPage ? FolderNames.pageExtension : "", taken: &taken)
-            }
-        }
-        let byId = Dictionary(uniqueKeysWithValues: placements.map { ($0.id, $0) })
-        func final(_ item: Placement) -> String {
-            guard let parent = item.parent else { return names[item.id]! }
-            return combine(final(byId[parent]!), names[item.id]!)
-        }
-
-        // Two-phase moves through hidden temporary names: swaps and moves into renamed parents never collide.
-        var staged = Set<String>()
-        let moving = placements.filter { item in current(item).map { $0 != final(item) } ?? false }
-        for item in moving.sorted(by: { current($0)!.count > current($1)!.count }) {
-            let path = current(item)!, source = url(path)
-            let temporary = source.deletingLastPathComponent().appendingPathComponent(".mojian-move-\(UUID().uuidString)")
-            if item.isPage { try beforeWrite(item.id, source) }
-            try move(source, to: temporary)
-            moveIndex(path, to: relative(temporary), page: item.isPage)
-            staged.insert(item.id)
-        }
-        for item in placements {
-            let path = final(item), target = url(path)
-            if !item.isPage {
-                if staged.contains(item.id) { try move(url(index.folders[item.id]!), to: target) }
-                else if !isDirectory(target) { try fm.createDirectory(at: target, withIntermediateDirectories: true) }
-                moveIndex(index.folders[item.id] ?? path, to: path, page: false)
-                index.folders[item.id] = path
-                var extras = item.json.dictionary
-                for key in ["id", "title", "sections", "children", "pages"] + Self.navigation { extras.removeValue(forKey: key) }
-                let descriptor = target.appendingPathComponent(FolderNames.descriptor)
-                if !isRegular(descriptor) || index.keys[item.id] != keys[item.id] || index.folderMeta[item.id] != .object(extras) {
-                    var json = extras; json["version"] = .number(3); json["id"] = .string(item.id); json["sortKey"] = .string(keys[item.id]!)
-                    try atomic(JSON.object(json).data(), to: descriptor)
+                let current = item.isPage ? index.pages[item.id] : index.folders[item.id]
+                if let current, parentPath(current) == relative, FolderNames.represents(pathName(current), title: item.title, suffix: suffix),
+                   taken.insert(pathName(current).lowercased()).inserted {
+                    names[item.id] = pathName(current)
                 }
-                index.folderMeta[item.id] = .object(extras)
-            } else {
-                if staged.contains(item.id) {
-                    try move(url(index.pages[item.id]!), to: target)
-                    index.pages[item.id] = path
-                    try afterWrite(item.id, target)
-                }
-                try writePageHead(item, target: target, key: keys[item.id]!, beforeWrite: beforeWrite, afterWrite: afterWrite)
             }
-            index.keys[item.id] = keys[item.id]!
+            for item in items where names[item.id] == nil {
+                names[item.id] = FolderNames.unique(FolderNames.storable(item.title), suffix: item.isPage ? FolderNames.pageExtension : "", taken: &taken)
+            }
         }
-        for (aside, name) in removedFolders where isDirectory(aside) {
-            // Discarded under its own name where possible, so the Trash shows the folder the user deleted.
-            let named = aside.deletingLastPathComponent().appendingPathComponent(".mojian-trash-\(UUID().uuidString)").appendingPathComponent(name)
-            if (try? fm.createDirectory(at: named.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
-               (try? move(aside, to: named)) != nil {
-                try discard(named); try? fm.removeItem(at: named.deletingLastPathComponent())
-            } else { try discard(aside) }
-        }
+        return names
     }
 
-    private func writePageHead(_ item: Placement, target: URL, key: String, beforeWrite: (String, URL) throws -> Void, afterWrite: (String, URL) throws -> Void) throws {
-        var meta = item.json.dictionary; meta.removeValue(forKey: "id"); meta.removeValue(forKey: "title")
-        index.pageOwner[item.id] = item.owner
-        if isRegular(target), index.pages[item.id] != nil {
-            let stored = index.pageMeta[item.id]
-            let unchanged = stored == .object(meta)
-            if unchanged && index.keys[item.id] == key { return }
-            try beforeWrite(item.id, target)
-            try rewriteHead(target, id: item.id, sortKey: key, page: unchanged ? stored! : .object(meta))
-            try afterWrite(item.id, target)
-            index.pageMeta[item.id] = .object(meta)
+    private func parentPath(_ path: String) -> String { path.split(separator: "/").dropLast().joined(separator: "/") }
+    private func pathName(_ path: String) -> String { String(path.split(separator: "/").last ?? "") }
+
+    private func metadata(for item: Placement) -> [String: JSON] {
+        var result = item.json.dictionary
+        let keys = item.isPage ? ["id", "title"] : ["id", "title", "sections", "children", "pages"] + Self.navigation
+        for key in keys { result.removeValue(forKey: key) }
+        return result
+    }
+
+    private func writePageHead(_ item: Placement, target: URL, key: String, meta: JSON, content: Data?, transaction: FolderTransaction) throws {
+        let target = try WorkspacePaths.checked(target, in: root)
+        let previous = try WorkspacePaths.checked(previousURL(target), in: root)
+        let current = try WorkspacePaths.identity(target)
+        if index.pages[item.id] == nil, current != nil { throw MojianError.invalid("页面目标已占用：\(relative(target))") }
+        let original = current?.isRegular == true ? try Data(contentsOf: target) : nil
+        let originalHead = original.flatMap(PageFileFormat.headPrefix)
+        let originalBody = original.flatMap { pageBody($0, id: item.id, owner: item.owner) }
+        let data: Data
+        if let content, let originalHead, originalBody != nil, index.keys[item.id] == key, index.pageMeta[item.id] == meta {
+            data = PageFileFormat.recompose(prefix: originalHead, content: content)
         } else {
-            let pending = try pendingURL(item.id)
-            let content: Data
-            if isRegular(pending) { content = try Data(contentsOf: pending) }
-            else {
-                content = try JSON.object(["version": .number(2), "notebookId": .string(item.owner), "pageId": .string(item.id),
-                                           "strokes": .array([]), "objects": .array([])]).data()
+            let body: Data
+            if let content { body = content }
+            else if let originalBody { body = originalBody }
+            else if original != nil {
+                guard let saved = (try? Data(contentsOf: previous)).flatMap({ pageBody($0, id: item.id, owner: item.owner) }) else {
+                    throw MojianError.invalid("无法恢复页面内容：\(relative(target))")
+                }
+                body = saved
+            } else {
+                let pending = try WorkspacePaths.checked(pendingURL(item.id), in: root)
+                body = isRegular(pending) ? try Data(contentsOf: pending) : try PageDocument(notebook: item.owner, page: item.id).json.data()
             }
-            try atomic(PageFileFormat.compose(id: item.id, sortKey: key, page: .object(meta), content: content), to: target)
-            if isRegular(pending) { try fm.removeItem(at: pending) }
-            index.pages[item.id] = relative(target); index.pageMeta[item.id] = .object(meta)
-            try afterWrite(item.id, target)
+            data = try PageFileFormat.compose(id: item.id, sortKey: key, page: meta, content: body)
         }
+        if original != nil, originalBody == nil { try transaction.retainDeleted(target) }
+        try transaction.replace(data, at: target, previous: originalBody == nil ? nil : previous)
+        let pending = try WorkspacePaths.checked(pendingURL(item.id), in: root)
+        if isRegular(pending) { try transaction.move(pending, to: transaction.stage()) }
     }
 
-    private func moveIndex(_ from: String, to: String, page: Bool) {
-        guard from != to else { return }
-        func moved(_ path: String) -> String? { path == from || path.hasPrefix(from + "/") ? to + path.dropFirst(from.count) : nil }
-        for (id, path) in index.pages { if let next = moved(path) { index.pages[id] = next } }
-        if !page { for (id, path) in index.folders { if let next = moved(path) { index.folders[id] = next } } }
+    private func pageBody(_ data: Data, id: String, owner: String) -> Data? {
+        func valid(_ json: JSON) -> Bool {
+            guard case .object = json else { return false }
+            var content = json
+            content["pageId"] = .string(id)
+            content["notebookId"] = .string(owner)
+            return (try? PageDocument(content)) != nil
+        }
+        if let prefix = PageFileFormat.headPrefix(data),
+           prefix.count + "\"content\"".utf8.count < data.count,
+           let colon = data.suffix(from: prefix.count + "\"content\"".utf8.count).firstIndex(of: UInt8(ascii: ":")),
+           let end = data.lastIndex(where: { ![0x20, 0x09, 0x0a, 0x0d].contains($0) }), colon < end, data[end] == UInt8(ascii: "}") {
+            let body = data[(colon + 1)..<end]
+            if let json = try? JSON.read(body), valid(json) { return body }
+        }
+        guard let json = try? JSON.read(data), valid(json["content"]) else { return nil }
+        return try? json["content"].data()
     }
-    private func move(_ source: URL, to target: URL) throws {
-        guard Darwin.rename(source.path, target.path) == 0 else { throw MojianError.invalid("无法移动 \(target.lastPathComponent)") }
-    }
-
-    /// Rewrites only the head; the content bytes stay as they are.
-    public func rewriteHead(_ file: URL, id: String, sortKey: String, page: JSON) throws {
-        let data = try Data(contentsOf: file)
-        let content: Data
-        if let prefix = PageFileFormat.headPrefix(data) {
-            content = data.suffix(from: prefix.count + "\"content\":".utf8.count).dropLast()
-        } else { content = try JSON.read(data)["content"].data() }
-        try atomic(PageFileFormat.compose(id: id, sortKey: sortKey, page: page, content: content), to: file)
-    }
-
-    public func temporaryURL(_ file: URL) -> URL { url("\(FolderNames.hiddenRoot)/tmp/\(UUID().uuidString).tmp") }
 
     /// Durable replace that keeps the replaced bytes as the previous version.
-    public func atomic(_ data: Data, to file: URL, keepPrevious: Bool = true) throws {
+    func atomic(_ data: Data, to file: URL, keepPrevious: Bool, exclusive: Bool = false) throws {
         guard !readOnly else { throw MojianError.invalid("当前笔记库为只读") }
+        let file = try WorkspacePaths.checked(file, in: root)
+        if let identity = try WorkspacePaths.identity(file), !identity.isRegular { throw MojianError.invalid("只能写入普通文件") }
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let temp = temporaryURL(file)
+        let temp = try WorkspacePaths.checked("\(FolderNames.hiddenRoot)/tmp/\(UUID().uuidString).tmp", in: root)
         try fm.createDirectory(at: temp.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
-        guard fm.createFile(atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw MojianError.invalid("无法创建保存临时文件") }
-        let handle = try FileHandle(forWritingTo: temp)
-        do { try handle.write(contentsOf: data); try handle.synchronize(); try handle.close() } catch { try? handle.close(); throw error }
+        try FolderTransaction.write(data, to: temp)
         if keepPrevious, isRegular(file) {
-            let previous = previousURL(file)
+            let previous = try WorkspacePaths.checked(previousURL(file), in: root)
             try fm.createDirectory(at: previous.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: previous.path) { try fm.removeItem(at: previous) }
-            try fm.copyItem(at: file, to: previous)
+            let backup = try WorkspacePaths.checked("\(FolderNames.hiddenRoot)/tmp/\(UUID().uuidString).previous", in: root)
+            defer { try? fm.removeItem(at: backup) }
+            try fm.copyItem(at: file, to: backup)
+            guard Darwin.rename(backup.path, previous.path) == 0 else { throw WorkspacePaths.error() }
         }
-        guard Darwin.rename(temp.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let result = exclusive ? renamex_np(temp.path, file.path, UInt32(RENAME_EXCL)) : Darwin.rename(temp.path, file.path)
+        guard result == 0 else { throw WorkspacePaths.error() }
     }
 }

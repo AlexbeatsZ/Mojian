@@ -13,7 +13,7 @@ final class ArchitectureRepairTests: XCTestCase {
         let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let root = try scratch().appendingPathComponent("library")
         try FileManager.default.copyItem(at: shared.appendingPathComponent("fixtures/workspace-v3"), to: root)
-        try Data().write(to: root.appendingPathComponent(".mojian-macos-library"))
+        try Data("Mojian local library v3\n".utf8).write(to: root.appendingPathComponent(".mojian-macos-library"))
         return root
     }
     let goldenPage = "共享样例/样例分区/黄金页面.mojian"
@@ -52,6 +52,9 @@ final class ArchitectureRepairTests: XCTestCase {
     func testWritableRecoveryPreservesCorruptVersionAndReadonlyLeavesSourceUntouched() throws {
         let root = try scratch().appendingPathComponent("workspace")
         let store = try CanonicalStore(root: root, create: true)
+        let titled = CanonicalStore.newPage(title: "开始书写")
+        let top = Notebook(title: "文件夹", sections: [Section(title: "子目录", pages: [titled])])
+        try store.saveLibrary([top])
         let book = try store.loadLibrary()[0]
         let page = book.pages[0]
         var document = try store.loadPage(notebook: book.id, page: page.id)
