@@ -293,6 +293,7 @@ class FolderLibrary(val root: File) {
     private fun readIndex(): JSONObject {
         val next = Index()
         val notebooks = readFolders("", next, null)
+        if (notebooks.isNotEmpty()) EmptyFolderLibrary.clearAfterObservation(root)
         if (next.duplicates.isNotEmpty() || duplicateAdoptions.list()?.isNotEmpty() == true || deferredDuplicateFile(root).exists()) {
             recoverDuplicateAdoptions(next)
             FolderMutationJournal.requireReady(root)
@@ -673,7 +674,12 @@ class FolderLibrary(val root: File) {
     private class Placement(val id: String, val title: String, val isPage: Boolean, val parent: String?, val owner: String, val json: JSONObject)
 
     /** Publishes a complete folder-library edit and rolls back an interrupted edit before the next read. */
-    fun apply(library: JSONObject, beforeDelete: (File) -> Unit = {}, afterWrite: (File, String?) -> Unit = { _, _ -> }) {
+    fun apply(
+        library: JSONObject,
+        beforeDelete: (File) -> Unit = {},
+        afterWrite: (File, String?) -> Unit = { _, _ -> },
+        stagedCopyAssets: Map<String, File> = emptyMap(),
+    ) {
         LocalMutationEpoch.forWorkspace(root).begin().use {
             synchronized(FolderMutationJournal.gate(root)) {
                 ensureIndex()
@@ -685,7 +691,7 @@ class FolderLibrary(val root: File) {
                     deferredDuplicateOwners.addAll(before.deferredDuplicateOwners)
                 }
                 try {
-                    applyIndex(library, FolderMutationJournal(root), beforeDelete, afterWrite)
+                    applyIndex(library, FolderMutationJournal(root), beforeDelete, afterWrite, stagedCopyAssets)
                 } catch (error: Exception) {
                     index = before
                     throw error
@@ -695,7 +701,8 @@ class FolderLibrary(val root: File) {
     }
 
     private fun applyIndex(library: JSONObject, journal: FolderMutationJournal, beforeDelete: (File) -> Unit,
-                           afterWrite: (File, String?) -> Unit) {
+                           afterWrite: (File, String?) -> Unit, stagedCopyAssets: Map<String, File>) {
+        val hadFolders = index.folders.isNotEmpty()
         val placements = mutableListOf<Placement>()
         fun addSection(section: JSONObject, parent: String, owner: String) {
             // The top folder's direct-page adapter shares its id; it never creates an extra physical folder.
@@ -759,9 +766,31 @@ class FolderLibrary(val root: File) {
         journal.run {
             val assetOwners = placements.mapNotNull { it.json.optJSONObject("pdfPage")?.optString("sourceOwnerPageId") }.toSet()
             val originalPages = index.pages.toMap()
+            val originalFolders = index.folders.toMap()
+            fun backedUpFile(relative: String, isPage: Boolean) =
+                previousFile(absolute(if (isPage) relative else combine(relative, FolderNames.DESCRIPTOR)))
+            val retainedBackups = mutableMapOf<String, File>()
+            for (item in placements) {
+                val original = currentRelative(item) ?: continue
+                if (original == finalRelative(item)) continue
+                val previous = backedUpFile(original, item.isPage)
+                if (previous.isFile) retainedBackups[item.id] = journal.stage(previous)
+            }
+            fun restoreBackup(item: Placement, original: String?) {
+                val destination = finalRelative(item)
+                if (original == destination) return
+                val previous = backedUpFile(destination, item.isPage)
+                journal.remove(previous)
+                retainedBackups[item.id]?.let { journal.install(it, previous) }
+            }
+            val formerPdfOwners = index.pageMeta.values.mapNotNull { metadata ->
+                JSONObject(metadata).optJSONObject("pdfPage")?.optString("sourceOwnerPageId")?.takeIf(String::isNotEmpty)
+            }.toSet()
+            for (owner in formerPdfOwners - assetOwners - wanted - originalPages.keys) journal.remove(assetDirectory(owner))
             for ((id, relative) in index.pages.filterKeys { it !in wanted }) {
                 val file = absolute(relative)
                 if (file.isFile) { beforeDelete(file); journal.remove(file) }
+                journal.remove(backedUpFile(relative, isPage = true))
                 if (id !in assetOwners) journal.remove(assetDirectory(id))
                 index.pages.remove(id); index.pageMeta.remove(id); index.keys.remove(id); index.pageOwner.remove(id)
             }
@@ -770,6 +799,7 @@ class FolderLibrary(val root: File) {
             val removedFolders = mutableListOf<File>()
             for ((id, relative) in index.folders.filterKeys { it !in wanted }.entries.sortedByDescending { it.value.length }) {
                 index.folders.remove(id); index.folderMeta.remove(id); index.keys.remove(id)
+                journal.remove(backedUpFile(relative, isPage = false))
                 val folder = absolute(relative)
                 if (!folder.isDirectory) continue
                 val aside = journal.stage(folder)
@@ -798,6 +828,7 @@ class FolderLibrary(val root: File) {
                     else if (item.id !in index.folders) journal.createFolder(target)
                     moveIndex(index.folders[item.id] ?: finalRelative(item), finalRelative(item), false)
                     index.folders[item.id] = finalRelative(item)
+                    restoreBackup(item, originalFolders[item.id])
                     val extras = descriptorExtras(item.json)
                     val descriptor = File(target, FolderNames.DESCRIPTOR)
                     if (!descriptor.isFile || index.keys[item.id] != keys[item.id] || index.folderMeta[item.id] != extras.toString()) {
@@ -812,11 +843,17 @@ class FolderLibrary(val root: File) {
                         journal.move(source, target)
                         index.pages[item.id] = finalRelative(item)
                     }
+                    restoreBackup(item, originalPages[item.id])
                     originalPages[item.id]?.takeIf { it != finalRelative(item) }?.let { afterWrite(target, absolute(it).path) }
+                    stagedCopyAssets[item.id]?.takeIf(File::isDirectory)?.let { assets ->
+                        journal.install(assets, assetDirectory(item.id))
+                    }
                     writePageHead(item, target, keys.getValue(item.id), journal, afterWrite)
                 }
                 index.keys[item.id] = keys.getValue(item.id)
             }
+            if (placements.isNotEmpty()) EmptyFolderLibrary.clear(root, journal)
+            else if (hadFolders) EmptyFolderLibrary.recordDeletion(root, journal)
             journal.archiveUnmanagedContents(removedFolders)
         }
     }

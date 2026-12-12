@@ -155,9 +155,20 @@ class NativeSyncClient(
             val local = scanned.toMutableMap().apply {
                 checkpoint.forEach { (path, entry) -> if (isHeldFailure(path) && entry.hash != null) put(path, entry.hash) }
             }
-            // A missing or unmounted library must never publish the deletion of every notebook.
-            fun notebooks(map: Map<String, String?>) = map.any { (path, hash) -> hash == NativeSyncFiles.DIRECTORY && '/' !in path && !path.startsWith('.') }
-            check(notebooks(local) || !notebooks(checkpoint.mapValues { it.value.hash })) { "本地笔记库缺失，已阻止同步删除" }
+            // A missing or unmounted library must never publish the deletion of every folder.
+            fun topLevelFolder(path: String, hash: String?) = hash == NativeSyncFiles.DIRECTORY && '/' !in path && !path.startsWith('.')
+            val populated = scanned.any { topLevelFolder(it.key, it.value) } || EmptyFolderLibrary.hasVisibleFolder(root)
+            if (populated) check(localMutations.publishIfUnchanged(scanEpoch) { EmptyFolderLibrary.clearAfterObservation(root) }) {
+                "本地笔记在快照准备期间发生变化，下一轮重试"
+            }
+            val removesAllFolders = local.none { topLevelFolder(it.key, it.value) } &&
+                checkpoint.any { topLevelFolder(it.key, it.value.hash) }
+            fun requireDeliberateDeletion() {
+                if (removesAllFolders) check(!populated && !EmptyFolderLibrary.hasVisibleFolder(root) && EmptyFolderLibrary.wasDeletedLocally(root)) {
+                    "本地笔记库缺失，已阻止同步删除"
+                }
+            }
+            requireDeliberateDeletion()
             val identity = discovery.read(workspaceId, serverRevision, cancelled)
             requireIdentity(identity)
             val retriedOutbox = outboxFile.exists()
@@ -219,7 +230,10 @@ class NativeSyncClient(
                 val request = JSONObject().put("workspaceId", workspaceId)
                     .put("deviceId", deviceId).put("operationId", UUID.randomUUID().toString())
                     .put("changes", JSONArray().apply { changes.forEach { put(it.json()) } })
-                check(localMutations.publishIfUnchanged(scanEpoch) { NativeSyncFiles.atomicJson(outboxFile, request) }) { "本地笔记在快照准备期间发生变化，下一轮重试" }
+                check(localMutations.publishIfUnchanged(scanEpoch) {
+                    requireDeliberateDeletion()
+                    NativeSyncFiles.atomicJson(outboxFile, request)
+                }) { "本地笔记在快照准备期间发生变化，下一轮重试" }
                 retryOutbox(cancelled)
             }
             if (incoming.isNotEmpty()) {
@@ -565,6 +579,7 @@ class NativeSyncClient(
                             check(generation(item.target) == item.generation || NativeSyncFiles.hash(item.target) == item.actual) { "接收前本地文件发生变化，保留日志等待重试" }
                     }
                     publishIncoming(publish)
+                    if (EmptyFolderLibrary.hasVisibleFolder(root)) EmptyFolderLibrary.clearAfterObservation(root)
                     movePrepared(nextState, stateFile)
                     checkpoint.putAll(acknowledged)
                     completeConflictReview(settled)

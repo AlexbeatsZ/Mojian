@@ -16,7 +16,10 @@ object PrintPreferences {
         val saved = runCatching { JSONObject(json.orEmpty()) }.getOrNull()
             ?: return ExportOptions(printing = true, marginMm = 0f, hideBackgroundFormat = true)
         return ExportOptions(
-            scope = runCatching { ExportScope.valueOf(saved.optString("scope")) }.getOrDefault(ExportScope.PAGE),
+            scope = when (saved.optString("scope")) {
+                "SECTION", "NOTEBOOK" -> ExportScope.SECTION
+                else -> ExportScope.PAGE
+            },
             paper = runCatching { ExportPaper.valueOf(saved.optString("paper")) }.getOrDefault(ExportPaper.AUTO),
             landscape = saved.optBoolean("landscape", false),
             marginMm = 0f,

@@ -27,7 +27,7 @@ object ShortcutActionCatalog {
             add(ShortcutCategory.FILE, "file:backstage", "打开文件页")
             add(ShortcutCategory.FILE, "file:save", "保存")
             add(ShortcutCategory.FILE, "file:export-page-pdf", "导出当前页面 PDF")
-            add(ShortcutCategory.FILE, "file:export-notebook", "导出当前笔记本 .mjn")
+            add(ShortcutCategory.FILE, "file:export-notebook", "导出当前文件夹 .mjn")
 
             add(ShortcutCategory.HOME, "home:paste", "粘贴")
             add(ShortcutCategory.HOME, "home:cut", "剪切")
@@ -98,7 +98,7 @@ object ShortcutActionCatalog {
             add(ShortcutCategory.VIEW, "view:toggle-theme", "切换明暗页面")
             add(ShortcutCategory.VIEW, "view:paper:A4", "纸张：A4")
             add(ShortcutCategory.VIEW, "view:paper:BOUNDLESS", "纸张：无边界")
-            add(ShortcutCategory.VIEW, "view:section-pane", "显示或隐藏分区栏")
+            add(ShortcutCategory.VIEW, "view:section-pane", "显示或隐藏文件树")
             add(ShortcutCategory.VIEW, "view:page-pane", "显示或隐藏页面栏")
             add(ShortcutCategory.VIEW, "view:previous-page", "上一个页面")
             add(ShortcutCategory.VIEW, "view:next-page", "下一个页面")

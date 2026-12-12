@@ -56,7 +56,16 @@ class EditorExperienceIntegrationTest {
         val meta = JSONObject().put("appearance", SharedWorkspaceCodec.encodeAppearance(PageViewSettings(), null))
         File(folder, "初始页面.mojian").writeText(PageFileFormat.compose("page-editor", "a0", meta,
             JSONObject().put("strokes", JSONArray()).put("objects", JSONArray())).toString())
-        context.getSharedPreferences("workspace-options", 0).edit().putString("sharedWorkspaceRoot", root.absolutePath).commit()
+        val prefs = context.getSharedPreferences("workspace-options", 0)
+        val initial = mapOf(
+            "sharedWorkspaceRoot" to root.absolutePath,
+            "workspace-navigation" to null,
+            "active-notebook-id" to "book-editor",
+            "focused-section-id" to "book-editor",
+            "selected-page-id" to "page-editor",
+        )
+        val previous = initial.keys.associateWith { prefs.getString(it, null) }
+        check(prefs.edit().apply { initial.forEach { (key, value) -> putString(key, value) } }.commit())
         fun field(activity: MainActivity, name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
         fun call(activity: MainActivity, name: String, types: Array<Class<*>> = emptyArray(), vararg arguments: Any) =
             MainActivity::class.java.getDeclaredMethod(name, *types).apply { isAccessible = true }.invoke(activity, *arguments)
@@ -75,7 +84,8 @@ class EditorExperienceIntegrationTest {
                 waitUntil(scenario) { (field(it, "boundPageKey") != null) && !(field(it, "pageLoadingFeedback") as PageLoadingFeedback).active }
                 val template = PageViewSettings(paperSize = PaperSize.A4, pageColor = PageColor.BLUE, backgroundFormat = CanvasBackgroundFormat.DOTS_WIDE)
                 scenario.onActivity { activity ->
-                    call(activity, "createPageFromTemplate", arrayOf(PageViewSettings::class.java, kotlin.jvm.functions.Function0::class.java), template, {})
+                    call(activity, "createPageFromTemplate", arrayOf(String::class.java, PageViewSettings::class.java, kotlin.jvm.functions.Function0::class.java),
+                        "book-editor", template, {})
                 }
                 waitUntil(scenario) { field(it, "pageCreationPending") == false && (field(it, "notebookLibrary") as NotebookLibrary).activeNotebook().selectedPageId != "page-editor" && (field(it, "lastPageTemplateSettings") as PageViewSettings).backgroundFormat == CanvasBackgroundFormat.DOTS_WIDE && !(field(it, "pageLoadingFeedback") as PageLoadingFeedback).active }
                 scenario.onActivity { activity ->
@@ -115,6 +125,9 @@ class EditorExperienceIntegrationTest {
                     assertEquals(View.VISIBLE, (field(activity, "floatingZoomBar") as View).visibility)
                 }
             }
-        } finally { root.deleteRecursively() }
+        } finally {
+            prefs.edit().apply { previous.forEach { (key, value) -> putString(key, value) } }.commit()
+            root.deleteRecursively()
+        }
     }
 }

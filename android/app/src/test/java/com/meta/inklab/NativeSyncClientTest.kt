@@ -81,6 +81,38 @@ class NativeSyncClientTest {
     private fun client(root: File, server: Server) = NativeSyncClient(root, "https://example.test/mojian-sync/v1", "test-token", transport = server)
     private val idle: (() -> Unit) -> Boolean = { action -> action(); true }
 
+    @Test fun explicitEmptySyncsAndReceiverVerifiesCheckpointWhileStaleMarkerIsCleared() = isolated { directory, root, server ->
+        val store = PageContentRepository(root)
+        val library = store.loadLibrary()
+        val publisher = client(root, server)
+        publisher.sync(idle)
+        assertNotNull(server.remote.files["测试本"]?.hash)
+        checkNotNull(library.deleteFolder(library.activeNotebookId))
+        assertTrue(store.saveLibrary(library))
+        assertTrue(EmptyFolderLibrary.wasDeletedLocally(root))
+        publisher.sync(idle)
+        assertEquals(null, server.remote.files.getValue("测试本").hash)
+
+        val receiver = File(directory, "receiver").apply { mkdir() }
+        File(receiver, ".mojian-native-workspace").writeText("test")
+        client(receiver, server).sync(idle)
+        assertTrue(EmptyFolderLibrary.verifiedRemoteEmpty(receiver))
+        val conflictMarker = File(receiver, ".mojian-sync/conflict.json")
+        conflictMarker.writeText("{}")
+        assertFalse(EmptyFolderLibrary.verifiedRemoteEmpty(receiver))
+        check(conflictMarker.delete())
+        assertTrue(EmptyFolderLibrary.verifiedRemoteEmpty(receiver))
+
+        val external = File(root, "External").apply { mkdir() }
+        publisher.sync(idle)
+        assertFalse(EmptyFolderLibrary.wasDeletedLocally(root))
+        assertEquals(NativeSyncFiles.DIRECTORY, server.remote.files.getValue("External").hash)
+        check(external.delete())
+        publisher.sync(idle)
+        assertTrue(publisher.status.contains("本地笔记库缺失"))
+        assertEquals(NativeSyncFiles.DIRECTORY, server.remote.files.getValue("External").hash)
+    }
+
     @Test fun busyIncomingNeverStarvesNewPagesAndRetriesWhenIdle() = isolated { _, root, server ->
         root.put(INDEX, "base")
         val old = "测试本/old.mojian"

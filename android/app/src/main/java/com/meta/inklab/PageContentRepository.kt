@@ -29,7 +29,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     /** Phase timings of the last completed page save, for on-device diagnosis. */
     @Volatile var lastSaveTimings: String = ""
         private set
-    val isShared get() = folder.isLibrary()
+    val isShared get() = librarySource != null || folder.isLibrary()
 
     @Synchronized
     fun loadLibrary(): NotebookLibrary {
@@ -55,10 +55,12 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         return WorkspaceJson.fingerprint(strip(json) as JSONObject)
     }
 
-    fun saveLibrary(library: NotebookLibrary): Boolean {
+    fun saveLibrary(library: NotebookLibrary): Boolean = saveLibrary(library, emptyMap(), emptyMap())
+
+    internal fun saveLibrary(library: NotebookLibrary, metadataSources: Map<String, String>, stagedCopyAssets: Map<String, File>): Boolean {
         FolderMutationJournal.requireReady(root)
         val source = librarySource ?: return false
-        val next = SharedWorkspaceCodec.encodeLibrary(library, source)
+        val next = SharedWorkspaceCodec.encodeLibrary(library, source, metadataSources)
         if (shared(next) == shared(source)) return false
         synchronized(this) {
             check(librarySource === source) { "笔记库已重新加载，请重试操作" }
@@ -75,7 +77,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                         }
                     }, afterWrite = { file, movedFrom ->
                         if (movedFrom != null || file !in writes) writes[file] = movedFrom
-                    })
+                    }, stagedCopyAssets = stagedCopyAssets)
                     // Snapshot the old map keys before remapping the whole batch. Two pages can swap paths.
                     val moving = writes.values.filterNotNull()
                     val priorObservations = moving.filter(observed::containsKey).associateWith(observed::remove)
@@ -257,7 +259,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         key in BLANK_FIELDS || (key in BLANK_ARRAYS && (content.optJSONArray(key)?.length() ?: 1) == 0)
     }
 
-    /** Page content equality ignoring the fields every save and merge bumps. */
+    /** Page content equality ignoring timestamps and the owner changed by a folder move. */
     private fun sameContent(left: JSONObject, right: JSONObject): Boolean {
         fun fingerprint(value: JSONObject): String {
             val removed = VOLATILE.associateWith { value.opt(it) }
@@ -408,14 +410,14 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         targetNotebookId: String,
         targetPageId: String,
         extraAssets: List<File> = emptyList(),
+        stagedAssets: File? = null,
     ) {
         localMutations.begin().use {
             val sourceDocument = load(sourceNotebookId, sourcePageId)
             check(!pageFile(targetNotebookId, targetPageId).exists()) { "Target page already exists" }
             val sourceDirectory = assetDirectory(sourceNotebookId, sourcePageId)
-            val assets = (sourceDirectory.listFiles()?.filter(File::isFile).orEmpty() + extraAssets)
-                .distinctBy { it.canonicalFile }
-            assets.forEach { source -> check(source.isFile) { "Source asset has not synchronized: ${source.name}" } }
+            extraAssets.forEach { source -> check(source.isFile) { "Source asset has not synchronized: ${source.name}" } }
+            val assets = (sourceDirectory.listFiles()?.filter(File::isFile).orEmpty() + extraAssets).distinctBy(File::getName)
             val required = sourceDocument.objects.flatMap { item -> when(item) {
                 is InsertObject.Attachment -> listOf(item.assetName)
                 is InsertObject.Spreadsheet -> listOf(item.assetName)
@@ -427,8 +429,17 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                 safeId(name)
                 check(name in available) { "Source asset has not synchronized: $name" }
             }
-            val destination = assetDirectory(targetNotebookId, targetPageId)
-            assets.forEach { source -> source.copyTo(File(destination, source.name), overwrite = false) }
+            val destination = stagedAssets ?: assetDirectory(targetNotebookId, targetPageId)
+            if (assets.isNotEmpty()) check(destination.isDirectory || destination.mkdirs()) { "Unable to create copy asset directory" }
+            assets.forEach { source ->
+                val target = File(destination, source.name)
+                check(target.createNewFile()) { "Target asset already exists: ${source.name}" }
+                java.io.FileOutputStream(target).use { output ->
+                    source.inputStream().use { it.copyTo(output) }
+                    output.fd.sync()
+                }
+            }
+            if (assets.isNotEmpty()) FolderMutationJournal.syncDirectory(destination)
             if (sourceDocument.objects.isNotEmpty() || pageFile(sourceNotebookId, sourcePageId).isFile) {
                 save(
                     PageInsertDocument(
@@ -447,7 +458,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         private val BLANK_FIELDS = setOf("version", "notebookId", "pageId", "revision", "updatedAt")
         private val BLANK_ARRAYS = setOf("strokes", "objects")
         internal const val STALE_TEMPORARY_MS = 60 * 60 * 1000L
-        private val VOLATILE = listOf("revision", "updatedAt")
+        private val VOLATILE = listOf("revision", "updatedAt", "notebookId")
 
         fun safeId(value: String): String {
             // Same component rule as native sync and Windows WorkspaceStore.SafeId.

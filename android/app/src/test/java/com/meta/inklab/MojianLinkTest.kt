@@ -37,9 +37,9 @@ class MojianLinkTest {
         assertEquals("page", notebook.selectedPageId)
 
         assertTrue(library.selectLink(MojianLink(notebook.id, destination.id)))
-        assertEquals(destination.id, notebook.focusedSectionId)
-        assertEquals("", notebook.selectedPageId)
+        assertEquals(destination.id, library.selectedFolderId)
+        assertEquals("page", notebook.selectedPageId)
         assertFalse(library.selectLink(MojianLink(notebook.id, original.id, "deleted")))
-        assertEquals(destination.id, notebook.focusedSectionId)
+        assertEquals(destination.id, library.selectedFolderId)
     }
 }

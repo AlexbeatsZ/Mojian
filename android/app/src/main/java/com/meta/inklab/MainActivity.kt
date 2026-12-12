@@ -81,7 +81,6 @@ private enum class RibbonPage {
 
 private enum class PendingExport {
     PDF,
-    PRIVATE_PACKAGE,
     SECTION_PACKAGE,
 }
 
@@ -104,15 +103,11 @@ private data class InsertTarget(
 )
 
 private data class PdfPageTarget(
-    val notebookId: String,
-    val sectionId: String,
+    val folderId: String,
     val splitSide: SplitPaneSide?,
 )
 
-private data class PageSessionKey(
-    val notebookId: String,
-    val pageId: String,
-)
+private data class PageSessionKey(val pageId: String)
 
 private data class PageSessionState(
     val strokes: List<Stroke>?,
@@ -131,36 +126,12 @@ private data class ExportSnapshot(
 )
 
 private sealed interface NavigationDragPayload {
-    data class Section(
-        val notebookId: String,
-        val sectionId: String,
-    ) : NavigationDragPayload
-
+    data class Folder(val id: String) : NavigationDragPayload
     data class Page(val source: PageRowTag) : NavigationDragPayload
 }
 
-private sealed interface PageNavigationClipboard {
-    val notebookId: String
-    val sectionId: String
-    val pageId: String
+private data class NavigationClipboard(val id: String, val folder: Boolean, val cut: Boolean)
 
-    data class Copy(
-        override val notebookId: String,
-        override val sectionId: String,
-        override val pageId: String,
-    ) : PageNavigationClipboard
-
-    data class Cut(
-        override val notebookId: String,
-        override val sectionId: String,
-        override val pageId: String,
-    ) : PageNavigationClipboard
-}
-
-private data class SectionExportTarget(
-    val notebookId: String,
-    val sectionId: String,
-)
 
 class MainActivity : Activity() {
     private var pendingPenConfigurationContent: ((String) -> Unit)? = null
@@ -393,11 +364,11 @@ class MainActivity : Activity() {
     private var pendingRichExport: ((Uri) -> Unit)? = null
     private var pendingRichExportSession: ExportProductSession? = null
     private val richExportSessions = mutableSetOf<ExportProductSession>()
-    private var pendingSectionExport: SectionExportTarget? = null
+    private var pendingFolderExportId: String? = null
     private var pendingPdfPageTarget: PdfPageTarget? = null
     private var boundPageKey: PageSessionKey? = null
     private var splitFocusVisible = false
-    private var pageNavigationClipboard: PageNavigationClipboard? = null
+    private var navigationClipboard: NavigationClipboard? = null
     private data class NativeSelection(
         val token: String, val strokes: List<Stroke>, val tags: List<CanvasTagSnapshot>,
         val text: List<CanvasTextSnapshot>, val objects: List<InsertObject>, val assets: Map<String, ByteArray>,
@@ -565,6 +536,7 @@ class MainActivity : Activity() {
         fingerCursorModeEnabled = prefs.getBoolean(FINGER_CURSOR_MODE_KEY, false)
         val configured = requireNotNull(prefs.getString("sharedWorkspaceRoot",null)) { "请先选择笔记文件夹" }
         val root = File(configured).canonicalFile
+        check(root.isDirectory && root.canRead()) { "笔记库文件夹不可用：${root.path}" }
         pageContentRepository = PageContentRepository(root).also { repository ->
             // A save never refuses: a version it displaced waits in the conflict review.
             repository.onEditorConflict = { runOnUiThread {
@@ -589,17 +561,22 @@ class MainActivity : Activity() {
                 getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit().putString(KEY_LEGACY_NOTICE, if (unsynced.isEmpty()) null else
                     "旧格式中有 ${unsynced.size} 个文件的修改未同步，已保存在 .mojian/legacy-v2：${unsynced.take(3).joinToString("、")}").apply()
             }
-            // Right after the v2 layout is retired the folder library has not arrived yet: receive it before opening.
-            if (FolderLibrary(root).read().getJSONArray("notebooks").length() == 0 && File(root, ".mojian-sync/state.json").isFile)
-                throw FirstReceivePending(root)
             notebookLibrary = pageContentRepository.loadLibrary()
-            WorkspaceNavigationPreferences.restore(notebookLibrary, prefs.getString(KEY_WORKSPACE_NAVIGATION, null))
-            prefs.edit().putString("sharedWorkspaceRoot",root.absolutePath).apply()
-            prefs.getString(KEY_ACTIVE_NOTEBOOK_ID,null)?.let { id -> if(notebookLibrary.notebooks.any { it.id==id }) notebookLibrary.selectNotebook(id) }
-            val section = prefs.getString(KEY_FOCUSED_SECTION_ID,null)
-            val page = prefs.getString(KEY_SELECTED_PAGE_ID,null)
-            if(section != null && workspace.section(section)!=null) workspace.selectSection(section)
-            if(page != null) workspace.allSections().firstOrNull { sectionNode -> sectionNode.pages.any { it.id==page } }?.let { workspace.selectPage(it.id,page) }
+            if (notebookLibrary.notebooks.isEmpty() && File(root, ".mojian-sync/state.json").isFile &&
+                !EmptyFolderLibrary.wasDeletedLocally(root) && !EmptyFolderLibrary.verifiedRemoteEmpty(root)) {
+                throw FirstReceivePending(root)
+            }
+            val navigation = prefs.getString(KEY_WORKSPACE_NAVIGATION, null)
+            WorkspaceNavigationPreferences.restore(notebookLibrary, navigation)
+            if (navigation == null) {
+                val pageId = prefs.getString(KEY_SELECTED_PAGE_ID, null)
+                if (!pageId.isNullOrEmpty()) notebookLibrary.openPage(pageId)
+                val folderId = prefs.getString(KEY_FOCUSED_SECTION_ID, null)?.takeIf(String::isNotEmpty)
+                    ?: prefs.getString(KEY_ACTIVE_NOTEBOOK_ID, null)
+                    ?: notebookLibrary.activeNotebookId
+                notebookLibrary.selectManagementFolder(folderId)
+            }
+            prefs.edit().putString("sharedWorkspaceRoot", root.absolutePath).apply()
         }
         workspaceLoaded = true
     }
@@ -632,7 +609,8 @@ class MainActivity : Activity() {
                     val client = NativeSyncClient(root, configuration.endpoint, configuration.token,
                         { value -> runOnUiThread { show(value) } }, NativeSyncAddressTransport(configuration, { value -> runOnUiThread { show(value) } }))
                     client.sync({ action -> action(); true })
-                    check(FolderLibrary(root).read().getJSONArray("notebooks").length() > 0) { client.status }
+                    check(FolderLibrary(root).read().getJSONArray("notebooks").length() > 0 ||
+                        EmptyFolderLibrary.verifiedRemoteEmpty(root)) { client.status }
                 }
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
@@ -661,14 +639,15 @@ class MainActivity : Activity() {
         try {
             FolderMutationJournal.requireReady(pageContentRepository.root)
             val key=boundPageKey
-            val changed=force || pageContentRepository.libraryChanged() || (key!=null && pageContentRepository.pageChanged(key.notebookId,key.pageId))
+            val changed=force || pageContentRepository.libraryChanged() || (key!=null && pageContentRepository.pageChanged(workspace.id, key.pageId))
             if(!changed) return
             if(contentDirty) { persistGeneratedShapes(); if(contentDirty) return }
             val navigation = WorkspaceNavigationPreferences.encode(notebookLibrary)
             val location=notebookLibrary.captureLocation()
             notebookLibrary=pageContentRepository.loadLibrary()
             WorkspaceNavigationPreferences.restore(notebookLibrary, navigation)
-            notebookLibrary.restoreLocation(location)
+            if (!notebookLibrary.restoreLocation(location)) notebookLibrary.clearOpenPage()
+            reconcileSplitLocations()
             key?.let { pageViewports.remember(it, viewport.snapshot()) }
             pageSessions.forEach { (id, session) -> if (id != key) pageViewports.remember(id, session.viewport) }
             boundPageKey=null;pageSessions.clear()
@@ -1120,8 +1099,13 @@ class MainActivity : Activity() {
             check(!workspaceLoaded || saveBoundPageSession()) { "笔记未保存，无法切换笔记库" }
             if (create) WorkspaceFolderSelection.createEmptyLibrary(target)
             if (!legacyPrivate) PageContentRepository(target).loadLibrary()
-            check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
-                .putString("sharedWorkspaceRoot", target.canonicalPath).commit()) { "无法保存笔记文件夹，原笔记仍在使用" }
+            val prefs = getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE)
+            val editor = prefs.edit().putString("sharedWorkspaceRoot", target.canonicalPath)
+            if (prefs.getString("sharedWorkspaceRoot", null) != target.canonicalPath) {
+                listOf(KEY_WORKSPACE_NAVIGATION, KEY_ACTIVE_NOTEBOOK_ID, KEY_FOCUSED_SECTION_ID, KEY_SELECTED_PAGE_ID)
+                    .forEach(editor::remove)
+            }
+            check(editor.commit()) { "无法保存笔记文件夹，原笔记仍在使用" }
             nativeSyncController.pause()
             recreate()
         }.onFailure { Toast.makeText(this, it.message, Toast.LENGTH_LONG).show() }
@@ -1149,7 +1133,7 @@ class MainActivity : Activity() {
             if (requestCode == REQUEST_EXPORT) {
                 pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
                 pendingRichExportSession=null
-                pendingExport=null; pendingRichExport=null; pendingSectionExport=null
+                pendingExport=null; pendingRichExport=null; pendingFolderExportId=null
             }
             if (requestCode == REQUEST_PDF_PAGES) pendingPdfPageTarget = null
             if (requestCode == REQUEST_SAVE_IMAGE) pendingImageSaveFile = null
@@ -1180,7 +1164,7 @@ class MainActivity : Activity() {
                 }
             }.also {
                 pendingExport = null
-                pendingSectionExport = null
+                pendingFolderExportId = null
             }
             REQUEST_PDF_PAGES -> uris.firstOrNull()?.let { uri ->
                 chooseDisplayFilter(pdfPrintoutDisplayMode, "PDF 如何显示？") { inverted -> importPdfPages(uri, inverted) }
@@ -1587,8 +1571,17 @@ class MainActivity : Activity() {
         return when (actionId) {
             "file:backstage" -> { showBackstage(); true }
             "file:save" -> { if (saveBoundPageSession() && persistWorkspacePreferences()) Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show(); true }
-            "file:export-page-pdf" -> { startExport(PendingExport.PDF); true }
-            "file:export-notebook" -> { startExport(PendingExport.PRIVATE_PACKAGE); true }
+            "file:export-page-pdf" -> {
+                runCatching { if (saveBoundPageSession()) startRichExport(ExportOptions(), false) }
+                    .onFailure { reportBackgroundFailure("导出失败", it) }
+                true
+            }
+            "file:export-notebook" -> {
+                val folder = notebookLibrary.managementFolder()
+                if (folder == null) Toast.makeText(this, "请先选择要导出的文件夹", Toast.LENGTH_SHORT).show()
+                else startFolderExport(folder)
+                true
+            }
             "insert:table-2x2" -> { insertTable(2, 2); true }
             "insert:attachment" -> { launchDocumentPicker(REQUEST_ATTACHMENT, "*/*"); true }
             "insert:pdf-printout" -> { launchDocumentPicker(REQUEST_PDF_PRINTOUT, "application/pdf"); true }
@@ -1888,7 +1881,7 @@ class MainActivity : Activity() {
                     setPadding(dp(8), dp(8), dp(8), dp(10))
                     setBackgroundColor(NAV_BACKGROUND)
                     addView(backstageNavItem("信息", true) {}, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("新建", false) { showShell("新建根文件夹") }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("新建", false) { onClose(); showCreateFolderDialog(null) }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(backstageNavItem("打开文件夹", false) { onClose(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, dp(42)))
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) })
                     addView(backstageNavItem("保存副本", false) { showShell("保存副本") }, LinearLayout.LayoutParams(MATCH, dp(42)))
@@ -1922,9 +1915,7 @@ class MainActivity : Activity() {
                         },
                         LinearLayout.LayoutParams(MATCH, dp(40)),
                     )
-                    for ((index, notebook) in notebookLibrary.notebooks.withIndex()) {
-                        addView(notebookInfoCard(notebook, index, onClose), LinearLayout.LayoutParams(MATCH, dp(92)).apply { bottomMargin = dp(12) })
-                    }
+
                 }
             addView(
                 ScrollView(this@MainActivity).apply { addView(notebookList, ViewGroup.LayoutParams(MATCH, WRAP)) },
@@ -1944,65 +1935,6 @@ class MainActivity : Activity() {
                 if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), ACCENT_PURPLE)
                 else rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
             setOnClickListener { action() }
-        }
-
-    private fun notebookInfoCard(notebook: NotebookWorkspace, index: Int, onClose: () -> Unit): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(12), dp(10))
-            background = rounded(Color.rgb(31, 31, 31), dp(2).toFloat(), BORDER_COLOR)
-            addView(
-                ImageView(this@MainActivity).apply {
-                    setImageDrawable(fluentIcon("notebook"))
-                    imageTintList = ColorStateList.valueOf(sectionAccent(index))
-                    background = rounded(Color.rgb(43, 43, 43), dp(2).toFloat(), BORDER_STRONG)
-                    setPadding(dp(11), dp(11), dp(11), dp(11))
-                },
-                LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) },
-            )
-            addView(
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = notebook.title
-                            setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(30)),
-                    )
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = if (notebook.id == notebookLibrary.activeNotebookId) "当前打开 · 本地工作区" else "本地工作区"
-                            setTextColor(TEXT_SECONDARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(24)),
-                    )
-                },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = if (notebook.id == notebookLibrary.activeNotebookId) "已打开" else "打开"
-                    gravity = Gravity.CENTER
-                    setTextColor(if (notebook.id == notebookLibrary.activeNotebookId) TEXT_SECONDARY else ACCENT_PURPLE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    background = rounded(chromePalette.container, dp(2).toFloat(), BORDER_STRONG)
-                    isEnabled = notebook.id != notebookLibrary.activeNotebookId
-                    setOnClickListener {
-                        notebookLibrary.selectNotebook(notebook.id)
-                        clearContentSelection()
-                        persistWorkspacePreferences(saveLibrary = false)
-                        renderWorkspace()
-                        onClose()
-                    }
-                },
-                LinearLayout.LayoutParams(dp(72), dp(36)),
-            )
         }
 
     private fun showOptionsDialog(focusDefaultBackground: Boolean = false) {
@@ -2727,7 +2659,7 @@ class MainActivity : Activity() {
         val width = host.width; val height = host.height
         if (width <= 0 || height <= 0) return
         val theme = appearancePreferences.darkBackground
-        val remembered = pageViewports.recall(PageSessionKey(notebook.id, page.id))
+        val remembered = pageViewports.recall(PageSessionKey(page.id))
         val matrix = ViewportState().apply { remembered?.let(::restore) }.documentToViewMatrix()
         val session = exportSession(notebook.id, listOf(page), pageContentRepository)
         // Discard the old-theme bitmap while the existing offscreen renderer rebuilds this pane.
@@ -3626,7 +3558,8 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun showNewPageTemplateDialog() {
+    private fun showNewPageTemplateDialog(folderId: String = notebookLibrary.selectedFolderId.orEmpty()) {
+        if (notebookLibrary.findFolder(folderId) == null) return
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val draft = appearancePreferences.newPage(lastPageTemplateSettings)
@@ -3729,7 +3662,7 @@ class MainActivity : Activity() {
             actionHost.addView(
                 dialogActionButton(if (activeTab == PageCreationTab.PAGE) "创建" else "选择", primary = true) {
                     if (activeTab == PageCreationTab.PDF) {
-                        pendingPdfPageTarget = PdfPageTarget(workspace.id, workspace.selectedSectionId, splitViewState.focusedSide.takeIf { splitViewState.enabled })
+                        pendingPdfPageTarget = PdfPageTarget(folderId, splitViewState.focusedSide.takeIf { splitViewState.enabled })
                         dialog.dismiss()
                         launchDocumentPicker(REQUEST_PDF_PAGES, "application/pdf", requireSelectedPage = false)
                     } else {
@@ -3738,7 +3671,7 @@ class MainActivity : Activity() {
                             boundlessDocumentWidth = BoundlessPageLayout.initialWidth,
                             boundlessDocumentHeight = BoundlessPageLayout.initialHeight,
                         )
-                        createPageFromTemplate(settings) { dialog.dismiss() }
+                        createPageFromTemplate(folderId, settings) { dialog.dismiss() }
                     }
                 },
                 LinearLayout.LayoutParams(dp(72), dp(36)),
@@ -3909,7 +3842,7 @@ class MainActivity : Activity() {
                 setPadding(dp(5), 0, dp(5), 0)
                 addView(titleIconButton("new_folder", "新建文件夹") { showNavigationAddMenu(it) }, LinearLayout.LayoutParams(dp(30), dp(34)))
                 addPageButton = titleIconButton("new_page", "新建页面") {
-                    if (workspace.hasSelectedSection()) showNewPageTemplateDialog()
+                    if (notebookLibrary.managementFolder() != null) showNewPageTemplateDialog()
                     else Toast.makeText(this@MainActivity, "请选择用于存放页面的文件夹", Toast.LENGTH_SHORT).show()
                 }
                 addView(addPageButton, LinearLayout.LayoutParams(dp(30), dp(34)))
@@ -3949,7 +3882,7 @@ class MainActivity : Activity() {
                     addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
                     addPageButton =
                         titleIconButton("add", "新建页面") { _ ->
-                            if (workspace.hasSelectedSection()) {
+                            if (notebookLibrary.managementFolder() != null) {
                                 showNewPageTemplateDialog()
                             } else {
                                 Toast.makeText(this@MainActivity, "文件夹下无法直接创建页面，请先在左侧选择或新建文件夹", Toast.LENGTH_SHORT).show()
@@ -4233,7 +4166,7 @@ class MainActivity : Activity() {
         paperContainer.removeView(editor)
         val page = workspace.selectedPage()?.takeIf { it.id == pageId } ?: return
         if (name.isNotEmpty() && name != page.title)
-            renameNavigationPage(workspace.id, workspace.selectedPageSectionId, page.id, FolderNames.storable(name))
+            renameNavigationPage(page.id, FolderNames.storable(name))
     }
 
     private fun toggleSplitView() {
@@ -4428,59 +4361,64 @@ class MainActivity : Activity() {
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, WRAP, 1f))
                 contentDescription = label
+                isSelected = selected
                 setOnClickListener { click() }
             }
         fun add(item: View) { sectionList.addView(item, LinearLayout.LayoutParams(MATCH, dp(36)).apply { setMargins(dp(5), dp(1), dp(5), 0) }) }
-        for (book in notebookLibrary.notebooks) {
-            val bookRow = row(book.title, if (book.expanded) "folder_open" else "folder", 0, false, book.expanded,
+        val childrenByParent = notebookLibrary.folders().groupBy { it.parentId }
+        fun visit(folder: LibraryFolder, depth: Int) {
+            val hasContents = folder.pages.isNotEmpty() || folder.children.isNotEmpty()
+            val folderRow = row(folder.title, if (hasContents && folder.expanded) "folder_open" else "folder", depth,
+                folder.id == notebookLibrary.selectedFolderId, folder.expanded.takeIf { hasContents },
                 click = {
-                    notebookLibrary.selectNotebook(book.id); book.focusNotebook(); book.expanded = !book.expanded
-                    clearContentSelection(); persistWorkspacePreferences(saveLibrary = false); renderWorkspace()
-                }, toggle = { book.expanded = !book.expanded; persistWorkspacePreferences(saveLibrary = false); renderSections() })
-            bookRow.tag = SectionRowTag(book.id, book.id)
-            installNavigationLongPressAndDrag(bookRow, null) { showNotebookMenu(bookRow, book) }
-            add(bookRow)
-            if (!book.expanded) continue
-            fun addPages(folder: SectionNode, depth: Int) {
-                for (page in folder.pages) {
-                    val selected = book.id == notebookLibrary.activeNotebookId && book.selectedPageId == page.id && book.selectedPageSectionId == folder.id
-                    val pageRow = row(page.title, if (page.pdfPage == null) "document_page" else "document_pdf", depth + 1, selected, null,
-                        click = {
-                            notebookLibrary.selectNotebook(book.id)
-                            book.selectSection(folder.id)
-                            book.selectPage(folder.id, page.id)
-                            persistWorkspacePreferences(saveLibrary = false); renderPages(); workspaceChrome.dismissDrawer()
-                        }, toggle = {})
-                    val source = PageRowTag(book.id, folder.id, page.id)
-                    pageRow.tag = source
-                    pageConflictMark(book.id, page.id)?.let { mark -> pageRow.addView(conflictLetter(this, mark), LinearLayout.LayoutParams(dp(18), MATCH)) }
-                    if (page.pdfPage != null) pageRow.addView(TextView(this).apply { text = "PDF"; textSize = 9f; setTextColor(TEXT_SECONDARY) }, LinearLayout.LayoutParams(WRAP, WRAP))
-                    installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(source)) { showPageMenu(pageRow, book, folder.id, page) }
-                    add(pageRow)
-                }
+                    notebookLibrary.selectManagementFolder(folder.id)
+                    persistWorkspacePreferences(saveLibrary = false)
+                    renderSections()
+                },
+                toggle = {
+                    folder.expanded = !folder.expanded
+                    persistWorkspacePreferences(saveLibrary = false)
+                    renderSections()
+                })
+            folderRow.tag = SectionRowTag(folder.notebook.id, folder.id)
+            installNavigationLongPressAndDrag(folderRow, NavigationDragPayload.Folder(folder.id)) {
+                showFolderMenu(folderRow, folder)
             }
-            fun visit(folder: SectionNode, depth: Int) {
-                val folderRow = row(folder.title, if (folder.expanded) "folder_open" else "folder", depth, false, folder.expanded,
+            add(folderRow)
+            if (!folder.expanded) return
+
+            for (page in folder.pages) {
+                val selected = page.id == workspace.selectedPageId
+                val pageRow = row(page.title, if (page.pdfPage == null) "document_page" else "document_pdf", depth + 1, selected, null,
                     click = {
-                        notebookLibrary.selectNotebook(book.id); book.selectSection(folder.id); folder.expanded = !folder.expanded
-                        clearContentSelection(); persistWorkspacePreferences(saveLibrary = false); renderWorkspace()
-                    }, toggle = { folder.expanded = !folder.expanded; persistWorkspacePreferences(saveLibrary = false); renderSections() })
-                folderRow.tag = SectionRowTag(book.id, folder.id)
-                installNavigationLongPressAndDrag(folderRow, NavigationDragPayload.Section(book.id, folder.id)) { showSectionMenu(folderRow, book, folder) }
-                add(folderRow)
-                if (!folder.expanded) return
-                addPages(folder, depth)
-                folder.children.forEach { visit(it, depth + 1) }
+                        notebookLibrary.selectManagementFolder(folder.id)
+                        notebookLibrary.openPage(page.id)
+                        persistWorkspacePreferences(saveLibrary = false)
+                        renderPages()
+                        workspaceChrome.dismissDrawer()
+                    }, toggle = {})
+                val source = PageRowTag(folder.notebook.id, folder.id, page.id)
+                pageRow.tag = source
+                pageConflictMark(folder.notebook.id, page.id)?.let { mark ->
+                    pageRow.addView(conflictLetter(this, mark), LinearLayout.LayoutParams(dp(18), MATCH))
+                }
+                if (page.pdfPage != null) pageRow.addView(TextView(this).apply {
+                    text = "PDF"; textSize = 9f; setTextColor(TEXT_SECONDARY)
+                }, LinearLayout.LayoutParams(WRAP, WRAP))
+                installNavigationLongPressAndDrag(pageRow, NavigationDragPayload.Page(source)) {
+                    showPageMenu(pageRow, folder.notebook, folder.id, page)
+                }
+                add(pageRow)
             }
-            book.rootPagesSection()?.let { addPages(it, 0) }
-            book.sections.filter { it.id != book.id }.forEach { visit(it, 1) }
+            childrenByParent[folder.id].orEmpty().forEach { visit(it, depth + 1) }
         }
+        childrenByParent[null].orEmpty().forEach { visit(it, 0) }
+        addPageButton.isEnabled = notebookLibrary.managementFolder() != null
+        addPageButton.alpha = if (addPageButton.isEnabled) 1f else .4f
     }
 
     private fun renderPages() {
         bindSelectedPageContent()
-        addPageButton.isEnabled = workspace.hasSelectedSection()
-        addPageButton.alpha = if (addPageButton.isEnabled) 1f else .4f
         renderSections()
         applySelectedPageAppearance()
         updateConflictReview()
@@ -4511,7 +4449,9 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0, MATCH, 1f),
                 )
             }
-        installNavigationLongPressAndDrag(item, payload = null) { showSectionMenu(item, workspace, row.section) }
+        installNavigationLongPressAndDrag(item, payload = null) {
+            notebookLibrary.findFolder(row.section.id)?.let { showFolderMenu(item, it) }
+        }
         pageList.addView(item, LinearLayout.LayoutParams(MATCH, dp(32)).apply { setMargins(dp(6), dp(5), dp(6), 0) })
     }
 
@@ -4663,9 +4603,9 @@ class MainActivity : Activity() {
     }
 
     private fun handleSectionListDrag(event: DragEvent): Boolean {
-        val payload = event.localState as? NavigationDragPayload.Section ?: return false
+        val payload = event.localState as? NavigationDragPayload.Folder ?: return false
         return when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> true
+            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.findFolder(payload.id) != null
             DragEvent.ACTION_DRAG_LOCATION -> {
                 autoScrollNavigationList(sectionList, event.y)
                 true
@@ -4673,10 +4613,9 @@ class MainActivity : Activity() {
             DragEvent.ACTION_DROP -> {
                 val hit = findNavigationDropTarget(sectionList, event) ?: return false
                 val target = hit.row as? SectionRowTag ?: return false
-                if (target.notebookId != payload.notebookId || target.sectionId == target.notebookId ||
-                    target.sectionId == payload.sectionId) return false
-                runFolderMutation(payload.notebookId) { notebook ->
-                    notebook.moveSectionAdjacent(payload.sectionId, target.sectionId, hit.after)
+                runDirectoryMutation {
+                    if (hit.insideFolder) notebookLibrary.moveFolder(payload.id, target.sectionId)
+                    else notebookLibrary.moveFolderAdjacent(payload.id, target.sectionId, hit.after)
                 }
             }
             else -> true
@@ -4686,15 +4625,14 @@ class MainActivity : Activity() {
     private fun handlePageListDrag(container: LinearLayout, event: DragEvent): Boolean {
         val source = (event.localState as? NavigationDragPayload.Page)?.source ?: return false
         return when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.notebooks
-                .firstOrNull { it.id == source.notebookId }?.page(source.sectionId, source.pageId) != null
+            DragEvent.ACTION_DRAG_STARTED -> notebookLibrary.findPage(source.pageId) != null
             DragEvent.ACTION_DRAG_LOCATION -> {
                 autoScrollNavigationList(container, event.y)
                 true
             }
             DragEvent.ACTION_DROP -> {
                 val destination = findNavigationDropTarget(container, event)?.pageDestination(source) ?: return false
-                runFolderMutation(source.notebookId) { notebook -> destination.move(notebook, source) }
+                runDirectoryMutation { destination.move(notebookLibrary, source) }
             }
             else -> true
         }
@@ -4719,85 +4657,32 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showNotebookMenu(anchor: View, notebook: NotebookWorkspace) {
-        MojianCommandMenu.show(
-            this,
-            anchor,
-            listOf(
-                MojianCommandMenu.Item("重命名", "pen", action = {
-                    showRenameDialog("重命名文件夹", notebook.title) { title ->
-                        runDirectoryMutation { notebookLibrary.renameNotebook(notebook.id, title) }
-                    }
-                }),
-                MojianCommandMenu.Item("删除", "delete_dismiss", destructive = true, action = { confirmDeleteNotebook(notebook) }),
-                MojianCommandMenu.Item("新建子文件夹", "add", dividerBefore = true, action = {
-                    runFolderMutation(notebook.id) { live ->
-                        notebookLibrary.selectNotebook(live.id)
-                        live.focusNotebook()
-                        live.addSectionAtFocus()
-                        true
-                    }
-                }),
-            ),
-            widthDp = 244,
-        )
-    }
-
-    private fun confirmDeleteNotebook(notebook: NotebookWorkspace) {
-        val sections = notebook.allSections()
-        val pages = sections.sumOf { it.pages.size }
-        AlertDialog.Builder(this)
-            .setTitle("删除文件夹？")
-            .setMessage("将删除“${notebook.title}”以及其中 ${sections.size} 个文件夹、$pages 个页面和本地附件。此操作无法撤销。")
-            .setPositiveButton("删除") { _, _ ->
-                runNavigationMutation {
-                if (!notebookLibrary.deleteNotebook(notebook.id)) return@runNavigationMutation
-                navigationMutation!!.afterCommit { pageContentRepository.deleteNotebookData(notebook.id) }
-                navigationMutation!!.afterCommit {
-                pageSessions.keys.removeAll { it.notebookId == notebook.id }
-                if (boundPageKey?.notebookId == notebook.id) {
-                    boundPageKey = null
-                    dryInkView.replaceStrokes(emptyList())
-                    tagLayer.replaceTags(emptyList())
-                    textInputLayer.replaceEditors(emptyList())
-                    insertContentLayer.bind(null)
-                }
-                if (pageNavigationClipboard?.notebookId == notebook.id) pageNavigationClipboard = null
-                for (side in SplitPaneSide.entries) {
-                    if (splitViewState.location(side)?.notebookId == notebook.id) clearPreview(hostFor(side))
-                }
-                splitViewState.replaceNotebookLocations(notebook.id, notebookLibrary.captureLocation())
-                }
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun showSectionMenu(anchor: View, notebook: NotebookWorkspace, section: SectionNode) {
+    private fun showFolderMenu(anchor: View, folder: LibraryFolder) {
         val labels = NavigationMenuCatalog.sectionItems
         MojianCommandMenu.show(
             this,
             anchor,
             listOf(
                 MojianCommandMenu.Item(labels[0], "pen", action = {
-                    showRenameDialog("重命名文件夹", section.title) { title ->
-                        runFolderMutation(notebook.id) { it.renameSection(section.id, title) }
+                    showRenameDialog("重命名文件夹", folder.title) { title ->
+                        runDirectoryMutation {
+                            val live = notebookLibrary.findFolder(folder.id) ?: return@runDirectoryMutation false
+                            if (title.isBlank()) return@runDirectoryMutation false
+                            live.rename(title.trim())
+                            true
+                        }
                     }
                 }),
-                MojianCommandMenu.Item(labels[1], "document_pdf", action = { startSectionExport(notebook, section) }),
-                MojianCommandMenu.Item(labels[2], "delete_dismiss", destructive = true, action = { confirmDeleteSection(notebook, section) }),
-                MojianCommandMenu.Item(labels[3], "copy", dividerBefore = true, action = { showSectionMoveOrCopyDialog(notebook, section) }),
-                MojianCommandMenu.Item(labels[4], "split_view", action = { showSectionMergeDialog(notebook, section) }),
-                MojianCommandMenu.Item(labels[5], "link", dividerBefore = true, action = { copyNavigationLink("文件夹链接", sectionLink(notebook.id, section.id)) }),
-                MojianCommandMenu.Item(labels[6], "add", dividerBefore = true, action = {
-                    runFolderMutation(notebook.id) { live ->
-                        if (live.section(section.id) == null) return@runFolderMutation false
-                        notebookLibrary.selectNotebook(live.id)
-                        live.addSection(section.id)
-                        true
-                    }
-                }),
+                MojianCommandMenu.Item(labels[1], "document_pdf", action = { startFolderExport(folder) }),
+                MojianCommandMenu.Item(labels[2], "delete_dismiss", destructive = true, action = { confirmDeleteFolder(folder) }),
+                MojianCommandMenu.Item("剪切", "cut", dividerBefore = true, action = { copyNavigationItem(folder.id, folder.title, folder = true, cut = true) }),
+                MojianCommandMenu.Item("复制", "copy", action = { copyNavigationItem(folder.id, folder.title, folder = true, cut = false) }),
+                MojianCommandMenu.Item("粘贴", "clipboard_paste", enabled = canPasteInto(folder.id), action = { pasteNavigationItem(folder.id) }),
+                MojianCommandMenu.Item(labels[3], "copy", dividerBefore = true, action = { showFolderMoveOrCopyDialog(folder) }),
+                MojianCommandMenu.Item(labels[4], "split_view", action = { showFolderMergeDialog(folder) }),
+                MojianCommandMenu.Item(labels[5], "link", dividerBefore = true, action = { copyNavigationLink("文件夹链接", sectionLink(folder.notebook.id, folder.id)) }),
+                MojianCommandMenu.Item(labels[6], "add", dividerBefore = true, action = { showCreateFolderDialog(folder.id) }),
+                MojianCommandMenu.Item("新建页面", "new_page", action = { showNewPageTemplateDialog(folder.id) }),
             ),
             widthDp = 244,
         )
@@ -4811,33 +4696,32 @@ class MainActivity : Activity() {
             listOf(
                 MojianCommandMenu.Item(labels[0], "pen", action = {
                     showRenameDialog("重命名页面", page.title) { title ->
-                        renameNavigationPage(notebook.id, sectionId, page.id, title)
+                        renameNavigationPage(page.id, title)
                     }
                 }),
-                MojianCommandMenu.Item(labels[1], "delete_dismiss", destructive = true, action = { confirmDeletePage(notebook, sectionId, page) }),
+                MojianCommandMenu.Item(labels[1], "delete_dismiss", destructive = true, action = { confirmDeletePage(page) }),
                 MojianCommandMenu.Item(labels[2], "cut", dividerBefore = true, action = {
-                    pageNavigationClipboard = PageNavigationClipboard.Cut(notebook.id, sectionId, page.id)
-                    Toast.makeText(this@MainActivity, "已剪切“${page.title}”", Toast.LENGTH_SHORT).show()
+                    copyNavigationItem(page.id, page.title, folder = false, cut = true)
                 }),
                 MojianCommandMenu.Item(labels[3], "copy", action = {
-                    pageNavigationClipboard = PageNavigationClipboard.Copy(notebook.id, sectionId, page.id)
-                    Toast.makeText(this@MainActivity, "已复制“${page.title}”", Toast.LENGTH_SHORT).show()
+                    copyNavigationItem(page.id, page.title, folder = false, cut = false)
                 }),
-                MojianCommandMenu.Item(labels[4], "clipboard_paste", enabled = pageNavigationClipboard != null, action = {
-                    pastePageAfter(notebook, sectionId, page.id)
-                }),
+                MojianCommandMenu.Item(labels[4], "clipboard_paste",
+                    enabled = navigationClipboard?.folder == false && canPasteInto(sectionId), action = {
+                        pasteNavigationItem(sectionId, page.id)
+                    }),
                 MojianCommandMenu.Item(labels[5], "link", dividerBefore = true, action = {
                     copyNavigationLink("页面链接", pageLink(notebook.id, sectionId, page.id))
                 }),
                 MojianCommandMenu.Item(labels[6], "copy", dividerBefore = true, action = {
-                    showPageMoveOrCopyDialog(notebook, sectionId, page)
+                    showPageMoveOrCopyDialog(sectionId, page)
                 }),
             ),
             widthDp = 244,
         )
     }
 
-    private fun showRenameDialog(title: String, currentValue: String, onSave: (String) -> Unit) {
+    private fun showRenameDialog(title: String, currentValue: String, accept: String = "保存", onSave: (String) -> Unit) {
         val input =
             EditText(this).apply {
                 setText(currentValue)
@@ -4845,107 +4729,82 @@ class MainActivity : Activity() {
                 setSingleLine(true)
                 setPadding(dp(18), dp(8), dp(18), dp(8))
             }
-        AlertDialog.Builder(this)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setView(input)
-            .setPositiveButton("保存") { _, _ -> onSave(input.text.toString()) }
+            .setPositiveButton(accept) { _, _ -> onSave(input.text.toString()) }
             .setNegativeButton("取消", null)
             .show()
         input.requestFocus()
     }
 
-    private fun confirmDeleteSection(notebook: NotebookWorkspace, section: SectionNode) {
-        val pages = notebook.pagesInSectionTree(section.id)
-        val childCount = notebook.allSections().count { candidate -> notebook.breadcrumb(candidate.id).dropLast(1).any { it.id == section.id } }
-        val message =
-            buildString {
-                append("将删除“${section.title}”")
-                if (childCount > 0 || pages.isNotEmpty()) append("以及其中 $childCount 个子文件夹、${pages.size} 个页面")
-                append("。此操作无法撤销。")
-            }
-        AlertDialog.Builder(this)
+    private fun confirmDeleteFolder(folder: LibraryFolder) {
+        val pages = folder.allPages()
+        val descendants = folder.subtreeIds().size - 1
+        val description = "将删除“${folder.title}”以及其中 $descendants 个子文件夹、${pages.size} 个页面和本地附件。此操作无法撤销。"
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("删除文件夹？")
-            .setMessage(message)
+            .setMessage(description)
             .setPositiveButton("删除") { _, _ ->
-                runNavigationMutation {
-                val removedPageIds = pages.mapTo(mutableSetOf()) { it.id }
-                pages.forEach { rehomeSharedPdfSource(notebook, it, removedPageIds) }
-                val removed = notebook.deleteSection(section.id) ?: return@runNavigationMutation
-                removedPageIds(removed).forEach { pageId -> removePageRuntimeAndData(notebook.id, pageId) }
-                if (notebookLibrary.activeNotebookId == notebook.id && workspace.focusedSectionId == null && workspace.sections.isNotEmpty()) {
-                    workspace.selectSection(workspace.sections.first().id)
-                }
-                }
+                runDirectoryMutation { notebookLibrary.deleteFolder(folder.id) != null }
             }
             .setNegativeButton("取消", null)
             .show()
     }
 
-    private fun confirmDeletePage(notebook: NotebookWorkspace, sectionId: String, page: NotePage) {
-        AlertDialog.Builder(this)
+    private fun confirmDeletePage(page: NotePage) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("删除页面？")
             .setMessage("将删除“${page.title}”及其本地内容。此操作无法撤销。")
             .setPositiveButton("删除") { _, _ ->
-                runNavigationMutation {
-                rehomeSharedPdfSource(notebook, page)
-                if (notebook.deletePage(sectionId, page.id) != null) {
-                    removePageRuntimeAndData(notebook.id, page.id)
-                    if (pageNavigationClipboard?.pageId == page.id && pageNavigationClipboard?.notebookId == notebook.id) {
-                        pageNavigationClipboard = null
-                    }
-                }
+                runDirectoryMutation {
+                    val live = notebookLibrary.findPage(page.id) ?: return@runDirectoryMutation false
+                    live.folder.notebook.deletePage(live.folder.id, page.id) != null
                 }
             }
             .setNegativeButton("取消", null)
             .show()
     }
 
-    private fun showSectionMoveOrCopyDialog(notebook: NotebookWorkspace, section: SectionNode) {
-        val candidates =
-            buildList<Pair<String, String?>> {
-                add(notebook.title to null)
-                notebook.allSections()
-                    .filter { candidate -> candidate.id != notebook.id && candidate.id != section.id && notebook.breadcrumb(candidate.id).none { it.id == section.id } }
-                    .forEach { candidate -> add(notebook.breadcrumb(candidate.id).joinToString(" / ") { it.title } to candidate.id) }
-            }
-        val currentParentId = notebook.breadcrumb(section.id).dropLast(1).lastOrNull()?.id
-        var selectedIndex = candidates.indexOfFirst { it.second == currentParentId }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("移动或复制“${section.title}”")
+    private fun showFolderMoveOrCopyDialog(folder: LibraryFolder) {
+        val excluded = folder.subtreeIds()
+        val candidates = listOf("笔记库根目录" to null) + notebookLibrary.folders()
+            .filter { it.id !in excluded }
+            .map { it.label to it.id }
+        var selectedIndex = candidates.indexOfFirst { it.second == folder.parentId }.coerceAtLeast(0)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("移动或复制“${folder.title}”")
             .setSingleChoiceItems(candidates.map { it.first }.toTypedArray(), selectedIndex) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
-                val targetId = candidates[selectedIndex].second
-                runFolderMutation(notebook.id) { it.moveSectionToParent(section.id, targetId) }
+                runDirectoryMutation { notebookLibrary.moveFolder(folder.id, candidates[selectedIndex].second) }
             }
             .setNeutralButton("复制") { _, _ ->
-                runNavigationMutation {
-                val copied = notebook.copySectionToParent(section.id, candidates[selectedIndex].second)
-                if (copied != null) {
-                    copied.pages.forEach { copyPageRuntimeAndData(notebook.id, it.source, notebook.id, it.copy) }
-                }
-                }
+                runDirectoryMutation { stageNavigationCopy(notebookLibrary.copyFolder(folder.id, candidates[selectedIndex].second)) }
             }
             .setNegativeButton("取消", null)
             .show()
     }
 
-    private fun showSectionMergeDialog(notebook: NotebookWorkspace, section: SectionNode) {
-        val candidates =
-            notebook.allSections()
-                .filter { candidate -> candidate.id != section.id && notebook.breadcrumb(candidate.id).none { it.id == section.id } }
+    private fun showFolderMergeDialog(folder: LibraryFolder) {
+        val excluded = folder.subtreeIds()
+        val candidates = notebookLibrary.folders().filter { it.id !in excluded }
         if (candidates.isEmpty()) {
             Toast.makeText(this, "没有可合并的其他文件夹", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("与其他文件夹合并")
-            .setItems(candidates.map { notebook.breadcrumb(it.id).joinToString(" / ") { node -> node.title } }.toTypedArray()) { _, which ->
+            .setItems(candidates.map(LibraryFolder::label).toTypedArray()) { _, which ->
                 val target = candidates[which]
-                AlertDialog.Builder(this)
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                     .setTitle("合并文件夹？")
-                    .setMessage("“${section.title}”中的页面和子文件夹将移入“${target.title}”，原文件夹会被删除。")
+                    .setMessage("“${folder.title}”中的页面和子文件夹将移入“${target.label}”，原文件夹会被删除。")
                     .setPositiveButton("合并") { _, _ ->
-                        runFolderMutation(notebook.id) { it.mergeSectionInto(section.id, target.id) }
+                        runDirectoryMutation {
+                            if (!notebookLibrary.mergeFolder(folder.id, target.id)) return@runDirectoryMutation false
+                            if (notebookLibrary.selectedFolderId == folder.id) notebookLibrary.selectedFolderId = target.id
+                            true
+                        }
                     }
                     .setNegativeButton("取消", null)
                     .show()
@@ -4954,135 +4813,85 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showPageMoveOrCopyDialog(notebook: NotebookWorkspace, sourceSectionId: String, page: NotePage) {
-        val candidates = listOf(SectionNode(notebook.id, notebook.title)) + notebook.allSections().filter { it.id != notebook.id }
+    private fun showPageMoveOrCopyDialog(sourceFolderId: String, page: NotePage) {
+        val candidates = notebookLibrary.folders()
         if (candidates.isEmpty()) return
-        var selectedIndex = candidates.indexOfFirst { it.id == sourceSectionId }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        var selectedIndex = candidates.indexOfFirst { it.id == sourceFolderId }.coerceAtLeast(0)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("移动或复制“${page.title}”")
-            .setSingleChoiceItems(
-                candidates.map { if (it.id == notebook.id) notebook.title else notebook.breadcrumb(it.id).joinToString(" / ") { node -> node.title } }.toTypedArray(),
-                selectedIndex,
-            ) { _, which -> selectedIndex = which }
+            .setSingleChoiceItems(candidates.map(LibraryFolder::label).toTypedArray(), selectedIndex) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
-                val targetId = candidates[selectedIndex].id
-                runFolderMutation(notebook.id) { it.movePage(sourceSectionId, page.id, targetId) }
+                runDirectoryMutation { notebookLibrary.movePageToFolder(page.id, candidates[selectedIndex].id) }
             }
             .setNeutralButton("复制") { _, _ ->
-                runNavigationMutation {
-                val copied = notebook.copyPage(sourceSectionId, page.id, candidates[selectedIndex].id)
-                if (copied != null) {
-                    copyPageRuntimeAndData(notebook.id, copied.source, notebook.id, copied.copy)
-                }
-                }
+                runDirectoryMutation { stageNavigationCopy(notebookLibrary.copyPageToFolder(page.id, candidates[selectedIndex].id)) }
             }
             .setNegativeButton("取消", null)
             .show()
     }
 
-    private fun pastePageAfter(targetNotebook: NotebookWorkspace, targetSectionId: String, targetPageId: String) {
-        runNavigationMutation { pastePageAfterSaved(targetNotebook, targetSectionId, targetPageId) }
+    private fun copyNavigationItem(id: String, title: String, folder: Boolean, cut: Boolean) {
+        navigationClipboard = NavigationClipboard(id, folder, cut)
+        Toast.makeText(this, if (cut) "已剪切“$title”" else "已复制“$title”", Toast.LENGTH_SHORT).show()
     }
 
-    private fun pastePageAfterSaved(targetNotebook: NotebookWorkspace, targetSectionId: String, targetPageId: String) {
-        val clipboard = pageNavigationClipboard ?: return
-        val sourceNotebook = notebookLibrary.notebooks.firstOrNull { it.id == clipboard.notebookId } ?: return
-        val (sourceSection, sourcePage) = sourceNotebook.pageLocation(clipboard.pageId, clipboard.sectionId) ?: run {
-            pageNavigationClipboard = null
-            return
-        }
-        val targetIndex = targetNotebook.section(targetSectionId)?.pages?.indexOfFirst { it.id == targetPageId }?.plus(1) ?: return
-        if (clipboard is PageNavigationClipboard.Cut && sourceNotebook === targetNotebook) {
-            if (targetNotebook.movePage(sourceSection.id, clipboard.pageId, targetSectionId, targetIndex)) {
-                pageNavigationClipboard = null
+    private fun canPasteInto(folderId: String?): Boolean {
+        val clipboard = navigationClipboard ?: return false
+        return if (clipboard.folder) notebookLibrary.findFolder(clipboard.id) != null &&
+            notebookLibrary.canPlaceFolder(clipboard.id, folderId)
+        else folderId != null && notebookLibrary.findPage(clipboard.id) != null
+    }
+
+    private fun pasteNavigationItem(folderId: String?, afterPageId: String? = null) {
+        runDirectoryMutation {
+            val clipboard = navigationClipboard ?: return@runDirectoryMutation false
+            if (!canPasteInto(folderId)) return@runDirectoryMutation false
+            val changed = if (clipboard.folder) {
+                if (clipboard.cut) notebookLibrary.moveFolder(clipboard.id, folderId)
+                else stageNavigationCopy(notebookLibrary.copyFolder(clipboard.id, folderId))
+            } else {
+                val targetId = checkNotNull(folderId)
+                if (clipboard.cut) notebookLibrary.movePageToFolder(clipboard.id, targetId, afterPageId)
+                else stageNavigationCopy(notebookLibrary.copyPageToFolder(clipboard.id, targetId, afterPageId))
             }
-            return
-        }
-        val copied = targetNotebook.copyPageFrom(sourcePage, targetSectionId, targetIndex) ?: return
-        copyPageRuntimeAndData(sourceNotebook.id, sourcePage, targetNotebook.id, copied.copy)
-        if (clipboard is PageNavigationClipboard.Cut) {
-            rehomeSharedPdfSource(sourceNotebook, sourcePage)
-            sourceNotebook.deletePage(sourceSection.id, clipboard.pageId)
-            removePageRuntimeAndData(sourceNotebook.id, clipboard.pageId)
-            pageNavigationClipboard = null
-        }
-        notebookLibrary.selectNotebook(targetNotebook.id)
-    }
-
-    private fun copyPageRuntimeAndData(
-        sourceNotebookId: String,
-        sourcePage: NotePage,
-        targetNotebookId: String,
-        targetPage: NotePage,
-    ) {
-        val sourcePdf = sourcePage.pdfPage
-        val extraAssets =
-            sourcePdf?.let { pdf ->
-                listOf(File(pageContentRepository.assetDirectory(sourceNotebookId, pdf.sourceOwnerPageId), pdf.sourceAssetName))
-            }.orEmpty()
-        pageContentRepository.copyPageData(sourceNotebookId, sourcePage.id, targetNotebookId, targetPage.id, extraAssets)
-        pageSessions[PageSessionKey(sourceNotebookId, sourcePage.id)]?.let { session ->
-            pageSessions[PageSessionKey(targetNotebookId, targetPage.id)] =
-                session.copy(
-                    strokes = session.strokes?.toList(),
-                    tags = session.tags?.toList(),
-                    textBoxes = session.textBoxes?.toList(),
-                )
+            if (changed && clipboard.cut) navigationClipboard = null
+            changed
         }
     }
 
-    private fun rehomeSharedPdfSource(
-        notebook: NotebookWorkspace,
-        page: NotePage,
-        excludedPageIds: Set<String> = setOf(page.id),
-    ) {
-        val pdf = page.pdfPage ?: return
-        if (pdf.sourceOwnerPageId != page.id) return
-        val dependents =
-            notebook.allSections()
-                .flatMap { it.pages }
-                .filter { candidate -> candidate.id !in excludedPageIds && candidate.pdfPage?.sourceOwnerPageId == page.id }
-        if (dependents.isEmpty()) return
-        val source = File(pageContentRepository.assetDirectory(notebook.id, page.id), pdf.sourceAssetName)
-        check(source.isFile) { "PDF 源文件尚未同步，无法删除源页面" }
-        dependents.forEach { dependent ->
-            source.copyTo(File(pageContentRepository.assetDirectory(notebook.id, dependent.id), source.name), overwrite = true)
-            dependent.pdfPage = dependent.pdfPage?.copy(sourceOwnerPageId = dependent.id)
-        }
-    }
-
-    private fun removePageRuntimeAndData(notebookId: String, pageId: String) {
+    private fun stageNavigationCopy(copy: LibraryCopy?): Boolean {
+        if (copy == null) return false
         val mutation = checkNotNull(navigationMutation)
-        mutation.afterCommit {
-        val key = PageSessionKey(notebookId, pageId)
-        pageSessions.remove(key)
-        pageViewports.forget(key)
-        if (boundPageKey == key) boundPageKey = null
-        pageContentRepository.deletePageData(notebookId, pageId)
+        mutation.metadataSources.putAll(copy.metadataSources)
+        val firstPage = copy.pages.firstOrNull()?.second ?: return true
+        val to = checkNotNull(notebookLibrary.findPage(firstPage.id)).folder.notebook.id
+        for ((source, target) in copy.pages) {
+            val from = source.folder.notebook.id
+            val assets = source.page.pdfPage?.let { pdf ->
+                listOf(File(pageContentRepository.assetDirectory(from, pdf.sourceOwnerPageId), pdf.sourceAssetName))
+            }.orEmpty()
+            val staged = if (pageContentRepository.isShared) File(pageContentRepository.root, ".mojian/pending-copy-assets/${target.id}") else null
+            mutation.stagedCopyAssets[target.id] = staged ?: pageContentRepository.assetDirectory(to, target.id)
+            pageContentRepository.copyPageData(from, source.page.id, to, target.id, assets, staged)
         }
+        return true
     }
-
-    private fun removedPageIds(section: SectionNode): List<String> =
-        buildList {
-            fun visit(node: SectionNode) {
-                addAll(node.pages.map { it.id })
-                node.children.forEach(::visit)
-            }
-            visit(section)
-        }
 
     private var navigationMutation: NavigationMutation? = null
     private var directorySavePending = false
 
     private var pageCreationPending = false
 
-    private fun createPageFromTemplate(settings: PageViewSettings, created: () -> Unit) {
+    private fun createPageFromTemplate(folderId: String, settings: PageViewSettings, created: () -> Unit) {
         if (pageCreationPending || pageLoads.isLoading) return
         textInputLayer.endEditing()
         if (!saveBoundPageSession(flush = false)) return
         pageCreationPending = true
         val library = notebookLibrary
         val location = library.captureLocation()
+        val selectedFolderId = library.selectedFolderId
+        val splitSide = splitViewState.focusedSide
+        val editRevision = pageEditRevision
         val repository = pageContentRepository
         ioExecutor.execute {
             val saved = runCatching { pageWrites.flush() }
@@ -5095,11 +4904,25 @@ class MainActivity : Activity() {
                 }
                 // The user can keep navigating while a dense old page finishes saving.
                 // A creation request belongs to its original folder, never a later selection.
-                if (notebookLibrary.captureLocation() != location) {
+                if (notebookLibrary !== library || notebookLibrary.captureLocation() != location ||
+                    notebookLibrary.selectedFolderId != selectedFolderId || splitViewState.focusedSide != splitSide) {
                     Toast.makeText(this, "位置已切换，请在目标文件夹重新新建页面", Toast.LENGTH_SHORT).show()
                     return@post
                 }
-                if (runNavigationMutation { ensureA4Capacity(workspace.addPage(viewSettings = settings)) }) {
+                if (editRevision != pageEditRevision || contentDirty || directorySavePending ||
+                    !pageWrites.isIdle || pageLoads.isLoading || activeStrokes.isNotEmpty() ||
+                    paperContainer.hasActivePointerSequence) {
+                    Toast.makeText(this, "当前页面状态已变化，请重新创建页面", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val folder = notebookLibrary.findFolder(folderId) ?: return@post
+                if (commitNavigationMutation(keepOpenPage = false) {
+                    val page = NotePage("page-${UUID.randomUUID()}", "无标题页", viewSettings = settings)
+                    folder.mutablePages().add(page)
+                    folder.expanded = true
+                    notebookLibrary.selectManagementFolder(folder.id)
+                    notebookLibrary.openPage(page.id)
+                }) {
                     lastPageTemplateSettings = settings.copy(a4PageCount = 1)
                     persistLastPageTemplate()
                     created()
@@ -5108,29 +4931,27 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renameNavigationPage(notebookId: String, sectionId: String, pageId: String, title: String) {
-        runFolderMutation(notebookId) { it.renamePage(sectionId, pageId, title) }
+    private fun renameNavigationPage(pageId: String, title: String) {
+        runDirectoryMutation {
+            val live = notebookLibrary.findPage(pageId) ?: return@runDirectoryMutation false
+            live.folder.notebook.renamePage(live.folder.id, pageId, title)
+        }
     }
 
-    private fun runFolderMutation(notebookId: String, action: (NotebookWorkspace) -> Boolean): Boolean =
-        runDirectoryMutation {
-            val notebook = notebookLibrary.notebooks.firstOrNull { it.id == notebookId } ?: return@runDirectoryMutation false
-            action(notebook)
-        }
-
     private fun runDirectoryMutation(action: () -> Boolean): Boolean {
-        if (directorySavePending) {
+        if (directorySavePending || pageCreationPending) {
             Toast.makeText(this, "正在保存页面，请稍后重试", Toast.LENGTH_SHORT).show()
             return false
         }
         if (!workspaceLoaded || pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) return false
         textInputLayer.endEditing()
         if (!persistGeneratedShapes(flush = false)) return false
-        if (pageWrites.isIdle && !pageWrites.hasFailures) return commitNavigationMutation(action)
+        if (pageWrites.isIdle && !pageWrites.hasFailures) return commitNavigationMutation(action = action)
 
         val library = notebookLibrary
         val repository = pageContentRepository
         val location = library.captureLocation()
+        val selectedFolderId = library.selectedFolderId
         val boundKey = boundPageKey
         val revision = pageEditRevision
         directorySavePending = true
@@ -5145,58 +4966,91 @@ class MainActivity : Activity() {
                 }
                 // New edits and selection changes remain available while the last snapshot writes.
                 // An older command must not use its completed write to bypass a newer dirty page.
-                if (library !== notebookLibrary || location != library.captureLocation() || boundKey != boundPageKey ||
+                if (library !== notebookLibrary || location != library.captureLocation() ||
+                    selectedFolderId != library.selectedFolderId || boundKey != boundPageKey ||
                     revision != pageEditRevision || contentDirty || !pageWrites.isIdle ||
                     pageLoads.isLoading || paperContainer.hasActivePointerSequence || activeStrokes.isNotEmpty()) {
                     Toast.makeText(this, "页面状态已变化，请重试文件夹操作", Toast.LENGTH_SHORT).show()
                     return@post
                 }
-                commitNavigationMutation(action)
+                commitNavigationMutation(action = action)
             }
         }
         return true
     }
 
-    private fun runNavigationMutation(action: () -> Unit): Boolean {
-        if (directorySavePending) {
-            Toast.makeText(this, "正在保存页面，请稍后重试", Toast.LENGTH_SHORT).show()
-            return false
+    private fun reconcileSplitLocations() {
+        if (!splitViewState.enabled) return
+        for (side in SplitPaneSide.entries) {
+            val old = splitViewState.location(side) ?: continue
+            val location = notebookLibrary.resolveLocation(old)
+            if (location != null) {
+                splitViewState.setLocation(side, location)
+            } else {
+                if (side != splitViewState.focusedSide) clearPreview(hostFor(side))
+                splitViewState.setLocation(side, WorkspaceLocation(workspace.id, null, "", ""))
+            }
         }
-        if (!saveBoundPageSession()) return false
-        return commitNavigationMutation { action(); true }
     }
 
-    private fun commitNavigationMutation(action: () -> Boolean): Boolean {
+    private fun commitNavigationMutation(keepOpenPage: Boolean = true, action: () -> Boolean): Boolean {
         var success = false
         LocalMutationEpoch.forWorkspace(pageContentRepository.root).begin().use {
             val before = notebookLibrary.toJsonString()
-            val clipboardBefore = pageNavigationClipboard
+            val clipboardBefore = navigationClipboard
+            val locationBefore = notebookLibrary.captureLocation()
             val mutation = NavigationMutation()
             navigationMutation = mutation
-            var published = false
             try {
                 if (!action()) return false
+                if (keepOpenPage) {
+                    val location = notebookLibrary.resolveLocation(locationBefore)
+                    if (location == null || !notebookLibrary.restoreLocation(location)) notebookLibrary.clearOpenPage()
+                }
+                if (notebookLibrary.managementFolder() == null) notebookLibrary.selectedFolderId = null
                 mutation.commit {
-                    if (pageContentRepository.isShared) pageContentRepository.saveLibrary(notebookLibrary)
-                    else check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
-                        .putString(KEY_NOTEBOOK_LIBRARY, notebookLibrary.toJsonString()).commit()) { "无法保存笔记目录" }
-                    published = true
+                    if (pageContentRepository.isShared) {
+                        pageContentRepository.saveLibrary(notebookLibrary, mutation.metadataSources, mutation.stagedCopyAssets)
+                    } else {
+                        check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
+                            .putString(KEY_NOTEBOOK_LIBRARY, notebookLibrary.toJsonString()).commit()) { "无法保存笔记目录" }
+                    }
                     success = true
                 }
             } catch (error: Exception) {
-                if (!published) {
+                if (!success) {
                     notebookLibrary = checkNotNull(NotebookLibrary.fromJson(before))
-                    pageNavigationClipboard = clipboardBefore
+                    navigationClipboard = clipboardBefore
                 }
                 if (lockWorkspaceForStructureRecovery(error)) return false
+                if (!success) {
+                    mutation.stagedCopyAssets.forEach { (pageId, assets) ->
+                        runCatching {
+                            pageContentRepository.deletePageData("", pageId)
+                            check(assets.deleteRecursively())
+                        }.onFailure(error::addSuppressed)
+                    }
+                }
                 Toast.makeText(this, "页面操作失败：${error.message}", Toast.LENGTH_LONG).show()
             } finally {
                 navigationMutation = null
             }
             if (success) {
+                reconcileSplitLocations()
+                val pageIds = notebookLibrary.folders().flatMap { it.pages }.mapTo(mutableSetOf(), NotePage::id)
+                pageSessions.keys.filter { it.pageId !in pageIds }.forEach { key ->
+                    pageSessions.remove(key)
+                    pageViewports.forget(key)
+                }
+                navigationClipboard?.let { item ->
+                    if (if (item.folder) notebookLibrary.findFolder(item.id) == null else item.id !in pageIds)
+                        navigationClipboard = null
+                }
+                insertContentLayer.currentDocument()?.let { document ->
+                    notebookLibrary.findPage(document.pageId)?.let { document.notebookId = it.folder.notebook.id }
+                }
                 persistWorkspacePreferences(saveLibrary = false)
                 persistPageViewSettings(saveLibrary = false)
-                clearContentSelection()
             }
             renderPages()
         }
@@ -5219,7 +5073,8 @@ class MainActivity : Activity() {
     private fun bindSelectedPageContent() {
         if (titleEditorPageId != workspace.selectedPageId) finishTitleEditing()
         val pageId = workspace.selectedPageId.takeIf(String::isNotEmpty)
-        val nextKey = pageId?.let { PageSessionKey(workspace.id, it) }
+        val nextKey = pageId?.let(::PageSessionKey)
+        val nextOwner = workspace.id
         if (pageLoads.isLoading && pageLoads.loadingKey == nextKey) return
         if (nextKey == boundPageKey && pageLoads.isLoading) {
             pageLoads.cancel()
@@ -5231,7 +5086,7 @@ class MainActivity : Activity() {
             textInputLayer.endEditing()
             // Snapshot the outgoing page now; the worker waits for durable writes before reading.
             // UI navigation must never wait for file sync or decode a dense imported page.
-            saveBoundPageSession(flush = false)
+            if (boundPageKey?.let { notebookLibrary.findPage(it.pageId) } != null) saveBoundPageSession(flush = false)
             if(contentDirty || pageWrites.hasFailures) {
                 if (restoreBoundPageSelection()) mainHandler.post { renderWorkspace() }
                 return
@@ -5255,7 +5110,7 @@ class MainActivity : Activity() {
                 }
                 released.get()
                 check(isCurrent()) { "Page request superseded" }
-                val document = repository.load(nextKey.notebookId, nextKey.pageId)
+                val document = repository.load(nextOwner, nextKey.pageId)
                 val restored = session?.strokes ?: (0 until document.strokes.length()).map { index ->
                     check(isCurrent()) { "Page request superseded" }
                     val source = document.strokes.getJSONObject(index)
@@ -5267,7 +5122,7 @@ class MainActivity : Activity() {
                 LoadedCanvasPage(document, restored)
             }) { result ->
                 if (isFinishing || isDestroyed || repository !== pageContentRepository) return@load
-                val selectedKey = workspace.selectedPageId.takeIf(String::isNotEmpty)?.let { PageSessionKey(workspace.id, it) }
+                val selectedKey = workspace.selectedPageId.takeIf(String::isNotEmpty)?.let(::PageSessionKey)
                 if (selectedKey != nextKey) {
                     bindSelectedPageContent()
                     return@load
@@ -5315,11 +5170,7 @@ class MainActivity : Activity() {
     private fun restoreBoundPageSelection(): Boolean {
         val key = boundPageKey ?: pageLoadFallbackKey ?: return false
         pageLoadFallbackKey = null
-        val notebook = notebookLibrary.notebooks.firstOrNull { it.id == key.notebookId } ?: return false
-        val section = notebook.allSections().firstOrNull { node -> node.pages.any { it.id == key.pageId } } ?: return false
-        notebookLibrary.selectNotebook(notebook.id)
-        notebook.selectPage(section.id, key.pageId)
-        return true
+        return notebookLibrary.openPage(key.pageId)
     }
 
     /** Called on UI only after the outgoing save barrier succeeds, before allocating new JSON. */
@@ -5452,7 +5303,7 @@ class MainActivity : Activity() {
             val retained=mutableSetOf<PageSessionKey>()
             boundPageKey?.let(retained::add)
             if(splitViewState.enabled) SplitPaneSide.entries.forEach { side ->
-                splitViewState.location(side)?.let { retained+=PageSessionKey(it.notebookId,it.pageId) }
+                splitViewState.location(side)?.let { retained+=PageSessionKey(it.pageId) }
             }
             // Completed content is durable. Keep viewports, but release inactive imported-page
             // JSON/path/native stroke graphs rather than accumulating the entire library in RAM.
@@ -6248,7 +6099,7 @@ class MainActivity : Activity() {
             return !contentDirty
         }
         val document=insertContentLayer.currentDocument() ?: return false
-        if (document.notebookId!=key.notebookId || document.pageId!=key.pageId) return false
+        if (document.pageId != key.pageId) return false
         try {
             val snapshotStarted = android.os.SystemClock.uptimeMillis()
             val snapshot = synchronized(document) {
@@ -7363,19 +7214,37 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun createFolder(parentId: String?, title: String = "新建文件夹") {
+        runDirectoryMutation {
+            val id = notebookLibrary.addFolder(parentId, title) ?: return@runDirectoryMutation false
+            notebookLibrary.selectManagementFolder(id)
+        }
+    }
+
+    private fun showCreateFolderDialog(parentId: String?) {
+        showRenameDialog(if (parentId == null) "新建根文件夹" else "新建子文件夹", "新建文件夹", "创建") { title ->
+            if (title.isNotBlank()) createFolder(parentId, title.trim())
+        }
+    }
+
     private fun showNavigationAddMenu(anchor: View) {
+        val selected = notebookLibrary.managementFolder()
         MojianCommandMenu.show(
             this,
             anchor,
             listOf(
-                MojianCommandMenu.Item("新建根文件夹", "notebook", action = {
-                    runDirectoryMutation { notebookLibrary.addNotebook(); true }
+                MojianCommandMenu.Item("新建根文件夹", "new_folder", action = { showCreateFolderDialog(null) }),
+                MojianCommandMenu.Item("新建子文件夹", "add", enabled = selected != null, action = {
+                    selected?.let { showCreateFolderDialog(it.id) }
                 }),
-                MojianCommandMenu.Item("新建子文件夹", "add", action = {
-                    runFolderMutation(workspace.id) { it.addSectionAtFocus(); true }
+                MojianCommandMenu.Item("粘贴到文件夹", "clipboard_paste", enabled = selected != null && canPasteInto(selected.id), action = {
+                    selected?.let { pasteNavigationItem(it.id) }
+                }),
+                MojianCommandMenu.Item("粘贴到笔记库根目录", "clipboard_paste", enabled = canPasteInto(null), action = {
+                    pasteNavigationItem(null)
                 }),
             ),
-            widthDp = 224,
+            widthDp = 234,
         )
     }
 
@@ -8088,7 +7957,8 @@ class MainActivity : Activity() {
 
     private fun importPdfPages(uri: Uri, inverted: Boolean) {
         val target = pendingPdfPageTarget.also { pendingPdfPageTarget = null } ?: return
-        if (notebookLibrary.notebooks.none { it.id == target.notebookId }) return
+        val startFolder = notebookLibrary.findFolder(target.folderId) ?: return
+        val originalOwner = startFolder.notebook.id
         val repository = pageContentRepository
         val importer = pdfPageImporter
         val library = notebookLibrary
@@ -8096,7 +7966,7 @@ class MainActivity : Activity() {
         Toast.makeText(this, "正在导入 PDF…", Toast.LENGTH_SHORT).show()
         try {
             ioExecutor.execute {
-                runCatching { importer.importDocument(target.notebookId, uri, inverted) }
+                runCatching { importer.importDocument(originalOwner, uri, inverted) }
                     .onSuccess { result ->
                         runOnUiThread {
                             mutation.use {
@@ -8106,7 +7976,8 @@ class MainActivity : Activity() {
                                         "笔记库已切换，请重新导入 PDF"
                                     }
                                     check(saveBoundPageSession()) { "当前页面未能保存，请重试" }
-                                    val candidate = PdfDocumentLayout.attach(library, target.notebookId, target.sectionId, result.page) {
+                                    val previousPage = notebookLibrary.captureLocation()
+                                    val candidate = PdfDocumentLayout.attach(library, originalOwner, target.folderId, result.page) {
                                         if (repository.isShared) repository.saveLibrary(it)
                                         else check(getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
                                             .putString(KEY_NOTEBOOK_LIBRARY, it.toJsonString()).commit()) { "无法保存笔记目录" }
@@ -8114,7 +7985,13 @@ class MainActivity : Activity() {
                                     published = true
                                     notebookLibrary = candidate
                                     val location = workspace.captureLocation()
-                                    target.splitSide?.takeIf { splitViewState.enabled }?.let { side -> splitViewState.setLocation(side, location) }
+                                    target.splitSide?.takeIf { splitViewState.enabled }?.let { side ->
+                                        splitViewState.setLocation(side, location)
+                                        if (side != splitViewState.focusedSide) {
+                                            notebookLibrary.restoreLocation(previousPage)
+                                            refreshInactiveSplitPreview()
+                                        }
+                                    }
                                     persistWorkspacePreferences(saveLibrary = false)
                                     persistPageViewSettings(saveLibrary = false)
                                     renderWorkspace()
@@ -8122,7 +7999,7 @@ class MainActivity : Activity() {
                                     Toast.makeText(this, "已导入 PDF（${result.sourcePageCount} 页）", Toast.LENGTH_LONG).show()
                                 } catch (error: Exception) {
                                     if (!lockWorkspaceForStructureRecovery(error, repository)) {
-                                        if (!published) runCatching { repository.deletePageData(target.notebookId, result.page.id) }
+                                        if (!published) runCatching { repository.deletePageData(originalOwner, result.page.id) }
                                             .onFailure { error.addSuppressed(it) }
                                         reportBackgroundFailure("PDF 导入失败", error)
                                     }
@@ -8567,16 +8444,20 @@ class MainActivity : Activity() {
         return InsertTarget(workspace.id, pageId, point.x, point.y)
     }
 
-    private fun exportPages(scope: ExportScope): List<NotePage> = when(scope) {
-        ExportScope.PAGE -> listOfNotNull(workspace.selectedPage())
-        ExportScope.SECTION -> workspace.selectedSection()?.let { workspace.pagesInSectionTree(it.id) }.orEmpty()
-        ExportScope.NOTEBOOK -> workspace.allSections().flatMap { it.pages }
-    }
+    private data class ExportSelection(
+        val notebook: NotebookWorkspace,
+        val pages: List<NotePage>,
+        val title: String,
+        val folder: LibraryFolder? = null,
+    )
 
-    private fun exportTitle(scope: ExportScope): String = when(scope) {
-        ExportScope.PAGE -> workspace.selectedPage()?.title ?: "页面"
-        ExportScope.SECTION -> workspace.selectedSection()?.title ?: "文件夹"
-        ExportScope.NOTEBOOK -> workspace.title
+    private fun exportSelection(scope: ExportScope): ExportSelection {
+        if (scope == ExportScope.PAGE) {
+            val page = workspace.selectedPage()
+            return ExportSelection(workspace, listOfNotNull(page), page?.title ?: "页面")
+        }
+        val folder = notebookLibrary.managementFolder()
+        return ExportSelection(folder?.notebook ?: workspace, folder?.allPages().orEmpty(), folder?.title ?: "文件夹", folder)
     }
 
     private fun exportSession(notebookId: String, pages: List<NotePage>, repository: PageContentRepository): ExportProductSession {
@@ -8586,12 +8467,13 @@ class MainActivity : Activity() {
     }
 
     private fun startRichExport(options: ExportOptions, printing: Boolean,
-        notebook: NotebookWorkspace = workspace, pages: List<NotePage> = exportPages(options.scope),
-        title: String = exportTitle(options.scope)) {
-        require(pages.isNotEmpty()) { "当前范围没有页面" }
-        val repository=pageContentRepository
-        val section=notebook.selectedSection()
-        val resolved=options.copy(printing=printing)
+        selection: ExportSelection = exportSelection(options.scope)) {
+        val (notebook, pages, title, folder) = selection
+        val resolved = options.copy(printing = printing)
+        require(pages.isNotEmpty() || (!printing && resolved.format == ExportFormat.PACKAGE && folder != null)) {
+            "当前范围没有页面"
+        }
+        val repository = pageContentRepository
         val session=if(resolved.format!=ExportFormat.PACKAGE || printing) exportSession(notebook.id,pages,repository) else null
         if(printing) {
             val provider=requireNotNull(session)
@@ -8635,8 +8517,11 @@ class MainActivity : Activity() {
                                 val exporter=NotebookPackageExporter(repository)
                                 when(resolved.scope) {
                                     ExportScope.PAGE -> exporter.writePage(output,notebook,pages.first())
-                                    ExportScope.SECTION -> exporter.writeSection(output,notebook,requireNotNull(section),null,emptyMap())
-                                    ExportScope.NOTEBOOK -> exporter.write(output,notebook,null,emptyMap())
+                                    ExportScope.SECTION -> {
+                                        val section = folder?.node
+                                        if (section == null) exporter.write(output, notebook, null, emptyMap())
+                                        else exporter.writeSection(output, notebook, section, null, emptyMap())
+                                    }
                                 }
                             }
                             ExportFormat.PNG_ZIP -> java.util.zip.ZipOutputStream(output).use { zip ->
@@ -8685,23 +8570,21 @@ class MainActivity : Activity() {
 
     private fun showExportDialog(printing: Boolean = false) {
         if(!saveBoundPageSession()) return
-        val notebook=workspace
-        val repository=pageContentRepository
-        val scopePages=ExportScope.entries.associateWith { exportPages(it).toList() }
-        val titles=ExportScope.entries.associateWith { exportTitle(it) }
-        val sessions=scopePages.mapValues { (_,pages) -> exportSession(notebook.id,pages,repository) }
+        val repository = pageContentRepository
+        val scopes = ExportScope.entries.associateWith(::exportSelection)
+        val sessions = scopes.mapValues { (_, selection) -> exportSession(selection.notebook.id, selection.pages, repository) }
         ExportOptionsDialog(this,printing,images={ options -> sessions.getValue(options.scope).images() },
             describe={ options ->
-                val pages=scopePages.getValue(options.scope)
-                require(pages.isNotEmpty()) { "请先选择要导出的${options.scope.label}" }
-                if(!printing && options.format==ExportFormat.PACKAGE)
-                    "${titles.getValue(options.scope)}\n${pages.size} 个笔记页面，包含可编辑内容和原始附件"
+                val (_, pages, title, folder) = scopes.getValue(options.scope)
+                val packageFormat = !printing && options.format == ExportFormat.PACKAGE
+                require(pages.isNotEmpty() || (packageFormat && folder != null)) { "请先选择要导出的${options.scope.label}" }
+                if (packageFormat) "$title\n${pages.size} 个笔记页面，包含可编辑内容和原始附件"
                 else {
                     val plan=sessions.getValue(options.scope).plan(options)
-                    "${titles.getValue(options.scope)}\n${pages.size} 个笔记页面 → 本次输出 ${plan.pages.size} 页"
+                    "$title\n${pages.size} 个笔记页面 → 本次输出 ${plan.pages.size} 页"
                 }
             },action={ options,preview ->
-                runCatching { startRichExport(options,printing || preview,notebook,scopePages.getValue(options.scope),titles.getValue(options.scope)) }
+                runCatching { startRichExport(options, printing || preview, scopes.getValue(options.scope)) }
                     .onFailure { reportBackgroundFailure("导出失败",it) }
             },summaryExecutor=ioExecutor,onDismiss={
                 sessions.values.forEach { it.cancel(); richExportSessions.remove(it) }
@@ -8710,45 +8593,21 @@ class MainActivity : Activity() {
                 .putString(KEY_LAST_PRINT_OPTIONS, PrintPreferences.save(options)).apply() }).show()
     }
 
-    private fun startExport(type: PendingExport) {
-        if(type==PendingExport.PDF) {
-            runCatching { if(saveBoundPageSession()) startRichExport(ExportOptions(),false) }
-                .onFailure { reportBackgroundFailure("导出失败",it) }
-            return
-        }
+    private fun startFolderExport(folder: LibraryFolder) {
+        if (!saveBoundPageSession()) return
         pendingRichExport = null
         pendingRichExportSession?.let { it.cancel(); richExportSessions.remove(it) }
-        pendingRichExportSession=null
-        if (type != PendingExport.SECTION_PACKAGE && workspace.selectedPageId.isEmpty()) {
-            Toast.makeText(this, "请先选择要导出的页面", Toast.LENGTH_SHORT).show()
-            return
-        }
-        pendingExport = type
-        val pageTitle = workspace.selectedPage()?.title ?: "页面"
-        val fileName =
-            when (type) {
-                PendingExport.PDF -> "${safeFileName(pageTitle)}.pdf"
-                PendingExport.PRIVATE_PACKAGE -> "${safeFileName(workspace.title)}.mjn"
-                PendingExport.SECTION_PACKAGE -> {
-                    val target = pendingSectionExport
-                    val notebook = notebookLibrary.notebooks.firstOrNull { it.id == target?.notebookId }
-                    val section = target?.sectionId?.let { notebook?.section(it) }
-                    "${safeFileName(section?.title ?: "文件夹")}.mjn"
-                }
-            }
+        pendingRichExportSession = null
+        pendingFolderExportId = folder.id
+        pendingExport = PendingExport.SECTION_PACKAGE
         startActivityForResult(
             Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                this.type = if (type == PendingExport.PDF) "application/pdf" else "application/zip"
-                putExtra(Intent.EXTRA_TITLE, fileName)
+                type = ExportFormat.PACKAGE.mime
+                putExtra(Intent.EXTRA_TITLE, "${safeFileName(folder.title)}.${ExportFormat.PACKAGE.extension}")
             },
             REQUEST_EXPORT,
         )
-    }
-
-    private fun startSectionExport(notebook: NotebookWorkspace, section: SectionNode) {
-        pendingSectionExport = SectionExportTarget(notebook.id, section.id)
-        startExport(PendingExport.SECTION_PACKAGE)
     }
 
     private fun exportToUri(uri: Uri, type: PendingExport) {
@@ -8761,35 +8620,24 @@ class MainActivity : Activity() {
             reportBackgroundFailure("导出失败", IllegalStateException("导出任务已失效，请重新导出"))
             return
         }
-        val sectionExportTarget = pendingSectionExport
-        val snapshot = captureExportLayers()
-        val layers = snapshot?.layers ?: linkedMapOf()
-        val pageId = workspace.selectedPageId
-        val notebook = workspace
+        val folder = pendingFolderExportId?.let(notebookLibrary::findFolder)
+        if (folder == null) {
+            reportBackgroundFailure("导出失败", IllegalStateException("文件夹已不存在"))
+            return
+        }
+        val currentPageId = workspace.selectedPageId.takeIf { id -> folder.allPages().any { it.id == id } }
+        val layers = if (currentPageId != null) captureExportLayers()?.layers.orEmpty() else emptyMap()
+        val repository = pageContentRepository
         Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
         ioExecutor.execute {
             runCatching {
                 contentResolver.openOutputStream(uri, "w").use { output ->
                     requireNotNull(output) { "无法写入目标文件" }
                     val pngLayers = layers.entries.associate { (name, bitmap) -> name to bitmapToPng(bitmap) }
-                    when (type) {
-                        PendingExport.PDF -> {
-                            error("PDF must use the vector export route")
-                        }
-                        PendingExport.PRIVATE_PACKAGE ->
-                            NotebookPackageExporter(pageContentRepository).write(output, notebook, pageId, pngLayers)
-                        PendingExport.SECTION_PACKAGE -> {
-                            val target = requireNotNull(sectionExportTarget) { "文件夹导出目标已丢失" }
-                            val targetNotebook = notebookLibrary.notebooks.first { it.id == target.notebookId }
-                            val section = requireNotNull(targetNotebook.section(target.sectionId)) { "文件夹已不存在" }
-                            val currentPageId =
-                                pageId.takeIf { id ->
-                                    notebook.id == targetNotebook.id && targetNotebook.pagesInSectionTree(section.id).any { it.id == id }
-                                }
-                            NotebookPackageExporter(pageContentRepository)
-                                .writeSection(output, targetNotebook, section, currentPageId, pngLayers.takeIf { currentPageId != null }.orEmpty())
-                        }
-                    }
+                    val exporter = NotebookPackageExporter(repository)
+                    val node = folder.node
+                    if (node == null) exporter.write(output, folder.notebook, currentPageId, pngLayers)
+                    else exporter.writeSection(output, folder.notebook, node, currentPageId, pngLayers)
                 }
             }.onSuccess { runOnUiThread { Toast.makeText(this, "导出完成", Toast.LENGTH_LONG).show() } }
                 .onFailure { reportBackgroundFailure("导出失败", it) }

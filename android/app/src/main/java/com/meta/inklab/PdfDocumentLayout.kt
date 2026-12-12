@@ -10,9 +10,11 @@ object PdfDocumentLayout {
     fun attach(library: NotebookLibrary, notebookId: String, sectionId: String, page: NotePage,
         publish: (NotebookLibrary) -> Unit): NotebookLibrary {
         val candidate = checkNotNull(NotebookLibrary.fromJson(library.toJsonString()))
-        val notebook = candidate.notebooks.firstOrNull { it.id == notebookId }
-        require(notebook != null && notebook.addPages(sectionId, listOf(page))) { "PDF 导入位置已不存在" }
-        candidate.selectNotebook(notebookId)
+        val folder = requireNotNull(candidate.findFolder(sectionId.ifEmpty { notebookId })) { "PDF 导入位置已不存在" }
+        folder.mutablePages().add(page)
+        folder.expanded = true
+        candidate.selectManagementFolder(folder.id)
+        check(candidate.openPage(page.id))
         publish(candidate)
         return candidate
     }

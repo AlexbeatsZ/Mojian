@@ -164,7 +164,7 @@ class MaterialChromeIntegrationTest {
                 scenario.onActivity { activity ->
                     call(activity, "endPageLoading")
                     val library = field(activity, "notebookLibrary") as NotebookLibrary
-                    library.activeNotebook().focusNotebook()
+                    library.selectManagementFolder(library.activeNotebookId)
                     call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), false)
                     call(activity, "renderWorkspace")
                     assertTrue((field(activity, "addPageButton") as View).performClick())

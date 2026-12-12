@@ -176,6 +176,12 @@ class NotebookWorkspace(
         return true
     }
 
+    internal fun clearOpenPage() {
+        focusedSectionId = null
+        selectedPageSectionId = ""
+        selectedPageId = ""
+    }
+
     fun pagePaneRows(): List<PagePaneRow> {
         val focusedId = focusedSectionId
         if (focusedId == null) {
@@ -633,7 +639,9 @@ class NotebookWorkspace(
                 else json.optString("focusedSectionId").takeIf { workspace.findSection(it) != null }
             workspace.selectedPageSectionId = json.optString("selectedPageSectionId")
             workspace.selectedPageId = json.optString("selectedPageId")
-            if (workspace.selectedPage() == null) workspace.selectFirstPageForMode()
+            if (workspace.selectedPage() == null && (!json.has("selectedPageId") || workspace.selectedPageId.isNotEmpty())) {
+                workspace.selectFirstPageForMode()
+            }
             return workspace
         }
 
@@ -674,15 +682,37 @@ class NotebookWorkspace(
 class NotebookLibrary(
     val notebooks: MutableList<NotebookWorkspace>,
 ) {
-    var activeNotebookId: String = notebooks.firstOrNull()?.id ?: error("Notebook library cannot be empty")
+    private val emptyWorkspace = NotebookWorkspace("", "", mutableListOf())
+    internal var selectedFolderId: String? = null
+    var activeNotebookId: String = notebooks.firstOrNull()?.id.orEmpty()
         private set
 
     fun activeNotebook(): NotebookWorkspace =
-        notebooks.firstOrNull { it.id == activeNotebookId } ?: error("Active notebook is missing")
+        notebooks.firstOrNull { it.id == activeNotebookId } ?: notebooks.firstOrNull() ?: emptyWorkspace
 
     fun captureLocation(): WorkspaceLocation = activeNotebook().captureLocation()
 
+    internal fun resolveLocation(location: WorkspaceLocation): WorkspaceLocation? {
+        if (location.pageId.isEmpty()) {
+            val notebookId = notebooks.firstOrNull { it.id == location.notebookId }?.id
+                ?: activeNotebook().id
+            return WorkspaceLocation(notebookId, null, "", "")
+        }
+        val source = findPage(location.pageId) ?: return null
+        val notebookId = source.folder.notebook.id
+        val folderId = source.folder.id
+        if (notebookId == location.notebookId && folderId == location.selectedPageSectionId) return location
+        return WorkspaceLocation(notebookId, folderId.takeUnless { it == notebookId }, folderId, location.pageId)
+    }
+
     fun restoreLocation(location: WorkspaceLocation): Boolean {
+        if (location.pageId.isNotEmpty()) {
+            val resolved = resolveLocation(location) ?: return false
+            val notebook = notebooks.first { it.id == resolved.notebookId }
+            if (!notebook.restoreLocation(resolved)) return false
+            return selectNotebook(notebook.id)
+        }
+        if (notebooks.isEmpty()) return location.notebookId.isEmpty()
         if (!selectNotebook(location.notebookId)) return false
         return activeNotebook().restoreLocation(location)
     }
@@ -691,6 +721,11 @@ class NotebookLibrary(
         if (notebooks.none { it.id == id }) return false
         activeNotebookId = id
         return true
+    }
+
+    internal fun clearOpenPage() {
+        activeNotebookId = activeNotebook().id
+        activeNotebook().clearOpenPage()
     }
 
     fun addNotebook(title: String = "新笔记本"): NotebookWorkspace {
@@ -738,6 +773,7 @@ class NotebookLibrary(
         JSONObject()
             .put("version", 1)
             .put("activeNotebookId", activeNotebookId)
+            .put("selectedFolderId", selectedFolderId ?: JSONObject.NULL)
             .put("notebooks", JSONArray().apply { notebooks.forEach { put(it.toJson()) } })
             .toString()
 
@@ -747,9 +783,9 @@ class NotebookLibrary(
                 val root = JSONObject(value)
                 val source = root.getJSONArray("notebooks")
                 val notebooks = MutableList(source.length()) { index -> NotebookWorkspace.fromJson(source.getJSONObject(index)) }
-                require(notebooks.isNotEmpty())
                 NotebookLibrary(notebooks).also { library ->
                     root.optString("activeNotebookId").takeIf(String::isNotEmpty)?.let(library::selectNotebook)
+                    if (!root.isNull("selectedFolderId")) library.selectedFolderId = root.getString("selectedFolderId")
                 }
             }.getOrNull()
 

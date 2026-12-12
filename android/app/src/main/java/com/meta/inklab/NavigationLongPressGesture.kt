@@ -15,7 +15,7 @@ object NavigationMenuCatalog {
             "移动或复制…",
             "与其他文件夹合并…",
             "复制指向文件夹的链接",
-            "新建文件夹",
+            "新建子文件夹",
         )
 
     val pageItems =

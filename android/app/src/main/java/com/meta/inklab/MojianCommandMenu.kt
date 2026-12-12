@@ -91,8 +91,13 @@ class MojianCommandMenu private constructor(
     }
 
     private fun createPopup(menuItems: List<Item>, isRoot: Boolean): PopupWindow {
-        val content = buildContent(menuItems)
-        return PopupWindow(content, width, menuHeight(menuItems), true).apply {
+        val rows = buildContent(menuItems)
+        val height = menuHeight(menuItems)
+        val available = (context.resources.displayMetrics.heightPixels - dp(64)).coerceAtLeast(dp(80))
+        val content = if (height <= available) rows else android.widget.ScrollView(context).apply {
+            addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        return PopupWindow(content, width, height.coerceAtMost(available), true).apply {
             isOutsideTouchable = true
             elevation = dp(12).toFloat()
             setBackgroundDrawable(rounded(MENU_BACKGROUND, dp(16).toFloat(), MENU_BORDER))

@@ -2,7 +2,7 @@ package com.meta.inklab
 
 import kotlin.math.ceil
 
-enum class ExportScope(val label: String) { PAGE("页面"), SECTION("分区"), NOTEBOOK("笔记本") }
+enum class ExportScope(val label: String) { PAGE("当前页"), SECTION("当前文件夹") }
 enum class ExportFormat(val label: String, val extension: String, val mime: String) {
     PDF("PDF (*.pdf) · 矢量笔迹", "pdf", "application/pdf"),
     PACKAGE("墨笺可编辑包 (*.mjn)", "mjn", "application/zip"),

@@ -232,7 +232,7 @@ sealed class InsertObject(
 }
 
 data class PageInsertDocument(
-    val notebookId: String,
+    var notebookId: String,
     val pageId: String,
     val objects: MutableList<InsertObject> = mutableListOf(),
     var strokes: JSONArray = JSONArray(),

@@ -56,6 +56,11 @@ internal class FolderMutationJournal(private val root: File) {
         }
     }
 
+    fun install(from: File, to: File) {
+        createDirectory(to.parentFile!!)
+        move(from, to)
+    }
+
     fun createFolder(path: File) {
         val prepared = slot()
         Files.createDirectory(prepared.toPath())
@@ -228,7 +233,8 @@ internal class FolderMutationJournal(private val root: File) {
             val path = resolve(root, relative)
             val parts = relative.split('/')
             val allowed = when (parts.first()) {
-                FolderNames.HIDDEN_ROOT -> parts.getOrNull(1) in setOf("assets", "pending", "previous", "structure-recovery") ||
+                FolderNames.HIDDEN_ROOT -> parts.getOrNull(1) in setOf("assets", "pending", "previous", "structure-recovery", "pending-copy-assets") ||
+                    (parts.size == 2 && parts[1] in setOf("empty-library", "empty-library.previous")) ||
                     (parts.size > 3 && parts[1] == "structure-transaction" && parts[2] == "pending" && parts[3].startsWith("item-"))
                 else -> !parts.first().startsWith('.') && !NativeSyncFiles.isLegacy(relative)
             }

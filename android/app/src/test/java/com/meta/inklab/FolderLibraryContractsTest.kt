@@ -256,6 +256,93 @@ class FolderLibraryContractsTest {
         assertTrue(repo.writeAsset(book.id, page.id, "ready.dat") { it.write(1) }.isFile)
     }
 
+    @Test fun movingAndCopyingAcrossTopFoldersPreservesPageAndDescriptorData() = withRoot { root ->
+        val source = File(root, "Top/Page.mojian")
+        val sourcePdf = JSONObject().put("sourceOwnerPageId", "page").put("sourceAssetName", "sample.pdf")
+            .put("pdfFuture", "unknown")
+        val appearance = JSONObject().put("appearanceFuture", "unknown")
+        val meta = JSONObject().put("appearance", appearance).put("pdfPage", sourcePdf).put("headFuture", 4)
+        val content = JSONObject().put("documentFuture", "unknown")
+        val folder = FolderLibrary(root)
+        folder.atomicWrite(source) { it.write(PageFileFormat.compose("page", "a0", meta, content).toString()) }
+        File(root, "Top/.mojian-folder.json").writeText("""{"version":3,"id":"top","sortKey":"a0","descriptorFuture":"unknown"}""")
+        File(root, "Top/Child").mkdir()
+        File(root, "Other").mkdir()
+        File(folder.assetDirectory("page"), "sample.pdf").apply { parentFile!!.mkdirs(); writeText("source bytes") }
+        val repository = PageContentRepository(root)
+        val library = repository.loadLibrary()
+        val other = library.folders().single { it.label == "Other" }
+        val child = library.folders().single { it.label == "Top / Child" }
+
+        assertFalse(library.moveFolder("top", child.id))
+        assertTrue(library.openPage("page"))
+        val location = library.captureLocation()
+        assertTrue(library.moveFolder("top", other.id))
+        assertTrue(library.restoreLocation(location))
+        assertEquals(other.id, library.captureLocation().notebookId)
+        assertTrue(repository.saveLibrary(library))
+        val moved = File(root, "Other/Top/Page.mojian")
+        assertTrue(moved.isFile)
+        assertEquals("unknown", JSONObject(File(moved.parentFile, FolderNames.DESCRIPTOR).readText()).getString("descriptorFuture"))
+        assertEquals(4, PageFileFormat.readHead(moved).page!!.getInt("headFuture"))
+        assertEquals("unknown", PageFileFormat.readHead(moved).page!!.getJSONObject("appearance").getString("appearanceFuture"))
+        assertEquals("unknown", PageFileFormat.readHead(moved).page!!.getJSONObject("pdfPage").getString("pdfFuture"))
+        assertEquals("unknown", JSONObject(moved.readText()).getJSONObject("content").getString("documentFuture"))
+
+        val copy = library.copyFolder("top", null)!!
+        val copiedPageId = copy.pages.single().second.id
+        val staged = File(root, ".mojian/pending-copy-assets/$copiedPageId")
+        repository.copyPageData(other.id, "page", copy.id, copiedPageId, stagedAssets = staged)
+        assertTrue(repository.saveLibrary(library, copy.metadataSources, mapOf(copiedPageId to staged)))
+        val copiedPage = File(root, "Top/Page.mojian")
+        assertEquals(copy.id, repository.loadLibrary().findPage(copiedPageId)?.folder?.notebook?.id)
+        assertNotEquals("page", PageFileFormat.readHead(copiedPage).id)
+        assertEquals(copiedPageId, PageFileFormat.readHead(copiedPage).page!!.getJSONObject("pdfPage").getString("sourceOwnerPageId"))
+        assertEquals("source bytes", File(folder.assetDirectory(copiedPageId), "sample.pdf").readText())
+        assertEquals("source bytes", File(folder.assetDirectory("page"), "sample.pdf").readText())
+        assertEquals("unknown", JSONObject(copiedPage.readText()).getJSONObject("content").getString("documentFuture"))
+        assertEquals("unknown", JSONObject(File(root, "Top/.mojian-folder.json").readText()).getString("descriptorFuture"))
+
+        assertTrue(library.moveFolder(child.id, null))
+        assertTrue(library.mergeFolder("top", other.id))
+        assertTrue(repository.saveLibrary(library))
+        assertTrue(File(root, "Child/.mojian-folder.json").isFile)
+        assertEquals("page", PageFileFormat.readHead(File(root, "Other/Page.mojian")).id)
+    }
+
+    @Test fun anInterruptedDeletionOrRecreationRollsBackTheEmptyMarker() = withRoot { root ->
+        val top = File(root, "Only Folder").apply { mkdir() }
+        val folder = FolderLibrary(root)
+        val initial = folder.read()
+        val journal = FolderMutationJournal(root)
+        assertThrows(IOException::class.java) {
+            journal.run {
+                journal.stage(top)
+                EmptyFolderLibrary.recordDeletion(root, journal)
+                throw IOException("interrupted delete")
+            }
+        }
+        assertTrue(top.isDirectory)
+        assertFalse(EmptyFolderLibrary.wasDeletedLocally(root))
+
+        folder.apply(JSONObject().put("notebooks", JSONArray()))
+        assertTrue(EmptyFolderLibrary.wasDeletedLocally(root))
+        assertTrue(PageContentRepository(root).loadLibrary().notebooks.isEmpty())
+        assertThrows(IOException::class.java) {
+            journal.run {
+                journal.createFolder(top)
+                EmptyFolderLibrary.clear(root, journal)
+                throw IOException("interrupted recreation")
+            }
+        }
+        assertFalse(top.exists())
+        assertTrue(EmptyFolderLibrary.wasDeletedLocally(root))
+
+        folder.apply(initial)
+        assertTrue(top.isDirectory)
+        assertFalse(EmptyFolderLibrary.wasDeletedLocally(root))
+    }
+
     private fun withRoot(test: (File) -> Unit) {
         val parent = File(System.getProperty("java.io.tmpdir"), ".agents").apply { mkdirs() }
         val root = Files.createTempDirectory(parent.toPath(), "mojian-contracts").toFile()

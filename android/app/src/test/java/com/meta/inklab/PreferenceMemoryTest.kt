@@ -43,7 +43,7 @@ class PreferenceMemoryTest {
     }
 
     @Test fun printingRestoresAllReusableChoicesWithoutExportOrImageState() {
-        val options = ExportOptions(scope=ExportScope.NOTEBOOK, format=ExportFormat.PNG_ZIP,
+        val options = ExportOptions(scope=ExportScope.SECTION, format=ExportFormat.PNG_ZIP,
             paper=ExportPaper.A3, landscape=true, marginMm=12f, trimTrailingBlank=false,
             pageRange="2-3", printing=true, invertedImageIds=setOf("old-image"), hideBackgroundFormat=true)
         val restored = PrintPreferences.restore(PrintPreferences.save(options))
@@ -59,7 +59,7 @@ class PreferenceMemoryTest {
         val legacy = """{"scope":"NOTEBOOK","paper":"A3","landscape":true,"pageRange":"2-3","hideBackgroundFormat":false}"""
         val migrated = PrintPreferences.restore(legacy)
         assertTrue(migrated.hideBackgroundFormat)
-        assertEquals(ExportScope.NOTEBOOK, migrated.scope)
+        assertEquals(ExportScope.SECTION, migrated.scope)
         assertEquals(ExportPaper.A3, migrated.paper)
         assertTrue(migrated.landscape)
         assertEquals("2-3", migrated.pageRange)

@@ -1,6 +1,6 @@
 package com.meta.inklab
 
-/** Stable page IDs identify pages within a notebook; a section ID identifies a folder or hints at a page location. */
+/** Stable page and folder IDs identify targets throughout the library. */
 internal data class MojianLink(val notebookId: String, val sectionId: String, val pageId: String? = null) {
     fun encode(): String {
         val folder = "mojian://open/notebook/$notebookId/section/$sectionId"
@@ -19,12 +19,8 @@ internal data class MojianLink(val notebookId: String, val sectionId: String, va
 }
 
 internal fun NotebookLibrary.selectLink(link: MojianLink): Boolean {
-    val notebook = notebooks.firstOrNull { it.id == link.notebookId } ?: return false
-    val sectionId = if (link.pageId == null) link.sectionId
-        else notebook.pageLocation(link.pageId, link.sectionId)?.first?.id ?: return false
-    if (sectionId == notebook.id) notebook.focusNotebook()
-    else if (!notebook.selectSection(sectionId)) return false
-    if (link.pageId != null && !notebook.selectPage(sectionId, link.pageId)) return false
-    selectNotebook(notebook.id)
-    return true
+    val pageId = link.pageId ?: return selectManagementFolder(link.sectionId)
+    val target = findPage(pageId) ?: return false
+    selectedFolderId = target.folder.id
+    return openPage(pageId)
 }

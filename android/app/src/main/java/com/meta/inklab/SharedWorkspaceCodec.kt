@@ -26,45 +26,86 @@ object SharedWorkspaceCodec {
             visitPages(notebook) { page ->
                 val appearance = page.getJSONObject("appearance")
                 page.put("viewSettings", decodeAppearance(appearance).toJson())
-                if (page.optBoolean("isPdfPage")) {
-                    page.put("pdfPage", JSONObject().put("sourceOwnerPageId", page.getString("id"))
-                        .put("sourceAssetName", page.optString("pdfSourceAssetName"))
-                        .put("renderedAssetName", "").put("sourceDocumentName", page.optString("pdfSourceDocumentName"))
-                        .put("pageNumber", page.optInt("pdfPageNumber", 1)).put("pageCount", page.optInt("pdfPageCount", 1))
-                        .put("widthPoints", page.optDouble("pdfWidthPoints", 595.0)).put("heightPoints", page.optDouble("pdfHeightPoints", 842.0)))
+                val explicitPdf = page.optJSONObject("pdfPage")
+                if (page.optBoolean("isPdfPage") || explicitPdf != null) {
+                    val pdf = explicitPdf ?: JSONObject()
+                    page.put("pdfPage", JSONObject().put("sourceOwnerPageId", pdf.optString("sourceOwnerPageId", page.getString("id")))
+                        .put("sourceAssetName", pdf.optString("sourceAssetName", page.optString("pdfSourceAssetName")))
+                        .put("renderedAssetName", pdf.optString("renderedAssetName"))
+                        .put("sourceDocumentName", pdf.optString("sourceDocumentName", page.optString("pdfSourceDocumentName")))
+                        .put("pageNumber", pdf.optInt("pageNumber", page.optInt("pdfPageNumber", 1)))
+                        .put("pageCount", pdf.optInt("pageCount", page.optInt("pdfPageCount", 1)))
+                        .put("widthPoints", pdf.optDouble("widthPoints", page.optDouble("pdfWidthPoints", 595.0)))
+                        .put("heightPoints", pdf.optDouble("heightPoints", page.optDouble("pdfHeightPoints", 842.0))))
                 }
             }
         }
         return requireNotNull(NotebookLibrary.fromJson(android.toString())) { "Invalid workspace library" }
     }
 
-    fun encodeLibrary(library: NotebookLibrary, original: JSONObject): JSONObject {
+    fun encodeLibrary(library: NotebookLibrary, original: JSONObject, metadataSources: Map<String, String> = emptyMap()): JSONObject {
         val android = JSONObject(library.toJsonString())
-        val result = copy(original).put("version", original.optInt("version",2))
-        fun sections(current: JSONArray?, old: JSONArray?): JSONArray = array(items(current).map { node ->
-            val previous = matched(old, node.getString("id")) ?: JSONObject()
-            copy(previous).put("id", node.getString("id")).put("title", node.getString("title"))
-                .put("expanded", previous.optBoolean("expanded", true))
-                .put("children", sections(node.optJSONArray("children"), previous.optJSONArray("children")))
-                .put("pages", array(items(node.optJSONArray("pages")).map { page ->
-                    val prior = matched(previous.optJSONArray("pages"), page.getString("id")) ?: JSONObject()
-                    copy(prior).put("id", page.getString("id")).put("title", page.getString("title"))
-                        .put("createdAt", prior.optString("createdAt", java.time.Instant.now().toString()))
-                        .put("updatedAt", prior.optString("updatedAt", java.time.Instant.now().toString()))
-                        .put("appearance", encodeAppearance(PageViewSettings.fromJson(page.getJSONObject("viewSettings")), prior.optJSONObject("appearance")))
-                        .apply {
-                            page.optJSONObject("pdfPage")?.let { pdf ->
-                                put("isPdfPage", true); put("pdfPageNumber", pdf.getInt("pageNumber")); put("pdfPageCount", pdf.getInt("pageCount"))
-                                put("pdfWidthPoints", pdf.getDouble("widthPoints")); put("pdfHeightPoints", pdf.getDouble("heightPoints"))
-                                put("pdfSourceAssetName", pdf.getString("sourceAssetName")); put("pdfSourceDocumentName", pdf.getString("sourceDocumentName"))
-                            }
-                        }
-                }))
+        val result = copy(original).put("version", original.optInt("version", 2))
+        val foldersById = mutableMapOf<String, JSONObject>()
+        val pagesById = mutableMapOf<String, JSONObject>()
+        fun indexSections(nodes: JSONArray?, notebookId: String) {
+            items(nodes).forEach { section ->
+                val id = section.getString("id")
+                if (id != notebookId) foldersById[id] = section
+                items(section.optJSONArray("pages")).forEach { page -> pagesById[page.getString("id")] = page }
+                indexSections(section.optJSONArray("children"), notebookId)
+            }
+        }
+        items(original.optJSONArray("notebooks")).forEach { notebook ->
+            val id = notebook.getString("id")
+            foldersById[id] = notebook
+            indexSections(notebook.optJSONArray("sections"), id)
+        }
+
+        fun encodePage(page: JSONObject): JSONObject {
+            val id = page.getString("id")
+            val prior = pagesById[metadataSources[id] ?: id] ?: JSONObject()
+            val encoded = copy(prior).put("id", id).put("title", page.getString("title"))
+                .put("createdAt", prior.optString("createdAt", java.time.Instant.now().toString()))
+                .put("updatedAt", prior.optString("updatedAt", java.time.Instant.now().toString()))
+                .put("appearance", encodeAppearance(PageViewSettings.fromJson(page.getJSONObject("viewSettings")), prior.optJSONObject("appearance")))
+            val pdf = page.optJSONObject("pdfPage") ?: return encoded
+            if (prior.has("isPdfPage") || !prior.has("pdfPage")) {
+                encoded.put("isPdfPage", true).put("pdfPageNumber", pdf.getInt("pageNumber"))
+                    .put("pdfPageCount", pdf.getInt("pageCount")).put("pdfWidthPoints", pdf.getDouble("widthPoints"))
+                    .put("pdfHeightPoints", pdf.getDouble("heightPoints"))
+                    .put("pdfSourceAssetName", pdf.getString("sourceAssetName"))
+                    .put("pdfSourceDocumentName", pdf.getString("sourceDocumentName"))
+            }
+            val originalPdf = prior.optJSONObject("pdfPage")
+            val owner = pdf.getString("sourceOwnerPageId")
+            if (originalPdf != null || owner != id) {
+                val updatedPdf = originalPdf?.let(::copy) ?: copy(pdf)
+                if (owner != originalPdf?.optString("sourceOwnerPageId", id)) updatedPdf.put("sourceOwnerPageId", owner)
+                encoded.put("pdfPage", updatedPdf)
+            }
+            return encoded
+        }
+
+        fun sections(current: JSONArray?, notebookId: String): JSONArray = array(items(current).map { node ->
+            val id = node.getString("id")
+            val previous = if (id == notebookId) {
+                matched(foldersById[metadataSources[id] ?: id]?.optJSONArray("sections"), metadataSources[id] ?: id)
+            } else foldersById[metadataSources[id] ?: id]
+            val encoded = previous?.let(::copy) ?: JSONObject()
+            encoded.remove("sections")
+            encoded.put("id", id).put("title", node.getString("title"))
+                .put("expanded", previous?.optBoolean("expanded", true) ?: true)
+                .put("children", sections(node.optJSONArray("children"), notebookId))
+                .put("pages", array(items(node.optJSONArray("pages")).map(::encodePage)))
         })
         result.put("notebooks", array(items(android.getJSONArray("notebooks")).map { notebook ->
-            val old = matched(original.optJSONArray("notebooks"), notebook.getString("id")) ?: JSONObject()
-            copy(old).put("id", notebook.getString("id")).put("title", notebook.getString("title"))
-                .put("sections", sections(notebook.optJSONArray("sections"), old.optJSONArray("sections")))
+            val id = notebook.getString("id")
+            val encoded = foldersById[metadataSources[id] ?: id]?.let(::copy) ?: JSONObject()
+            encoded.remove("children")
+            encoded.remove("pages")
+            encoded.put("id", id).put("title", notebook.getString("title"))
+                .put("sections", sections(notebook.optJSONArray("sections"), id))
         }))
         if (!result.has("activeNotebookId")) result.put("activeNotebookId", library.activeNotebookId)
         return result
