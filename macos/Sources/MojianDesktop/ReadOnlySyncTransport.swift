@@ -68,6 +68,12 @@ struct ReadOnlySyncManifest: Codable, Equatable, Sendable {
     var workspaceId: String
     var revision: Int64
     var files: [String: ReadOnlySyncEntry]
+    /// A top-level tombstone has no type on the wire. Retired v2 file paths are not folder history.
+    var representsEmptyLibrary: Bool {
+        files.contains {
+            !$0.key.hasPrefix(".") && !$0.key.contains("/") && !ReadOnlySyncFiles.legacyPath($0.key) && $0.value.identity == nil
+        } && !files.contains { !$0.key.hasPrefix(".") && $0.value.identity != nil }
+    }
     /// `checkpoint`: a manifest this device stored earlier; it may predate the folder library, so it need not hold folders.
     func validate(expectedWorkspace: String, previous: Self?, checkpoint: Bool = false) throws {
         guard workspaceId == expectedWorkspace, previous == nil || previous?.workspaceId == workspaceId else {
@@ -97,9 +103,11 @@ struct ReadOnlySyncManifest: Codable, Equatable, Sendable {
                 throw MojianError.invalid("同步清单在同一版本发生变化")
             }
         }
-        // A manifest without any notebook folder would empty the library.
-        guard checkpoint || files.contains(where: { $0.value.directory == true && !$0.key.contains("/") && !$0.key.hasPrefix(".") }) else {
-            throw MojianError.invalid("同步清单缺少笔记本文件夹")
+        let hasTopFolder = files.contains { $0.value.directory == true && !$0.key.contains("/") && !$0.key.hasPrefix(".") }
+        let historicalV2 = checkpoint && files["library.json"]?.hash != nil
+        let confirmedEmpty = (checkpoint || previous != nil) && representsEmptyLibrary
+        guard hasTopFolder || historicalV2 || confirmedEmpty else {
+            throw MojianError.invalid("同步清单缺少文件夹或有效的空库记录")
         }
     }
 }

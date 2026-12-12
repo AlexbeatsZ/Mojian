@@ -15,7 +15,7 @@ enum RibbonTab: Int, CaseIterable {
 @MainActor final class MacWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarDelegate, NSPopoverDelegate {
     let session: DesktopSession
     let canvas: NoteCanvas
-    let sectionList = PaneList(background: Palette.sectionPane, label: "笔记本与分区")
+    let sectionList = PaneList(background: Palette.sectionPane, label: "文件夹")
     let pageList = PaneList(background: Palette.pagePane, label: "页面")
     let ribbon = FillView(Palette.toolbar)
     let ribbonStack = NSStackView()
@@ -88,7 +88,7 @@ enum RibbonTab: Int, CaseIterable {
 
         rail.right = true
         railButtons = [
-            RibbonButton(icon: "navigation", tip: "折叠或展开分区栏", size: NSSize(width: 30, height: 32), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
+            RibbonButton(icon: "navigation", tip: "折叠或展开文件夹栏", size: NSSize(width: 30, height: 32), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
             RibbonButton(icon: "panel_left", tip: "折叠或展开页面栏", size: NSSize(width: 30, height: 32), iconSize: 20) { [weak self] _ in self?.togglePages(nil) }
         ]
         let railStack = NSStackView(views: railButtons); railStack.orientation = .vertical; railStack.spacing = 4
@@ -97,12 +97,13 @@ enum RibbonTab: Int, CaseIterable {
         sectionPane.right = true; pagePane.right = true
         let addSection = RibbonButton(icon: "add", tip: "新建笔记本或分区", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] b in self?.showAddMenu(b) }
         let addPage = RibbonButton(icon: "add", tip: "新建页面", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] _ in self?.newPage(nil) }
+        addSection.isHidden = session.store.readOnly; addPage.isHidden = session.store.readOnly
         keyed["addSection"] = addSection; keyed["addPage"] = addPage
         for (pane, add, header, list) in [(sectionPane, addSection, 44.0, sectionList), (pagePane, addPage, 48.0, pageList)] {
             pane.addSubview(add); pane.addSubview(list.scroll)
             NSLayoutConstraint.activate([
                 add.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -7), add.centerYAnchor.constraint(equalTo: pane.topAnchor, constant: header / 2),
-                list.scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: header), list.scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+                list.scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: session.store.readOnly ? 0 : header), list.scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
                 list.scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -1), list.scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor)
             ])
         }
@@ -115,7 +116,7 @@ enum RibbonTab: Int, CaseIterable {
         for b in [search, enterFullButton!, exitFullButton!] { b.resting = Palette.canvasAction }
         let actions = NSStackView(views: [search, enterFullButton, exitFullButton]); actions.spacing = 4; actions.translatesAutoresizingMaskIntoConstraints = false
         floatingButtons = [
-            RibbonButton(icon: "navigation", tip: "折叠或展开分区栏", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
+            RibbonButton(icon: "navigation", tip: "折叠或展开文件夹栏", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
             RibbonButton(icon: "panel_left", tip: "折叠或展开页面栏", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] _ in self?.togglePages(nil) }
         ]
         for b in floatingButtons { b.resting = Palette.canvasAction }
@@ -175,13 +176,16 @@ enum RibbonTab: Int, CaseIterable {
             switch navRows[row] {
             case .notebook(let n, let index):
                 let active = n === session.notebook
-                view.model = .init(kind: .notebook, title: n.title, accent: Palette.sections[index % 4], expanded: !session.isCollapsed(n.id),
-                                   hasChildren: !n.sections.isEmpty, selected: active && notebookFocused, active: active)
+                let browsed = session.browsedFolder
+                let selected = browsed.map { $0.owner === n && $0.folder == nil } ?? (active && notebookFocused)
+                view.model = .init(kind: session.store.readOnly ? .section : .notebook, title: n.title, accent: Palette.sections[index % 4], expanded: !session.isCollapsed(n.id),
+                                   hasChildren: n.sections.contains { $0.id != n.id }, selected: selected, active: active)
                 view.onClick = { [weak self] chevron, _ in chevron ? self?.toggle(n.id) : self?.selectNotebook(n) }
                 view.onMenu = { [weak self] in self?.contextMenu(.notebook(n)) }
             case .section(let n, let s, let depth):
+                let focusedFolder = session.store.readOnly ? session.browsedFolder?.folder : root
                 view.model = .init(kind: .section, title: s.title, depth: depth, accent: Palette.sections[(depth + 1) % 4], expanded: !session.isCollapsed(s.id),
-                                   hasChildren: !s.children.isEmpty, selected: !notebookFocused && s === root)
+                                   hasChildren: !s.children.isEmpty, selected: s === focusedFolder && (session.store.readOnly || !notebookFocused))
                 view.onClick = { [weak self] chevron, _ in chevron ? self?.toggle(s.id) : self?.selectSection(n, s) }
                 view.onMenu = { [weak self] in self?.contextMenu(.section(n, s)) }
             }
@@ -201,7 +205,9 @@ enum RibbonTab: Int, CaseIterable {
                 view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: p.paneSubtitle, depth: depth, selected: p === session.page, pdf: p.isPDF)
                 view.onClick = { [weak self] _, double in
                     guard let self else { return }
-                    if double { renamePage(nil) } else if p !== session.page { navigate(n, s, p, root: root, focusNotebook: false) }
+                    if double && !session.store.readOnly { renamePage(nil) } else if p !== session.page {
+                        navigate(n, s, p, root: root, focusNotebook: false, keepBrowsedFolder: true)
+                    }
                 }
                 view.onMenu = { [weak self] in self?.contextMenu(.page(n, s, p)) }
             }
@@ -216,22 +222,28 @@ enum RibbonTab: Int, CaseIterable {
                 navRows.append(.section(n, s, depth: depth))
                 if !session.isCollapsed(s.id) { for child in s.children { add(child, depth + 1) } }
             }
-            for s in n.sections where s.id != n.id { add(s, 0) }
+            for s in n.sections where s.id != n.id { add(s, session.store.readOnly ? 1 : 0) }
         }
         pageRows = []
-        guard let n = session.notebook, let r = root else { return }
-        if session.settings.recursivePages {
-            func add(_ s: Section, _ depth: Int) {
-                // Header depth matches the black pane, so its color bar is the same section color.
-                if depth > 0 { pageRows.append(.header(s, depth: depth)) }
-                for p in s.pages { pageRows.append(.page(n, s, p, depth: depth)) }
-                for child in s.children { add(child, depth + 1) }
+        let focus = session.store.readOnly ? session.browsedFolder : session.notebook.map { ($0, root) }
+        guard let (n, folder) = focus else { return }
+        func add(_ section: Section, depth: Int) {
+            // Header depth matches the black pane, so its color bar is the same section color.
+            if depth > 0 { pageRows.append(.header(section, depth: depth)) }
+            for p in section.pages { pageRows.append(.page(n, section, p, depth: depth)) }
+            if session.settings.recursivePages { for child in section.children { add(child, depth: depth + 1) } }
+        }
+        if let folder { add(folder, depth: 0) }
+        else if session.store.readOnly {
+            if let direct = n.sections.first(where: { $0.id == n.id }) { add(direct, depth: 0) }
+            if session.settings.recursivePages {
+                for child in n.sections where child.id != n.id { add(child, depth: 1) }
             }
-            add(r, 0)
-        } else { pageRows = r.pages.map { .page(n, r, $0, depth: 0) } }
+        }
     }
     private func toggle(_ id: String) { session.toggleCollapsed(id); refresh() }
     private func selectNotebook(_ n: Notebook) {
+        if session.store.readOnly { if session.browseFolder(n.id) { refresh() }; return }
         if let direct = n.sections.first(where: { $0.id == n.id }) {
             navigate(n, direct, direct.pages.first, root: direct, focusNotebook: true); return
         }
@@ -240,15 +252,20 @@ enum RibbonTab: Int, CaseIterable {
         navigate(n, s, s?.pages.first, root: s, focusNotebook: true)
     }
     private func selectSection(_ n: Notebook, _ s: Section) {
+        if session.store.readOnly { if session.browseFolder(s.id) { refresh() }; return }
         if s === root && n === session.notebook && !notebookFocused { return }
         let candidates = session.settings.recursivePages ? s.all : [s]
         let owner = candidates.first { !$0.pages.isEmpty } ?? s
         navigate(n, owner, owner.pages.first, root: s, focusNotebook: false)
     }
-    func navigate(_ n: Notebook, _ s: Section?, _ p: Page?, root target: Section?, focusNotebook: Bool) {
+    func navigate(_ n: Notebook, _ s: Section?, _ p: Page?, root target: Section?, focusNotebook: Bool,
+                  keepBrowsedFolder: Bool = false) {
         do {
             try session.select(n, s, p)
             root = target ?? s; notebookFocused = focusNotebook
+            if session.store.readOnly && !keepBrowsedFolder {
+                session.browseFolder(focusNotebook ? n.id : (root?.id ?? n.id))
+            }
             canvas.rebind(resetViewport: true); refresh(reloadTree: true)
         } catch { showError(error); refresh() }
     }
@@ -293,29 +310,37 @@ enum RibbonTab: Int, CaseIterable {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; item.representedObject = node; item.isEnabled = enabled; return item
     }
     /// Native context menus carry only operations that really exist on macOS.
-    private func contextMenu(_ node: NavNode) -> NSMenu {
+    private func contextMenu(_ node: NavNode) -> NSMenu? {
         let menu = NSMenu(); menu.autoenablesItems = false
         let writable = !session.store.readOnly
-        menu.addItem(item("重命名…", #selector(renameNode(_:)), node, enabled: writable))
+        if writable { menu.addItem(item("重命名…", #selector(renameNode(_:)), node)) }
         switch node {
         case .notebook:
-            menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node, enabled: writable))
-            menu.addItem(.separator()); menu.addItem(item("导出笔记本 (.mjn)…", #selector(exportNotebook(_:)), node))
+            if writable {
+                menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node))
+                menu.addItem(.separator())
+            }
+            let label = writable ? "导出笔记本 (.mjn)…" : "导出文件夹 (.mjn)…"
+            menu.addItem(item(label, #selector(exportNotebook(_:)), node))
         case .section:
-            menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node, enabled: writable))
+            if writable { menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node)) }
+            else { menu.addItem(item("导出文件夹 (.mjn)…", #selector(exportNotebook(_:)), node)) }
         case .page:
-            menu.addItem(.separator())
+            if writable { menu.addItem(.separator()) }
             menu.addItem(item("导出 PDF…", #selector(exportPDF(_:)), node)); menu.addItem(item("打印…", #selector(printPage(_:)), node))
         }
-        menu.addItem(.separator()); menu.addItem(item("删除…", #selector(deleteNode(_:)), node, enabled: writable))
-        return menu
+        if writable {
+            menu.addItem(.separator()); menu.addItem(item("删除…", #selector(deleteNode(_:)), node))
+        }
+        return menu.items.isEmpty ? nil : menu
     }
     /// Opens the page a menu item refers to before page-scoped output commands.
     private func focus(_ sender: Any?) -> Bool {
         guard let node = (sender as? NSMenuItem)?.representedObject as? NavNode else { return true }
         switch node {
-        case .page(let n, let s, let p) where p !== session.page: navigate(n, s, p, root: root, focusNotebook: false); return session.page === p
-        case .notebook(let n) where n !== session.notebook: selectNotebook(n); return session.notebook === n
+        case .page(let n, let s, let p) where p !== session.page:
+            navigate(n, s, p, root: root, focusNotebook: false, keepBrowsedFolder: true)
+            return session.page === p
         default: return true
         }
     }
@@ -511,10 +536,17 @@ enum RibbonTab: Int, CaseIterable {
         if panel.runModal() == .OK, let url = panel.url { run { try session.importNotebook(url); root = session.section; notebookFocused = false } }
     }
     @objc func exportNotebook(_ sender: Any?) {
-        guard focus(sender) else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "mjn") ?? .zip]; panel.nameFieldStringValue = (session.notebook?.title ?? "笔记本") + ".mjn"
+        let node = (sender as? NSMenuItem)?.representedObject as? NavNode
+        let folderID: String?
+        switch node {
+        case .notebook(let owner): folderID = owner.id
+        case .section(_, let folder): folderID = folder.id
+        default: folderID = nil
+        }
+        guard let target = session.folderArchiveTarget(folderID) else { return }
+        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "mjn") ?? .zip]; panel.nameFieldStringValue = (target.folder?.title ?? target.owner.title) + ".mjn"
         if panel.runModal() == .OK, let url = panel.url {
-            do { let n = try session.exchangeNotebook(); let store = try WorkspaceStore(root: session.store.root); try NotebookArchive.export(n, store: store, to: url) } catch { showError(error) }
+            do { try session.exportFolder(target, to: url) } catch { showError(error) }
         }
     }
     @objc func exportPDF(_ sender: Any?) {
@@ -614,6 +646,7 @@ enum RibbonTab: Int, CaseIterable {
                                  #selector(cut(_:)), #selector(delete(_:)), #selector(clearPage(_:)), #selector(toggleTitle(_:)), #selector(deleteCurrentPage(_:))]
         if edits.contains(where: { $0 == action }) { return session.canEdit }
         if action == #selector(newNotebook(_:)) || action == #selector(newSection(_:)) || action == #selector(importNotebook(_:)) { return writable }
+        if action == #selector(exportNotebook(_:)) { return session.folderArchiveTarget() != nil || menuItem.representedObject != nil }
         if action == #selector(exportPDF(_:)) || action == #selector(printPage(_:)) { return session.page != nil || menuItem.representedObject != nil }
         return true
     }

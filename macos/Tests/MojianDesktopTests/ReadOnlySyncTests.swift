@@ -125,6 +125,63 @@ final class ReadOnlySyncTests: XCTestCase {
         let settled = try await receiver.synchronize()
         XCTAssertEqual(settled.changed, 0)
     }
+    func testDeletingLastFolderCanReplayAndReopenAnEmptyReadOnlyLibrary() async throws {
+        let folder = "测试本.mojian", index = folder + "/.mojian-folder.json", page = folder + "/页.mojian"
+        let fixture = ReceiveFixture([index: Data("index".utf8), page: Data("page".utf8)], folders: [folder])
+        do {
+            let receiver = try engine(fixture)
+            _ = try await receiver.synchronize()
+            fixture.set([index: nil, page: nil], revision: 2)
+            fixture.folder(folder, live: false, revision: 2)
+            do {
+                _ = try await receiver.synchronize(apply: { publish in
+                    try publish()
+                    throw URLError(.cancelled)
+                })
+                XCTFail("journal should remain after interruption")
+            } catch is URLError {}
+            XCTAssertFalse(exists(folder))
+            let pending = await receiver.hasPendingIncoming
+            XCTAssertTrue(pending)
+        }
+
+        fixture.unavailable = true
+        let requests = fixture.requests
+        let reopened = try engine(fixture, initial: false)
+        let recovered = try await reopened.recover()
+        XCTAssertEqual(recovered?.revision, 2)
+        XCTAssertEqual(fixture.requests, requests)
+        XCTAssertFalse(exists(folder))
+        let store = try CanonicalStore(root: temp)
+        XCTAssertTrue(store.readOnly)
+        XCTAssertTrue(try store.loadLibrary().isEmpty)
+        fixture.unavailable = false
+        let settled = try await reopened.synchronize()
+        XCTAssertEqual(settled.changed, 0)
+        XCTAssertEqual(settled.liveFiles, 0)
+        let pending = await reopened.hasPendingIncoming
+        XCTAssertFalse(pending)
+    }
+    func testRemoteEmptyNeedsCheckpointAndTopLevelTombstone() async throws {
+        let fixture = ReceiveFixture([index: nil], folders: [])
+        fixture.folder("测试本", live: false, revision: 1)
+        let receiver = try engine(fixture)
+        do { _ = try await receiver.synchronize(); XCTFail("empty remote adopted without a checkpoint") } catch {}
+        XCTAssertTrue(exists("library.json"))
+        XCTAssertFalse(exists(".mojian-sync/macos-readonly/state.json"))
+
+        let live = ReceiveFixture([index: Data("index".utf8)])
+        try live.remote.validate(expectedWorkspace: live.remote.workspaceId, previous: nil)
+        let invalid = [
+            ReceiveFixture([:], revision: 2, folders: []).remote,
+            ReceiveFixture(["library.json": nil, index: nil], revision: 2, folders: []).remote,
+            ReceiveFixture(["测试本": nil, index: Data("index".utf8)], revision: 2, folders: []).remote
+        ]
+        for remote in invalid {
+            XCTAssertThrowsError(try remote.validate(expectedWorkspace: live.remote.workspaceId, previous: nil, checkpoint: true))
+            XCTAssertThrowsError(try remote.validate(expectedWorkspace: live.remote.workspaceId, previous: live.remote))
+        }
+    }
     func testSharedBlobCanPublishMultiplePaths() async throws {
         let same = Data("shared immutable bytes".utf8), other = "测试本/另一页.mojian"
         let fixture = ReceiveFixture([index: Data("index".utf8), pagePath: same, other: same])

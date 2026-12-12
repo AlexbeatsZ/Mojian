@@ -8,6 +8,12 @@ public final class WorkspaceStore: @unchecked Sendable {
     private var failures = [String: Error]()
     public var onError: (@Sendable (Error) -> Void)?
 
+    /// Adapt an already opened store, retaining its access mode and lock ownership.
+    public init(canonical: CanonicalStore) {
+        root = canonical.root
+        self.canonical = canonical
+    }
+
     public init(root: URL) throws {
         self.root = root.standardizedFileURL
         let fm = FileManager.default
@@ -55,7 +61,10 @@ public final class WorkspaceStore: @unchecked Sendable {
     public func validate(_ notebooks: [Notebook]) throws {
         var ids = Set<String>()
         for notebook in notebooks {
-            for id in [notebook.id] + notebook.allSections.map(\.id) + notebook.pages.map(\.id) {
+            let direct = notebook.sections.filter { $0.id == notebook.id && $0.children.isEmpty }
+            guard direct.count <= 1 else { throw MojianError.invalid("索引中存在重复标识") }
+            let sectionIDs = notebook.allSections.filter { section in !direct.contains { $0 === section } }.map(\.id)
+            for id in [notebook.id] + sectionIDs + notebook.pages.map(\.id) {
                 _ = try Self.safe(id)
                 guard ids.insert(id).inserted else { throw MojianError.invalid("索引中存在重复标识") }
             }

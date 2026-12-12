@@ -12,6 +12,7 @@ import MojianCore
     private(set) var notebook: Notebook?
     private(set) var section: Section?
     private(set) var page: Page?
+    private var browsedFolderID: String?
     var document: PageDocument?
     var settings = Settings()
     var dark = true
@@ -61,16 +62,42 @@ import MojianCore
         lastPaper = preferences.string(forKey: "lastPaper") ?? "BOUNDLESS"
         if let ids = preferences.stringArray(forKey: preferenceKey + ":collapsed") { collapsed = Set(ids) }
         else { collapsed = Set(notebooks.flatMap(\.allSections).filter { !$0.expanded }.map(\.id)) }
+        if store.readOnly { browsedFolderID = preferences.string(forKey: preferenceKey + ":folder") }
         let last = preferences.string(forKey: preferenceKey + ":page")
         notebook = notebooks.first(where: { $0.pages.contains { $0.id == last } }) ?? notebooks.first
         section = notebook?.allSections.first(where: { $0.pages.contains { $0.id == last } }) ?? notebook?.allSections.first
         page = section?.pages.first(where: { $0.id == last }) ?? section?.pages.first
+        if store.readOnly, browsedFolderID.flatMap(folderLocation) == nil { browsedFolderID = section?.id ?? notebook?.id }
         if let n = notebook, let p = page { document = try store.loadPage(notebook: n.id, page: p.id) }
     }
+    /// Read-only navigation points at the visible folder independently of the open page.
+    var browsedFolder: (owner: Notebook, folder: Section?)? {
+        guard store.readOnly else { return nil }
+        if let id = browsedFolderID, let target = folderLocation(id) { return target }
+        if let notebook { return (notebook, section?.id == notebook.id ? nil : section) }
+        return notebooks.first.map { ($0, nil) }
+    }
+
+    @discardableResult func browseFolder(_ id: String) -> Bool {
+        guard store.readOnly, folderLocation(id) != nil else { return false }
+        browsedFolderID = id
+        preferences.set(id, forKey: preferenceKey + ":folder")
+        return true
+    }
+
+    private func folderLocation(_ id: String) -> (owner: Notebook, folder: Section?)? {
+        for owner in notebooks {
+            if owner.id == id { return (owner, nil) }
+            if let folder = owner.allSections.first(where: { $0.id == id }) { return (owner, folder) }
+        }
+        return nil
+    }
+
     var displayPage: Page? { page.map { AppearanceBridge.display($0, dark: dark) } }
     func reloadReadOnlyLibrary() throws {
         guard store.readOnly else { throw MojianError.invalid("只读同步不能更新可编辑笔记库") }
-        let selectedPage = page?.id, selectedNotebook = notebook?.id, selectedSection = section?.id
+        let selectedPage = page?.id ?? preferences.string(forKey: preferenceKey + ":page")
+        let selectedNotebook = notebook?.id, selectedSection = section?.id
         let loaded = try store.loadLibrary()
         let n = loaded.first(where: { $0.pages.contains { $0.id == selectedPage } })
             ?? loaded.first(where: { $0.id == selectedNotebook }) ?? loaded.first
@@ -79,6 +106,7 @@ import MojianCore
         let p = s?.pages.first(where: { $0.id == selectedPage }) ?? s?.pages.first
         let d = try p.flatMap { p in try n.map { try store.loadPage(notebook: $0.id, page: p.id) } }
         notebooks = loaded; notebook = n; section = s; page = p; document = d
+        if browsedFolderID.flatMap(folderLocation) == nil { browsedFolderID = s?.id ?? n?.id }
         histories.removeAll(); savePreferences()
     }
     func suspendReadOnlyLibrary() {
@@ -94,6 +122,7 @@ import MojianCore
         preferences.set(mouseWriting, forKey: "mouseWriting"); preferences.set(lastPaper, forKey: "lastPaper")
         preferences.set(showSectionPane, forKey: "showSectionPane"); preferences.set(showPagePane, forKey: "showPagePane")
         preferences.set(Array(collapsed).sorted(), forKey: preferenceKey + ":collapsed")
+        if store.readOnly { preferences.set(browsedFolderID, forKey: preferenceKey + ":folder") }
     }
     func isCollapsed(_ id: String) -> Bool { collapsed.contains(id) }
     func toggleCollapsed(_ id: String) {
@@ -289,11 +318,27 @@ import MojianCore
         do { if let n { try select(n, s, s?.pages.first) } } catch { onError?(error) }
         changed?()
     }
-    func exchangeNotebook() throws -> Notebook {
-        guard let notebook else { throw MojianError.invalid("请先打开笔记本") }; try flush()
-        let copy = Notebook(notebook.json)
+    func folderArchiveTarget(_ id: String? = nil) -> (owner: Notebook, folder: Section?)? {
+        if let id { return folderLocation(id) }
+        return store.readOnly ? browsedFolder : notebook.map { ($0, nil) }
+    }
+    func exchangeNotebook(_ target: Notebook? = nil) throws -> Notebook {
+        guard let target = target ?? notebook else { throw MojianError.invalid("请先打开文件夹") }
+        try flush()
+        let copy = Notebook(target.json)
         for s in copy.allSections { s.pages = s.pages.map { AppearanceBridge.display($0) } }
         return copy
+    }
+    func exportFolder(_ target: (owner: Notebook, folder: Section?), to url: URL) throws {
+        let archiveStore = WorkspaceStore(canonical: store)
+        if let folder = target.folder {
+            try flush()
+            let copy = Section(folder.json)
+            for s in copy.all { s.pages = s.pages.map { AppearanceBridge.display($0) } }
+            try NotebookArchive.exportSection(copy, in: target.owner, store: archiveStore, to: url)
+        } else {
+            try NotebookArchive.export(exchangeNotebook(target.owner), store: archiveStore, to: url)
+        }
     }
     func importNotebook(_ url: URL) throws {
         guard !store.readOnly else { throw MojianError.invalid("请在本地可编辑笔记库中导入") }; try flush()

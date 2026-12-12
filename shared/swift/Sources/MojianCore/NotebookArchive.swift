@@ -8,6 +8,13 @@ public enum NotebookArchive {
         var data=Data(); _=try archive.extract(entry,consumer:{ data.append($0) }); return data
     }
     public static func export(_ notebook: Notebook, store: WorkspaceStore, to url: URL) throws {
+        try export(notebook, format: "mojian-notebook", store: store, to: url)
+    }
+    public static func exportSection(_ section: Section, in notebook: Notebook, store: WorkspaceStore, to url: URL) throws {
+        let selection = Notebook(id: notebook.id, title: section.title, sections: [section])
+        try export(selection, format: "mojian-section", store: store, to: url)
+    }
+    private static func export(_ notebook: Notebook, format: String, store: WorkspaceStore, to url: URL) throws {
         try store.flushChecked()
         let temp=url.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).mjn")
         defer { try? FileManager.default.removeItem(at:temp) }
@@ -17,7 +24,7 @@ public enum NotebookArchive {
                 data.subdata(in:Int(position)..<Int(position)+size)
             })
         }
-        let manifest:JSON = .object(["format":.string("mojian-notebook"),"version":.number(1),"notebookId":.string(notebook.id),"title":.string(notebook.title),"sections":.array(notebook.sections.map(\.json)),"pdfLayerOrder":.array([.string("页面背景"),.string("插入内容"),.string("墨迹与文字")])])
+        let manifest:JSON = .object(["format":.string(format),"version":.number(1),"notebookId":.string(notebook.id),"title":.string(notebook.title),"sections":.array(notebook.sections.map(\.json)),"pdfLayerOrder":.array([.string("页面背景"),.string("插入内容"),.string("墨迹与文字")])])
         try add(manifest.data(),"manifest.json")
         for p in notebook.pages {
             let d=try store.loadPage(notebook:notebook.id,page:p.id)
@@ -60,7 +67,10 @@ public enum NotebookArchive {
         let original=Notebook(id:manifest["notebookId"].string,title:manifest["title"].string,sections:manifest["sections"].array.map(Section.init))
         try store.validate([original])
         var mapping=[String:String](); mapping[original.id]=JSON.id("notebook")
-        for s in original.allSections { mapping[s.id]=JSON.id("section"); for p in s.pages { mapping[p.id]=JSON.id("page") } }
+        for s in original.allSections {
+            if s.id != original.id { mapping[s.id] = JSON.id("section") }
+            for p in s.pages { mapping[p.id] = JSON.id("page") }
+        }
         let idKeys:Set<String>=["id","notebookId","pageId","sourceOwnerPageId","targetNotebookId","targetPageId","targetSectionId"]
         func remap(_ j:JSON) -> JSON {
             switch j {

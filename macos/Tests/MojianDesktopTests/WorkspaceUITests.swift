@@ -64,6 +64,168 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertThrowsError(try reader.rename(n, "x")); XCTAssertThrowsError(try reader.delete(n))
         XCTAssertEqual(index, librarySnapshot(root))
     }
+    @MainActor func testReadOnlyFolderRowsKeepCanvasAndSurviveCrossRootReload() async throws {
+        _ = NSApplication.shared
+        let writer = try session(), first = try XCTUnwrap(writer.notebook)
+        let firstFolder = try XCTUnwrap(writer.section), firstPage = try XCTUnwrap(writer.page)
+        try writer.rename(first, "合成笔记")
+        try writer.rename(firstPage, "正在查看的页面")
+        writer.mutate { doc in
+            doc.texts.append(.object(["id": .string("fixture-copy"), "text": .string("正在查看的页面"),
+                                      "x": .number(55), "y": .number(140), "width": .number(240),
+                                      "height": .number(30), "fontSize": .number(17), "bold": .bool(true)]))
+        }
+        try writer.addNotebook(title: "另一组")
+        let second = try XCTUnwrap(writer.notebook), child = try XCTUnwrap(writer.section)
+        try writer.rename(child, "子文件夹")
+        try writer.addPage(title: "第二页", paper: "A4", in: child)
+        let secondPage = try XCTUnwrap(writer.page)
+        let direct = Section(id: second.id, title: second.title)
+        second.sections.insert(direct, at: 0)
+        try writer.addPage(title: "顶层页", paper: "A4", in: direct)
+        try writer.addSection(title: "空文件夹", in: second, parent: nil)
+        try writer.select(first, firstFolder, firstPage)
+
+        let reader = try DesktopSession(store: CanonicalStore(root: writer.store.root), preferences: prefs)
+        let window = MacWindow(session: reader)
+        func row(_ title: String, in list: PaneList) throws -> PaneRowView {
+            for index in 0..<list.table.numberOfRows {
+                let row = try XCTUnwrap(list.tableView(list.table, viewFor: nil, row: index) as? PaneRowView)
+                if row.model.title == title { return row }
+            }
+            throw MojianError.invalid("Fixture row missing: \(title)")
+        }
+        let viewport = Viewport(scale: 2, x: 22, y: -11)
+        window.canvas.viewport = viewport
+        window.canvas.selected = ["active-selection"]
+        let document = reader.document
+        let files = librarySnapshot(writer.store.root)
+        XCTAssertTrue(window.keyed["addSection"]?.isHidden == true)
+        XCTAssertTrue(window.keyed["addPage"]?.isHidden == true)
+
+        let top = try row("另一组", in: window.sectionList)
+        XCTAssertTrue(top.accessibilityPerformPress())
+        XCTAssertEqual(reader.browsedFolder?.owner.id, second.id)
+        XCTAssertNil(reader.browsedFolder?.folder)
+        XCTAssertEqual(try row("另一组", in: window.sectionList).onMenu?()?.items.map(\.title), ["导出文件夹 (.mjn)…"])
+        XCTAssertEqual(window.pageList.table.numberOfRows, 1)
+        XCTAssertEqual(try row("顶层页", in: window.pageList).model.title, "顶层页")
+        if let output = ProcessInfo.processInfo.environment["MOJIAN_MAC_FOLDER_SCREENSHOT"] {
+            let url = URL(fileURLWithPath: output).resolvingSymlinksInPath()
+            let fixtures = URL(fileURLWithPath: "/tmp/.agents").resolvingSymlinksInPath()
+            guard url.path.hasPrefix(fixtures.path + "/") else { throw MojianError.invalid("截图必须位于测试目录") }
+            let content = try XCTUnwrap(window.window?.contentView)
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1280, pixelsHigh: 800,
+                                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let graphics = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: graphics.cgContext, flipped: true)
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            Palette.workspace.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: 1280, height: 800)).fill()
+            for (view, background, x) in [(window.sectionList.table, Palette.sectionPane, 32.0),
+                                          (window.pageList.table, Palette.pagePane, 228.0)] {
+                background.setFill()
+                NSBezierPath(rect: NSRect(x: x, y: 0, width: 196, height: 800)).fill()
+                var y = 800.0
+                for i in 0..<view.numberOfRows {
+                    let list = view === window.sectionList.table ? window.sectionList : window.pageList
+                    let row = try XCTUnwrap(list.tableView(view, viewFor: nil, row: i) as? PaneRowView)
+                    let height = list.height(i)
+                    y -= height
+                    row.frame = NSRect(x: x, y: y, width: 196, height: height)
+                    graphics.cgContext.saveGState()
+                    graphics.cgContext.translateBy(x: x, y: y + height)
+                    graphics.cgContext.scaleBy(x: 1, y: -1)
+                    row.draw(row.bounds)
+                    graphics.cgContext.restoreGState()
+                }
+            }
+            let canvas = window.canvas
+            canvas.setFrameSize(CGSize(width: 856, height: 800))
+            graphics.cgContext.translateBy(x: 424, y: 800)
+            graphics.cgContext.scaleBy(x: 1, y: -1)
+            canvas.draw(canvas.bounds)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+        }
+        try row("另一组", in: window.sectionList).onClick?(true, false)
+        XCTAssertTrue(reader.isCollapsed(second.id))
+        XCTAssertEqual(reader.browsedFolder?.owner.id, second.id)
+        try row("另一组", in: window.sectionList).onClick?(true, false)
+        XCTAssertFalse(reader.isCollapsed(second.id))
+        XCTAssertTrue(try row("空文件夹", in: window.sectionList).accessibilityPerformPress())
+        XCTAssertEqual(window.pageList.table.numberOfRows, 0)
+        XCTAssertEqual(reader.page?.id, firstPage.id)
+        XCTAssertEqual(reader.document, document)
+        XCTAssertEqual(window.canvas.viewport, viewport)
+        XCTAssertEqual(window.canvas.selected, ["active-selection"])
+        XCTAssertEqual(librarySnapshot(writer.store.root), files)
+
+        XCTAssertTrue(try row("子文件夹", in: window.sectionList).accessibilityPerformPress())
+        XCTAssertEqual(reader.page?.id, firstPage.id)
+        XCTAssertTrue(try row("第二页", in: window.pageList).accessibilityPerformPress())
+        XCTAssertEqual(reader.page?.id, secondPage.id)
+        XCTAssertEqual(reader.browsedFolder?.folder?.id, child.id)
+        window.canvas.viewport = viewport
+        let oldPath = try XCTUnwrap(writer.store.folder.index.folders[child.id])
+        let newPath = try XCTUnwrap(writer.store.folder.index.folders[first.id]) + "/移动改名后"
+        let root = writer.store.root
+        try window.applyReadOnlySync {
+            try FileManager.default.moveItem(at: root.appendingPathComponent(oldPath), to: root.appendingPathComponent(newPath))
+        }
+        XCTAssertEqual(reader.browsedFolder?.owner.id, first.id)
+        XCTAssertEqual(reader.browsedFolder?.folder?.id, child.id)
+        XCTAssertTrue(try row("移动改名后", in: window.sectionList).model.selected)
+        XCTAssertEqual(reader.page?.id, secondPage.id)
+        XCTAssertEqual(reader.document?.notebookID, first.id)
+        XCTAssertEqual(window.canvas.viewport, viewport)
+        let reopened = try DesktopSession(store: CanonicalStore(root: root), preferences: prefs)
+        XCTAssertEqual(reopened.browsedFolder?.folder?.id, child.id)
+        XCTAssertEqual(reopened.page?.id, secondPage.id)
+    }
+    @MainActor func testReadOnlyFolderExportUsesExplicitOrBrowsedSubtreeWithoutChangingCanvas() async throws {
+        let writer = try session(), root = writer.store.root, owner = try XCTUnwrap(writer.notebook)
+        let originalPage = try XCTUnwrap(writer.page), originalFolder = try XCTUnwrap(writer.section)
+        try writer.addSection(title: "选中分支", in: owner, parent: nil)
+        let selection = try XCTUnwrap(writer.section)
+        try writer.addPage(title: "直属页", paper: "A4", in: selection)
+        let direct = try XCTUnwrap(writer.page)
+        try writer.store.writeAsset(Data("fixture".utf8), notebook: owner.id, page: direct.id, name: "fixture.txt")
+        try writer.addSection(title: "后代文件夹", in: owner, parent: selection)
+        try writer.addPage(title: "后代页", paper: "A4", in: try XCTUnwrap(writer.section))
+        let directAdapter = Section(id: owner.id, title: owner.title)
+        owner.sections.insert(directAdapter, at: 0)
+        try writer.addPage(title: "顶层直属页", paper: "A4", in: directAdapter)
+        try writer.select(owner, originalFolder, originalPage)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(".mojian-macos-library"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".mojian-sync/macos-readonly"), withIntermediateDirectories: true)
+
+        let reader = try DesktopSession(store: CanonicalStore(root: root), preferences: prefs)
+        let before = librarySnapshot(root)
+        let context = try XCTUnwrap(reader.folderArchiveTarget(selection.id))
+        XCTAssertNotEqual(reader.folderArchiveTarget()?.folder?.id, selection.id)
+        let archive = temp.appendingPathComponent("subtree.mjn")
+        try reader.exportFolder(context, to: archive)
+        let importedStore = try WorkspaceStore(root: temp.appendingPathComponent("imported"))
+        let imported = try NotebookArchive.importNotebook(from: archive, store: importedStore)
+        XCTAssertEqual(imported.title, "选中分支")
+        XCTAssertEqual(imported.pages.map(\.title), ["直属页", "后代页"])
+        XCTAssertEqual(imported.sections.first?.children.map(\.title), ["后代文件夹"])
+        let assets = try importedStore.assets(notebook: imported.id, page: XCTUnwrap(imported.pages.first?.id))
+        XCTAssertEqual(try Data(contentsOf: assets.appendingPathComponent("fixture.txt")), Data("fixture".utf8))
+        XCTAssertTrue(reader.browseFolder(selection.id))
+        XCTAssertEqual(reader.folderArchiveTarget()?.folder?.id, selection.id)
+        let top = try XCTUnwrap(reader.folderArchiveTarget(owner.id))
+        let topArchive = temp.appendingPathComponent("top-folder.mjn")
+        try reader.exportFolder(top, to: topArchive)
+        let importedTop = try NotebookArchive.importNotebook(from: topArchive, store: importedStore)
+        XCTAssertEqual(importedTop.sections.first?.id, importedTop.id)
+        XCTAssertEqual(importedTop.sections.first?.pages.map(\.title), ["顶层直属页"])
+        XCTAssertEqual(reader.page?.id, originalPage.id)
+        XCTAssertEqual(librarySnapshot(root), before)
+    }
     @MainActor func testPresetsAreAddOnlyAndDeviceLocal() async throws {
         let s = try session(), count = s.presets.count
         s.addPreset(.pen)

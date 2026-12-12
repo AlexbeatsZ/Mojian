@@ -123,8 +123,7 @@ actor ReadOnlySync {
             }
             if current != target { changes[path] = ReadOnlySyncChange(expectedHash: current, targetHash: target) }
         }
-        // Folders carry no content: missing live folders are created and leftover empty ones removed on publication.
-        let folders = folderChanges(remote: remote, local: scanned.directories)
+        let folders = publishedFolders(remote) != scanned.directories
         if changes.isEmpty && !folders {
             let next = ReadOnlySyncState(endpoint: configuration.endpoint, manifest: remote, stamps: local.mapValues(\.stamp))
             try ReadOnlySyncFiles.write(next, to: localURL("state.json")); state = next
@@ -158,9 +157,11 @@ actor ReadOnlySync {
         return result
     }
 
-    private func folderChanges(remote: ReadOnlySyncManifest, local: Set<String>) -> Bool {
-        let live = Set(remote.files.filter { $0.value.directory == true }.map(\.key))
-        return !live.isSubset(of: local) || !local.isSubset(of: live)
+    private func publishedFolders(_ manifest: ReadOnlySyncManifest) -> Set<String> {
+        var folders = Set(manifest.files.filter { $0.value.directory == true }.map(\.key))
+        // Keep a validated empty v3 copy recognizable before any deletion and on offline reopen.
+        if manifest.representsEmptyLibrary { folders.insert(FolderNames.hiddenRoot) }
+        return folders
     }
 
     private func validate(_ incoming: ReadOnlySyncIncoming) throws {
@@ -258,7 +259,9 @@ actor ReadOnlySync {
         try ReadOnlySyncFiles.write(next, to: stateStage)
         try Task.checkCancellation()
         let operations = prepared, observed = local, root = root
-        let liveFolders = incoming.manifest.files.filter { $0.value.directory == true }.map(\.key).sorted { $0.count < $1.count }
+        let liveFolders = publishedFolders(incoming.manifest).sorted { $0.count < $1.count }
+        let emptyLibraryRoot = incoming.manifest.representsEmptyLibrary
+            ? try ReadOnlySyncFiles.checked(FolderNames.hiddenRoot, root: root) : nil
         let action: @Sendable () throws -> Void = {
             try Task.checkCancellation()
             // Preflight the complete observed snapshot before the first canonical mutation.
@@ -271,6 +274,8 @@ actor ReadOnlySync {
                 let current = ReadOnlySyncFiles.exists(operation.target) ? try ReadOnlySyncStamp(operation.target) : nil
                 guard current == operation.expectedStamp else { throw MojianError.invalid("发布前笔记文件发生变化") }
             }
+            // The empty root marker must exist before deleting the last descriptor, including across restart.
+            if let emptyLibraryRoot { try FileManager.default.createDirectory(at: emptyLibraryRoot, withIntermediateDirectories: true) }
             // Once started, finish the batch even if foreground cancellation arrives during publication.
             // Deletions first, so a case-only rename never deletes the file it just wrote; then folders shallow-first.
             for operation in operations where operation.replacement == nil { try FileManager.default.removeItem(at: operation.target) }

@@ -1,7 +1,7 @@
 import AppKit
 import MojianCore
 
-@MainActor public final class MacApplication: NSObject, NSApplicationDelegate {
+@MainActor public final class MacApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controllers = [MacWindow]()
     private var welcome: NSWindow?
     private var preferences: PreferencesWindow?
@@ -159,7 +159,7 @@ import MojianCore
         add(app, "设置…", #selector(showPreferences(_:)), ",", target: self); app.addItem(.separator())
         add(app, "隐藏墨笺", #selector(NSApplication.hide(_:)), "h", target: NSApp); add(app, "显示全部", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp)
         app.addItem(.separator()); add(app, "退出墨笺", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
-        let file = menu("文件")
+        let file = menu("文件"); file.delegate = self
         add(file, "创建本地笔记库…", #selector(createWorkspace(_:)), "n", target: self, shift: true)
         add(file, "打开笔记库…", #selector(openWorkspace(_:)), "o", target: self)
         file.addItem(.separator())
@@ -202,10 +202,23 @@ import MojianCore
         for format in Background.allCases { add(backgrounds, format.title, #selector(MacWindow.chooseBackground(_:)), value: format.rawValue) }
         let defaults = NSMenu(title: "新建页默认背景"), defaultItem = NSMenuItem(title: "新建页默认背景", action: nil, keyEquivalent: ""); defaultItem.submenu = defaults; view.addItem(defaultItem)
         for format in Background.allCases { add(defaults, format.title, #selector(MacWindow.chooseDefaultBackground(_:)), value: format.rawValue) }
-        view.addItem(.separator()); add(view, "分区栏", #selector(MacWindow.toggleSidebar(_:)), "1", control: true); add(view, "页面栏", #selector(MacWindow.togglePages(_:)), "2", control: true)
+        view.addItem(.separator()); add(view, "文件夹栏", #selector(MacWindow.toggleSidebar(_:)), "1", control: true); add(view, "页面栏", #selector(MacWindow.togglePages(_:)), "2", control: true)
         add(view, "进入 / 退出全屏幕", #selector(MacWindow.fullScreen(_:)), "f", control: true)
         let window = menu("窗口"); add(window, "最小化", #selector(NSWindow.performMiniaturize(_:)), "m"); add(window, "缩放", #selector(NSWindow.performZoom(_:))); add(window, "全部置前", #selector(NSApplication.arrangeInFront(_:)), target: NSApp); NSApp.windowsMenu = window
         NSApp.mainMenu = main
+    }
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        let readOnly = active?.session.store.readOnly == true
+        let edits = [#selector(MacWindow.newNotebook(_:)), #selector(MacWindow.newSection(_:)),
+                     #selector(MacWindow.newPage(_:)), #selector(MacWindow.renamePage(_:)),
+                     #selector(MacWindow.deleteCurrentPage(_:)), #selector(MacWindow.saveNow(_:)),
+                     #selector(MacWindow.importNotebook(_:))]
+        for item in menu.items {
+            if let action = item.action, edits.contains(action) { item.isHidden = readOnly }
+            if item.action == #selector(MacWindow.exportNotebook(_:)) {
+                item.title = readOnly ? "导出文件夹 (.mjn)…" : "导出笔记本 (.mjn)…"
+            }
+        }
     }
     private func verifyReopen(_ root: URL) {
         do {
