@@ -1,5 +1,6 @@
 import AppKit
 import MojianCore
+import UniformTypeIdentifiers
 
 @MainActor public final class MacApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controllers = [MacWindow]()
@@ -8,16 +9,34 @@ import MojianCore
     private var opening = Set<String>()
     private static var retained: MacApplication?
     public static func run() {
-        if let index = CommandLine.arguments.firstIndex(of: "--readonly-sync-once"), index + 1 < CommandLine.arguments.count {
-            let root = URL(fileURLWithPath: CommandLine.arguments[index + 1]).standardizedFileURL.resolvingSymlinksInPath()
+        if let index = CommandLine.arguments.firstIndex(of: "--mac-sync-once"), index + 1 < CommandLine.arguments.count {
+            let root = URL(fileURLWithPath: CommandLine.arguments[index + 1]).standardizedFileURL
             Task {
                 do {
-                    guard let configuration = try ReadOnlySyncConfiguration.load(root: root) else { throw MojianError.invalid("未配置只读同步") }
-                    let engine = try ReadOnlySync(root: root, configuration: configuration)
+                    let args = CommandLine.arguments
+                    guard Self.isIsolated(root), let configIndex = args.firstIndex(of: "--configuration"), configIndex + 1 < args.count else {
+                        throw MojianError.invalid("命令行同步验收需要 /tmp/.agents 中的测试库和配置")
+                    }
+                    let configURL = URL(fileURLWithPath: args[configIndex + 1])
+                    guard Self.isIsolated(configURL) else { throw MojianError.invalid("同步测试配置必须位于 /tmp/.agents") }
+                    var configuration = try JSONDecoder().decode(MacSyncConfiguration.self, from: Data(contentsOf: configURL))
+                    guard try configuration.routes().allSatisfy({ ["127.0.0.1", "localhost", "::1", "[::1]"].contains($0.host ?? "") }) else {
+                        throw MojianError.invalid("命令行同步验收只连接本机测试服务")
+                    }
+                    let engine = try MacSync(root: root, configuration: configuration)
+                    if await engine.isActivated {
+                        try CanonicalStore.recoverStructure(at: root)
+                    }
+                    if args.contains("--activate-two-way") {
+                        try await engine.activate()
+                        configuration.mode = .twoWay; configuration.enabled = true
+                        try JSONEncoder().encode(configuration).write(to: configURL, options: .atomic)
+                        await engine.setEnabled(true)
+                    }
                     let result = try await engine.synchronize(progress: { text in print(text) })
-                    print(String(data: try JSONEncoder().encode(result), encoding: .utf8)!)
+                    print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))
                     exit(0)
-                } catch { fputs("只读同步失败：\(error.localizedDescription)\n", stderr); exit(1) }
+                } catch { fputs("同步失败：\(error.localizedDescription)\n", stderr); exit(1) }
             }
             RunLoop.main.run(); return
         }
@@ -42,8 +61,7 @@ import MojianCore
         if let path = UserDefaults.standard.string(forKey: "lastWorkspace"), FileManager.default.fileExists(atPath: path) {
             do {
                 let url = URL(fileURLWithPath: path)
-                let local = isLocalWritable(url)
-                try open(url, writable: local); return
+                try open(url); return
             } catch { NSAlert(error: error).runModal() }
         }
         showWelcome()
@@ -55,52 +73,96 @@ import MojianCore
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { if let first = controllers.first { first.showWindow(nil) } else { showWelcome() } }; return true
     }
-    public func applicationDidBecomeActive(_ notification: Notification) { for controller in controllers { controller.readOnlySync?.request() } }
-    public func applicationDidResignActive(_ notification: Notification) { for controller in controllers { controller.readOnlySync?.pause() } }
+    public func applicationDidBecomeActive(_ notification: Notification) { for controller in controllers { controller.sync?.request() } }
+    public func applicationDidResignActive(_ notification: Notification) { for controller in controllers { controller.sync?.pauseInBackground() } }
     private var active: MacWindow? { controllers.first { $0.window?.isKeyWindow == true } ?? controllers.last }
-    func open(_ url: URL, create: Bool = false, writable: Bool = false, preferences: UserDefaults = .standard) throws {
-        if let existing = controllers.first(where: { $0.session.store.root == url.standardizedFileURL.resolvingSymlinksInPath() }) { existing.showWindow(nil); return }
-        let configuration = !create && !writable && preferences === UserDefaults.standard ? try ReadOnlySyncConfiguration.load(root: url) : nil
-        if !create, !writable, configuration == nil,
-           FileManager.default.fileExists(atPath: url.appendingPathComponent(".mojian-sync/macos-readonly/incoming.json").path) {
-            throw MojianError.invalid("只读同步尚有恢复记录，请恢复原同步配置后重新打开")
-        }
+    static func isIsolated(_ url: URL) -> Bool {
+        let base = URL(fileURLWithPath: "/tmp/.agents").resolvingSymlinksInPath().path + "/"
+        return url.resolvingSymlinksInPath().path.hasPrefix(base)
+    }
+
+    func open(_ url: URL, create: Bool = false, writable: Bool? = nil, preferences: UserDefaults = .standard) throws {
+        let root = CanonicalStore.canonicalRoot(url)
+        if let existing = controllers.first(where: { $0.session.store.root == root }) { existing.showWindow(nil); return }
+        let productionPreferences = preferences === UserDefaults.standard
+        let configuration = !create && writable == nil && productionPreferences ? try MacSyncConfiguration.load(root: root) : nil
         if let configuration {
-            let key = url.standardizedFileURL.resolvingSymlinksInPath().path
-            guard opening.insert(key).inserted else { return }
-            let engine: ReadOnlySync
-            do { engine = try ReadOnlySync(root: url, configuration: configuration) }
-            catch { opening.remove(key); throw error }
-            Task {
-                defer { opening.remove(key) }
-                do {
-                    // No model may load a partially published batch, including when offline.
-                    _ = try await engine.recover()
-                    // A copy still in the v2 layout becomes a folder library through its first receive.
-                    if !FolderLibrary.isLibrary(url) { _ = try await engine.synchronize() }
-                    let controller = try openLocal(url, create: false, writable: false, preferences: preferences)
-                    if configuration.enabled {
-                        let receiver = ReadOnlySyncController(window: controller, engine: engine)
-                        controller.readOnlySync = receiver
-                        controller.session.syncStatus = "正在检查笔记更新 · 只读"
-                        controller.refresh(); receiver.request()
-                    } else { controller.session.syncStatus = "只读同步已暂停"; controller.refresh() }
-                } catch { NSAlert(error: error).runModal(); showWelcome() }
-            }
+            try openSynchronized(url, configuration: configuration, preferences: preferences) { try $0.save(root: root) }
             return
         }
-        _ = try openLocal(url, create: create, writable: writable, preferences: preferences)
+        if !create, MacSync.incomingExists(root: root) {
+            throw MojianError.invalid("同步尚有恢复记录，请恢复原同步配置后重新打开")
+        }
+        _ = try openLocal(url, create: create, writable: writable ?? CanonicalStore.canOpenLocalWritable(url), preferences: preferences)
     }
-    @discardableResult private func openLocal(_ url: URL, create: Bool, writable: Bool, preferences: UserDefaults) throws -> MacWindow {
-        let store = try CanonicalStore(root: url, create: create, writable: writable)
+
+    private func openSynchronized(_ url: URL, configuration: MacSyncConfiguration, preferences: UserDefaults,
+                                  saveConfiguration: @escaping (MacSyncConfiguration) throws -> Void) throws {
+        let root = CanonicalStore.canonicalRoot(url)
+        guard opening.insert(root.path).inserted else { return }
+        let engine: MacSync
+        do { engine = try MacSync(root: url, configuration: configuration) }
+        catch { opening.remove(root.path); throw error }
+        Task {
+            do {
+                if await engine.isActivated { try CanonicalStore.recoverStructure(at: root) }
+                // Replay uses local bytes and must finish before any repository is bound.
+                _ = try await engine.recover()
+                let authorization = await engine.isActivated ? await engine.authorization : nil
+                let writable = authorization != nil || CanonicalStore.canOpenLocalWritable(url)
+                let controller = try openLocal(url, create: false, writable: writable, preferences: preferences, authorization: authorization)
+                attachSync(to: controller, engine: engine, configuration: configuration, saveConfiguration: saveConfiguration)
+            } catch {
+                let alert = NSAlert(error: error); alert.runModal()
+                if controllers.isEmpty { showWelcome() }
+            }
+            opening.remove(root.path)
+        }
+    }
+
+    @discardableResult private func openLocal(_ url: URL, create: Bool, writable: Bool, preferences: UserDefaults,
+                                               authorization: MacWorkspaceAuthorization? = nil) throws -> MacWindow {
+        let store = try CanonicalStore(root: url, create: create, writable: writable, synchronization: authorization)
         let session = try DesktopSession(store: store, preferences: preferences)
-        let controller = MacWindow(session: session)
+        let productionPreferences = preferences === UserDefaults.standard
+        let controller = MacWindow(session: session, persistWindowFrame: productionPreferences)
         controllers.append(controller)
         controller.closeHandler = { [weak self, weak controller] in self?.controllers.removeAll { $0 === controller } }
+        controller.configuresSync = productionPreferences
+        controller.configureSync = { [weak self, weak controller] in
+            guard let controller else { return }
+            self?.importSyncConfiguration(for: controller)
+        }
         welcome?.close(); welcome = nil
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        if preferences === UserDefaults.standard { preferences.set(url.path, forKey: "lastWorkspace") }
+        if productionPreferences { preferences.set(store.root.path, forKey: "lastWorkspace") }
         return controller
+    }
+
+    private func attachSync(to window: MacWindow, engine: MacSync, configuration: MacSyncConfiguration,
+                            saveConfiguration: @escaping (MacSyncConfiguration) throws -> Void) {
+        let sync = MacSyncController(window: window, engine: engine, configuration: configuration, saveConfiguration: saveConfiguration)
+        window.sync = sync; window.configuresSync = false
+        sync.presentStatus(); sync.request()
+    }
+
+    private func importSyncConfiguration(for window: MacWindow) {
+        guard window.sync == nil, window.canApplySync else { return }
+        let root = window.session.store.root
+        let panel = NSOpenPanel(); panel.message = "选择此笔记库的同步连接 JSON 文件。"; panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            var configuration = try JSONDecoder().decode(MacSyncConfiguration.self, from: Data(contentsOf: url))
+            configuration.mode = .pendingActivation; configuration.enabled = false
+            _ = try configuration.routes()
+            let alert = MacSyncController.activationAlert()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try window.session.flush()
+            let engine = try MacSync(root: root, configuration: configuration)
+            try configuration.save(root: root)
+            attachSync(to: window, engine: engine, configuration: configuration) { try $0.save(root: root) }
+            window.sync?.activate()
+        } catch { window.showError(error) }
     }
     private func showWelcome() {
         if let welcome { welcome.makeKeyAndOrderFront(nil); return }
@@ -108,9 +170,9 @@ import MojianCore
         window.title = "墨笺"; window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: .darkAqua)
         let icon = NSImageView(); if let path = Bundle.main.path(forResource: "Mojian", ofType: "icns") { icon.image = NSImage(contentsOfFile: path) }; icon.imageScaling = .scaleProportionallyUpOrDown
         icon.widthAnchor.constraint(equalToConstant: 90).isActive = true; icon.heightAnchor.constraint(equalToConstant: 90).isActive = true
-        let title = NSTextField(labelWithString: "墨笺 Mojian"); title.font = .systemFont(ofSize: 28, weight: .semibold)
-        let detail = NSTextField(wrappingLabelWithString: "原生 macOS 笔记\n创建本地笔记库，或只读打开已有的墨笺文件夹。")
-        detail.alignment = .center; detail.textColor = .secondaryLabelColor
+        let title = NSTextField(labelWithString: "墨笺 Mojian"); title.font = WorkspaceFont.title
+        let detail = NSTextField(wrappingLabelWithString: "原生 macOS 笔记\n创建本地笔记库，或打开已有的墨笺文件夹。")
+        detail.font = WorkspaceFont.body; detail.alignment = .center; detail.textColor = .secondaryLabelColor
         let create = NSButton(title: "创建本地笔记库…", target: self, action: #selector(createWorkspace(_:))); create.bezelStyle = .rounded; create.keyEquivalent = "\r"
         let open = NSButton(title: "打开已有笔记库…", target: self, action: #selector(openWorkspace(_:))); open.bezelStyle = .rounded
         let stack = NSStackView(views: [icon, title, detail, create, open]); stack.orientation = .vertical; stack.spacing = 18
@@ -118,24 +180,19 @@ import MojianCore
         NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: window.contentView!.centerXAnchor), stack.centerYAnchor.constraint(equalTo: window.contentView!.centerYAnchor), detail.widthAnchor.constraint(equalToConstant: 500)])
         welcome = window; window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
-    private func isLocalWritable(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.appendingPathComponent(".mojian-macos-library").path) &&
-            ![".stfolder", ".mojian-sync", ".mojian-native-workspace"].contains { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
-    }
     @objc func createWorkspace(_ sender: Any?) {
         let panel = NSOpenPanel(); panel.message = "选择空文件夹，创建独立的本地墨笺笔记库。"; panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { do { try open(url, create: true) } catch { NSAlert(error: error).runModal() } }
     }
     @objc func openWorkspace(_ sender: Any?) {
-        let panel = NSOpenPanel(); panel.message = "打开墨笺文件夹。已有外部笔记库保持只读；Mac 创建的本地库可继续编辑。"; panel.canChooseDirectories = true; panel.canChooseFiles = false
+        let panel = NSOpenPanel(); panel.message = "打开墨笺文件夹。已启用双向同步的笔记库和本机创建的笔记库可编辑。"; panel.canChooseDirectories = true; panel.canChooseFiles = false
         if panel.runModal() == .OK, let url = panel.url {
-            let local = isLocalWritable(url)
-            do { try open(url, writable: local) } catch { NSAlert(error: error).runModal() }
+            do { try open(url) } catch { NSAlert(error: error).runModal() }
         }
     }
     @objc func showAbout(_ sender: Any?) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "墨笺 Mojian", .applicationVersion: "macOS \(version)", .credits: NSAttributedString(string: "原生 AppKit 客户端 · 与 Windows/Android 同一界面语言\n支持 HTTPS 只读接收同步。")])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "墨笺 Mojian", .applicationVersion: "macOS \(version)", .credits: NSAttributedString(string: "原生 AppKit 客户端 · 与 Windows/Android 同一界面语言\n支持 v3 文件夹笔记库和 HTTPS 双向同步。")])
     }
     @objc func showPreferences(_ sender: Any?) {
         if preferences == nil {
@@ -163,23 +220,27 @@ import MojianCore
         add(file, "创建本地笔记库…", #selector(createWorkspace(_:)), "n", target: self, shift: true)
         add(file, "打开笔记库…", #selector(openWorkspace(_:)), "o", target: self)
         file.addItem(.separator())
-        add(file, "新建笔记本…", #selector(MacWindow.newNotebook(_:)))
-        add(file, "新建分区…", #selector(MacWindow.newSection(_:)))
-        add(file, "新建子分区…", #selector(MacWindow.newSection(_:)), tag: 1)
+        add(file, "新建顶层文件夹…", #selector(MacWindow.newFolder(_:)))
+        add(file, "新建子文件夹…", #selector(MacWindow.newFolder(_:)), tag: 1)
         add(file, "新建页面…", #selector(MacWindow.newPage(_:)), "n")
         add(file, "重命名页面…", #selector(MacWindow.renamePage(_:)))
         add(file, "删除页面…", #selector(MacWindow.deleteCurrentPage(_:)))
         add(file, "保存", #selector(MacWindow.saveNow(_:)), "s")
-        add(file, "立即同步只读笔记", #selector(MacWindow.synchronizeReadOnly(_:)))
-        file.addItem(.separator()); add(file, "导入笔记本 (.mjn)…", #selector(MacWindow.importNotebook(_:)))
-        add(file, "导出笔记本 (.mjn)…", #selector(MacWindow.exportNotebook(_:)))
+        add(file, "连接同步服务…", #selector(MacWindow.openSyncConfiguration(_:)))
+        add(file, "启用双向同步…", #selector(MacWindow.activateSync(_:)))
+        add(file, "立即同步", #selector(MacWindow.synchronize(_:)))
+        add(file, "恢复笔记库", #selector(MacWindow.recoverWorkspace(_:)))
+        add(file, "暂停同步", #selector(MacWindow.pauseSync(_:)))
+        add(file, "查看同步冲突…", #selector(MacWindow.reviewSyncConflict(_:)))
+        file.addItem(.separator()); add(file, "导入文件夹 (.mjn)…", #selector(MacWindow.importFolder(_:)))
+        add(file, "导出文件夹 (.mjn)…", #selector(MacWindow.exportFolder(_:)))
         add(file, "导出当前页 PDF…", #selector(MacWindow.exportPDF(_:)), "e")
         add(file, "打印…", #selector(MacWindow.printPage(_:)), "p")
         file.addItem(.separator()); add(file, "关闭窗口", #selector(NSWindow.performClose(_:)), "w")
         let edit = menu("编辑")
         add(edit, "撤销", #selector(MacWindow.performUndo(_:)), "z"); add(edit, "重做", #selector(MacWindow.performRedo(_:)), "z", shift: true)
         edit.addItem(.separator()); add(edit, "剪切", #selector(MacWindow.cut(_:)), "x"); add(edit, "复制", #selector(MacWindow.copy(_:)), "c"); add(edit, "粘贴", #selector(MacWindow.paste(_:)), "v")
-        add(edit, "删除", #selector(MacWindow.delete(_:))); add(edit, "全选", #selector(MacWindow.selectAll(_:)), "a")
+        add(edit, "粘贴到所选文件夹", #selector(MacWindow.pasteInSelectedFolder(_:))); add(edit, "删除", #selector(MacWindow.delete(_:))); add(edit, "全选", #selector(MacWindow.selectAll(_:)), "a")
         let insert = menu("插入"); add(insert, "文字…", #selector(MacWindow.insertTextBlock(_:))); add(insert, "图片…", #selector(MacWindow.insertImage(_:)))
         let draw = menu("绘图")
         for (i, tool) in PenTool.allCases.enumerated() { add(draw, tool.title, #selector(MacWindow.chooseTool(_:)), tag: i) }
@@ -209,14 +270,15 @@ import MojianCore
     }
     public func menuNeedsUpdate(_ menu: NSMenu) {
         let readOnly = active?.session.store.readOnly == true
-        let edits = [#selector(MacWindow.newNotebook(_:)), #selector(MacWindow.newSection(_:)),
-                     #selector(MacWindow.newPage(_:)), #selector(MacWindow.renamePage(_:)),
-                     #selector(MacWindow.deleteCurrentPage(_:)), #selector(MacWindow.saveNow(_:)),
-                     #selector(MacWindow.importNotebook(_:))]
+        let edits = [#selector(MacWindow.newFolder(_:)), #selector(MacWindow.newPage(_:)), #selector(MacWindow.renamePage(_:)),
+                     #selector(MacWindow.deleteCurrentPage(_:)), #selector(MacWindow.saveNow(_:)), #selector(MacWindow.importFolder(_:))]
         for item in menu.items {
             if let action = item.action, edits.contains(action) { item.isHidden = readOnly }
-            if item.action == #selector(MacWindow.exportNotebook(_:)) {
-                item.title = readOnly ? "导出文件夹 (.mjn)…" : "导出笔记本 (.mjn)…"
+            if item.action == #selector(MacWindow.openSyncConfiguration(_:)) { item.isHidden = active?.configuresSync != true }
+            if item.action == #selector(MacWindow.activateSync(_:)) { item.isHidden = active?.sync?.isActivated != false }
+            if item.action == #selector(MacWindow.recoverWorkspace(_:)) { item.isHidden = active?.session.store.hasPendingStructure != true }
+            if item.action == #selector(MacWindow.synchronize(_:)) || item.action == #selector(MacWindow.pauseSync(_:)) || item.action == #selector(MacWindow.reviewSyncConflict(_:)) {
+                item.isHidden = active?.sync?.isActivated != true
             }
         }
     }
@@ -245,10 +307,9 @@ import MojianCore
             else { try open(output.appendingPathComponent("library"), create: true, preferences: prefs) }
             guard let controller = controllers.last, let window = controller.window else { throw MojianError.invalid("未创建原生窗口") }
             let session = controller.session
-            if library == nil, let n = session.notebook {
-                try session.addSection(title: "化学", in: n, parent: nil)
-                let chemistry = session.section
-                try session.addPage(title: "反应速率", paper: "A4", in: chemistry)
+            if library == nil {
+                let chemistry = try session.addFolder(title: "化学")
+                let openPage = try session.addPage(title: "反应速率", paper: "A4", in: chemistry)
                 session.mutate { d in
                     for (i, color) in [0, 1, 2].enumerated() {
                         var s = Settings(); s.color = color
@@ -263,10 +324,11 @@ import MojianCore
                     d.texts.append(.object(["id": .string("text-qa"), "text": .string("墨笺 macOS · 与 Windows 同一界面"), "x": .number(90), "y": .number(400), "width": .number(460), "height": .number(60), "fontSize": .number(22), "bold": .bool(true)]))
                 }
                 try session.addPage(title: "第二页", paper: "BOUNDLESS", in: chemistry)
-                try session.addSection(title: "有机化学", in: n, parent: chemistry)
-                try session.addPage(title: "取代反应", paper: "BOUNDLESS")
-                try session.addNotebook(title: "数学")
-                if let first = session.notebooks.first, let page = chemistry?.pages.first { controller.navigate(first, chemistry, page, root: chemistry, focusNotebook: false) }
+                let organic = try session.addFolder(title: "有机化学", parentID: chemistry)
+                try session.addPage(title: "取代反应", paper: "BOUNDLESS", in: organic)
+                let math = try session.addFolder(title: "数学")
+                try session.addPage(title: "线性代数", paper: "A4", in: math)
+                controller.navigate(to: openPage)
                 try session.flush()
             }
             window.setContentSize(CGSize(width: 1280, height: 800)); controller.canvas.fitPage()
@@ -276,6 +338,7 @@ import MojianCore
                 frame.cacheDisplay(in: frame.bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent(name + ".png"))
             }
+            if library == nil { try shot("selected-folder-open-page") }
             for tab in RibbonTab.allCases { controller.selectTab(tab); try shot("tab-\(tab.rawValue)-\(tab.title)") }
             controller.selectTab(.draw)
             session.settings.recursivePages = true; controller.refresh(reloadTree: true); try shot("recursive-pages")
@@ -297,7 +360,11 @@ import MojianCore
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try open(workspace, create: true, preferences: prefs)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-            guard let controller = controllers.last, let page = controller.session.page else { throw MojianError.invalid("未创建原生窗口") }
+            guard let controller = controllers.last else { throw MojianError.invalid("未创建原生窗口") }
+            let folder = try controller.session.addFolder(title: "隔离验收")
+            try controller.session.addPage(title: "开始书写", paper: "BOUNDLESS", in: folder)
+            guard let page = controller.session.page else { throw MojianError.invalid("未创建测试页面") }
+            controller.canvas.rebind(resetViewport: true)
             controller.window!.layoutIfNeeded(); controller.window!.contentView!.layoutSubtreeIfNeeded(); controller.canvas.mouseWriting = true
             let canvas = controller.canvas
             let diagnostics = "window=\(controller.window!.frame), key=\(controller.window!.isKeyWindow), canvas=\(canvas.frame), bounds=\(canvas.bounds), hit=\(String(describing: controller.window!.contentView!.hitTest(canvas.convert(CGPoint(x: 140, y: 140), to: controller.window!.contentView))))\n"

@@ -11,7 +11,8 @@ extension NSColor {
 }
 
 final class MacRenderer {
-    let store: CanonicalStore
+    var store: CanonicalStore
+    var stagedAsset: ((String) -> Data?)?
     let catalog: JSON
     private var paths = [String: CGPath]()
     private var scene = [(String, JSON, CGRect)]()
@@ -141,7 +142,11 @@ final class MacRenderer {
             c.translateBy(x: r.midX, y: r.midY); c.rotate(by: item["rotationQuarterTurns"].number() * .pi / 2)
             c.scaleBy(x: item["flipHorizontal"].bool() ? -1 : 1, y: item["flipVertical"].bool() ? -1 : 1)
             let frame = CGRect(x: -r.width / 2, y: -r.height / 2, width: r.width, height: r.height)
-            if let url = try? store.assetURL(item["sourceAssetName"].string, document: d), item["sourcePageNumber"].number() >= 1 {
+            let source = item["sourceAssetName"].string
+            let pdfPage = page.json["pdfPage"]
+            let sourceOwner = pdfPage["sourceOwnerPageId"].string
+            let owner = source == pdfPage["sourceAssetName"].string && !sourceOwner.isEmpty ? sourceOwner : nil
+            if let url = try? store.assetURL(source, document: d, owner: owner), item["sourcePageNumber"].number() >= 1 {
                 let pdf = pdfs[url.path] ?? CGPDFDocument(url as CFURL)
                 if let pdf { pdfs[url.path] = pdf }
                 if let source = pdf?.page(at: Int(item["sourcePageNumber"].number())) {
@@ -152,7 +157,7 @@ final class MacRenderer {
             }
             if let url = try? store.assetURL(item["assetName"].string, document: d) {
                 let key = url.path
-                let image = images[key] ?? NSImage(contentsOf: url)
+                let image = images[key] ?? stagedAsset?(item["assetName"].string).flatMap(NSImage.init(data:)) ?? NSImage(contentsOf: url)
                 if let image { if images.count >= 32 { images.removeAll() }; images[key] = image; image.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil); return }
             }
             c.setFillColor(NSColor.darkGray.cgColor); c.fill(frame)

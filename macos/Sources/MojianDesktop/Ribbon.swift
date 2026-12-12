@@ -116,7 +116,7 @@ extension MacWindow {
     private func showFlyout(_ preset: ToolPreset, from button: RibbonButton) {
         let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        let heading = NSTextField(labelWithString: preset.title); heading.font = .systemFont(ofSize: 13, weight: .semibold); stack.addArrangedSubview(heading)
+        let heading = NSTextField(labelWithString: preset.title); heading.font = WorkspaceFont.emphasizedLabel; stack.addArrangedSubview(heading)
         if [.pen, .highlighter, .shape].contains(preset.tool) {
             let swatches = (0..<3).map { color -> RibbonButton in
                 let b = RibbonButton(tip: ["黑色", "蓝色", "红色"][color], size: NSSize(width: 34, height: 30)) { [weak self] _ in self?.editPreset(preset.id) { $0.color = color } }
@@ -138,13 +138,13 @@ extension MacWindow {
         p.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
     }
     private func labeled(_ title: String, _ control: NSView) -> NSView {
-        let label = NSTextField(labelWithString: title); label.textColor = Palette.secondary; label.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        let label = NSTextField(labelWithString: title); label.font = WorkspaceFont.label; label.textColor = Palette.secondary; label.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let row = NSStackView(views: [label, control]); row.spacing = 8; return row
     }
     private func slider(_ title: String, value: Double, range: ClosedRange<Double>, unit: String, tag: Int) -> NSView {
         let control = NSSlider(value: min(range.upperBound, max(range.lowerBound, value)), minValue: range.lowerBound, maxValue: range.upperBound, target: self, action: #selector(flyoutSlider(_:)))
         control.tag = tag; control.isContinuous = true; control.widthAnchor.constraint(equalToConstant: 170).isActive = true
-        let readout = NSTextField(labelWithString: format(value, unit)); readout.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let readout = NSTextField(labelWithString: format(value, unit)); readout.font = WorkspaceFont.numeric
         readout.textColor = Palette.secondary; readout.identifier = .init("readout-\(tag)"); readout.widthAnchor.constraint(equalToConstant: 58).isActive = true
         let row = NSStackView(views: [labeled(title, control), readout]); row.spacing = 6; return row
     }
@@ -246,8 +246,8 @@ extension MacWindow {
         keyed["zoomLock"]?.isSelected = session.settings.pinchLocked
         keyed["titleHidden"]?.isSelected = !(session.displayPage?.view["pageTitleVisible"].bool(true) ?? true)
         keyed["dark"]?.isSelected = session.dark
-        keyed["addPage"]?.isEnabled = !session.store.readOnly && root != nil
-        keyed["addSection"]?.isEnabled = !session.store.readOnly
+        keyed["addPage"]?.isEnabled = session.canManageFolders && session.selectedFolder != nil
+        keyed["addSection"]?.isEnabled = session.canManageFolders
         updateZoomLabel()
     }
     func updateZoomLabel() { keyed["zoom"]?.text = "\(Int((canvas.viewport.scale * 100).rounded()))%" }

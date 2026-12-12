@@ -25,6 +25,18 @@ enum Palette {
     static func swatch(_ color: Int) -> NSColor { NSColor(hex: color == 1 ? "#185ABD" : color == 2 ? "#C42B1C" : "#1B1B1F") }
 }
 
+/// Typography for app chrome. Standard AppKit menus and controls use the system defaults.
+@MainActor enum WorkspaceFont {
+    static let title = NSFont.systemFont(ofSize: 28, weight: .semibold)
+    static let label = NSFont.systemFont(ofSize: 12)
+    static let emphasizedLabel = NSFont.systemFont(ofSize: label.pointSize, weight: .semibold)
+    static let body = NSFont.systemFont(ofSize: 14)
+    static let detail = NSFont.systemFont(ofSize: 11)
+    static let emphasizedDetail = NSFont.systemFont(ofSize: detail.pointSize, weight: .semibold)
+    static let numeric = NSFont.monospacedDigitSystemFont(ofSize: detail.pointSize, weight: .regular)
+    static let filePath = NSFont.monospacedSystemFont(ofSize: detail.pointSize, weight: .regular)
+}
+
 /// Fluent UI System Icons generated from the Android drawables by `macos/tools/generate-icons.py`.
 @MainActor enum FluentIcon {
     static let catalog: JSON = {
@@ -152,7 +164,7 @@ enum Palette {
             icon.draw(in: CGRect(x: (bounds.width - s.width) / 2 - shift, y: (bounds.height - s.height) / 2, width: s.width, height: s.height), from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
         }
         if let text {
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: Palette.text.withAlphaComponent(alpha)]
+            let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceFont.numeric, .foregroundColor: Palette.text.withAlphaComponent(alpha)]
             let size = (text as NSString).size(withAttributes: attributes)
             (text as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2 - shift, y: (bounds.height - size.height) / 2), withAttributes: attributes)
         }
@@ -192,7 +204,7 @@ enum Palette {
     override func accessibilityPerformPress() -> Bool { onPress?(); return true }
     override func draw(_ dirtyRect: NSRect) {
         if hovering && !isSelected { Palette.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 3, yRadius: 3).fill() }
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular), .foregroundColor: isSelected ? Palette.accent : Palette.text]
+        let attributes: [NSAttributedString.Key: Any] = [.font: isSelected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, .foregroundColor: isSelected ? Palette.accent : Palette.text]
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2 - 1), withAttributes: attributes)
         if isSelected { Palette.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: (bounds.width - size.width) / 2 - 4, y: bounds.height - 3, width: size.width + 8, height: 2), xRadius: 1, yRadius: 1).fill() }

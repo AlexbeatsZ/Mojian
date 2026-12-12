@@ -10,7 +10,14 @@ final class StoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
     }
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: temp) }
-    func create() throws -> CanonicalStore { try CanonicalStore(root: temp.appendingPathComponent("workspace"), create: true) }
+    func create() throws -> CanonicalStore {
+        let store = try CanonicalStore(root: temp.appendingPathComponent("workspace"), create: true)
+        let page = CanonicalStore.newPage(title: "开始书写")
+        let owner = Notebook(title: "测试文件夹")
+        owner.sections = [Section(id: owner.id, title: owner.title, pages: [page])]
+        try store.saveLibrary([owner], newPages: [PageDocument(notebook: owner.id, page: page.id)])
+        return store
+    }
     func testFolderLibraryAndSequentialRevisionPreserveUnknownFields() throws {
         let store = try create(), books = try store.loadLibrary(), page = books[0].pages[0]
         let head = try PageFileFormat.readHead(store.pageURL(notebook: books[0].id, page: page.id))
@@ -78,19 +85,21 @@ final class StoreTests: XCTestCase {
     @MainActor func testCleanNavigationAndViewportDoNotWriteCanonicalBytes() async throws {
         let store = try create(), prefsName = "com.meta.mojian.tests.\(UUID().uuidString)", prefs = UserDefaults(suiteName: prefsName)!
         defer { prefs.removePersistentDomain(forName: prefsName) }
-        let session = try DesktopSession(store: store, preferences: prefs), n = session.notebook!, p = session.page!
+        let session = try DesktopSession(store: store, preferences: prefs), p = session.page!
         let a = librarySnapshot(store.root)
-        session.remember(Viewport(scale: 64, x: 200, y: -5000)); session.dark.toggle(); try session.select(n, session.section, p); try session.flush()
+        session.remember(Viewport(scale: 64, x: 200, y: -5000)); session.dark.toggle(); try session.openPage(p.id); try session.flush()
         XCTAssertEqual(a, librarySnapshot(store.root))
     }
     @MainActor func testFailedSaveKeepsDirtyStateAndBlocksNavigation() async throws {
         let store = try create(), prefsName = "com.meta.mojian.tests.\(UUID().uuidString)", prefs = UserDefaults(suiteName: prefsName)!
         defer { prefs.removePersistentDomain(forName: prefsName) }
         let session = try DesktopSession(store: store, preferences: prefs), n = session.notebook!, p = session.page!
+        let next = try session.addPage(title: "另一页", paper: "A4")
+        try session.openPage(p.id)
         session.mutate { $0.strokes.append(Settings().stroke([InkSample(x: 10, y: 30)])) }
         let url = try store.pageURL(notebook: n.id, page: p.id)
         try Data("external".utf8).write(to: url, options: .atomic)
-        XCTAssertThrowsError(try session.select(n, nil, nil)); XCTAssertTrue(session.dirty); XCTAssertEqual(session.page?.id, p.id)
+        XCTAssertThrowsError(try session.openPage(next)); XCTAssertTrue(session.dirty); XCTAssertEqual(session.page?.id, p.id)
         XCTAssertEqual(session.document?.strokes.count, 1); XCTAssertNotNil(session.saveError)
     }
     @MainActor func testNativeCanvasAndSharedBackgroundCatalog() async throws {
@@ -110,10 +119,13 @@ final class StoreTests: XCTestCase {
         try store.writeAsset(bytes, notebook: original, page: page, name: "sample.bin")
         session.mutate { $0.objects.append(.object(["id": .string("image-test"), "kind": .number(2), "x": .number(10), "y": .number(20), "width": .number(100), "height": .number(80), "assetName": .string("sample.bin")])) }
         try session.flush()
-        let archive = temp.appendingPathComponent("notebook.mjn"), n = try session.exchangeNotebook()
-        try NotebookArchive.export(n, store: WorkspaceStore(root: store.root), to: archive)
-        try session.importNotebook(archive)
-        XCTAssertEqual(session.notebooks.count, 2); XCTAssertNotEqual(session.notebook?.id, original)
+        let archive = temp.appendingPathComponent("folder.mjn")
+        try session.exportFolder(original, to: archive)
+        try session.importFolder(archive)
+        XCTAssertEqual(session.notebooks.count, 2); XCTAssertEqual(session.page?.id, page)
+        let imported = try XCTUnwrap(session.selectedFolder?.directPages?.pages.first)
+        try session.openPage(imported.id)
+        XCTAssertNotEqual(session.notebook?.id, original)
         let d = session.document!, name = d.objects[0]["assetName"].string
         XCTAssertEqual(try Data(contentsOf: store.assetURL(name, document: d)), bytes)
         XCTAssertNotEqual(session.page?.json["appearance"], .null)

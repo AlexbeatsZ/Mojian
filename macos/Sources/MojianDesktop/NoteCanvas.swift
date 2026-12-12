@@ -16,6 +16,7 @@ import MojianCore
     private var start = CGPoint.zero
     private var previous = CGPoint.zero
     private var gesture = ""
+    var hasActiveEdit: Bool { !gesture.isEmpty && gesture != "pan" }
     private var resizeHandle: Int?
     private var originalBounds = CGRect.null
     private var startTime = 0.0
@@ -28,10 +29,12 @@ import MojianCore
         super.init(frame: .zero)
         wantsLayer = true; layer?.backgroundColor = NSColor(hex: "#0A0A0A").cgColor
         setAccessibilityLabel("笔记画布"); setAccessibilityRole(.group)
+        renderer.stagedAsset = { [weak session] name in session?.stagedAsset(name) }
         if let d = session.document { renderer.bind(d) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
     func rebind(resetViewport: Bool = false) {
+        renderer.store = session.store
         if resetViewport { viewport = session.viewport(); selected.removeAll() }
         if let d = session.document { renderer.bind(d) }
         needsDisplay = true
@@ -43,8 +46,11 @@ import MojianCore
     override func draw(_ dirtyRect: NSRect) {
         NSColor(hex: "#0A0A0A").setFill(); bounds.fill()
         guard let d = session.document, let page = session.displayPage, let c = NSGraphicsContext.current?.cgContext else {
-            let text = session.store.readOnly ? "选择一个页面开始阅读" : "创建或选择一个页面"
-            (text as NSString).draw(at: CGPoint(x: 40, y: 80), withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.secondaryLabelColor]); return
+            let text: String
+            if session.needsSyncRecovery { text = "等待恢复笔记库" }
+            else if session.store.readOnly { text = "选择一个页面开始阅读" }
+            else { text = "创建或选择一个页面" }
+            (text as NSString).draw(at: CGPoint(x: 40, y: 80), withAttributes: [.font: WorkspaceFont.body, .foregroundColor: NSColor.secondaryLabelColor]); return
         }
         c.saveGState(); c.translateBy(x: viewport.x, y: viewport.y); c.scaleBy(x: viewport.scale, y: viewport.scale)
         renderer.drawPaper(page, in: c, visible: visibleDocument, scale: viewport.scale)
@@ -220,7 +226,7 @@ import MojianCore
         else { super.keyDown(with: event) }
     }
     override func cancelOperation(_ sender: Any?) {
-        if !gesture.isEmpty, let before { session.document = before; rebind() }
+        if gesture == "transform" || gesture == "erase", let before { session.document = before; rebind() }
         gesture = ""; points.removeAll(); before = nil; selected.removeAll(); needsDisplay = true
     }
 }

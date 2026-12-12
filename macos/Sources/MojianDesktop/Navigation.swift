@@ -1,31 +1,52 @@
 import AppKit
 import MojianCore
 
-/// Black pane rows: notebooks and recursively nested sections, never pages (`workspace-ui.md`).
-enum NavRow { case notebook(Notebook, index: Int), section(Notebook, Section, depth: Int) }
-/// Gray pane rows: pages, with child-section headers only in recursive mode.
+/// A visible folder. A top-level folder's direct pages use an internal section with its ID.
+struct WorkspaceFolder {
+    let owner: Notebook
+    let folder: Section?
+
+    var id: String { folder?.id ?? owner.id }
+    var title: String { folder?.title ?? owner.title }
+    var children: [Section] { folder?.children ?? owner.sections.filter { $0.id != owner.id } }
+    var directPages: Section? { folder ?? owner.sections.first { $0.id == owner.id } }
+    var descendants: [Section] { children.flatMap(\.all) }
+}
+
+struct FolderRow {
+    let target: WorkspaceFolder
+    let depth: Int
+    let colorIndex: Int
+}
+
 enum PageRow { case header(Section, depth: Int), page(Notebook, Section, Page, depth: Int) }
-/// Hierarchy node carried by context-menu items.
-enum NavNode { case notebook(Notebook), section(Notebook, Section), page(Notebook, Section, Page) }
+/// IDs keep actions associated with the same item if a native sheet spans a reload.
+enum NavNode { case folder(String), page(String) }
 
 /// Draw-based navigation row; avoids per-row Auto Layout for libraries with hundreds of pages.
 @MainActor final class PaneRowView: NSView {
-    enum Kind { case notebook, section, header, page }
+    enum Kind { case folder, header, page }
     struct Model {
         var kind = Kind.page, title = "", subtitle = "", depth = 0, accent = Palette.accent
-        var expanded = false, hasChildren = false, selected = false, active = false, pdf = false
+        var expanded = false, hasChildren = false, selected = false, pdf = false
     }
-    var model = Model() { didSet { needsDisplay = true; setAccessibilityLabel(model.title) } }
+    var model = Model() {
+        didSet {
+            needsDisplay = true
+            setAccessibilityLabel(model.title)
+            setAccessibilityCustomActions(model.hasChildren ? [NSAccessibilityCustomAction(name: model.expanded ? "收起" : "展开") { [weak self] in
+                self?.onClick?(true, false)
+                return self != nil
+            }] : nil)
+        }
+    }
     var onClick: ((_ chevron: Bool, _ double: Bool) -> Void)?
     var onMenu: (() -> NSMenu?)?
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private var chevron: CGRect {
-        switch model.kind {
-        case .notebook: return CGRect(x: 5, y: 0, width: 24, height: bounds.height)
-        case .section: return CGRect(x: 14 + CGFloat(model.depth) * 15, y: 0, width: 24, height: bounds.height)
-        default: return .zero
-        }
+        guard model.kind == .folder else { return .zero }
+        return CGRect(x: 14 + CGFloat(model.depth) * 15, y: 0, width: 24, height: bounds.height)
     }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -36,40 +57,32 @@ enum NavNode { case notebook(Notebook), section(Notebook, Section), page(Noteboo
     override func draw(_ dirtyRect: NSRect) {
         let m = model
         switch m.kind {
-        case .notebook, .section:
+        case .folder:
             if m.selected { Palette.selected.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 2), xRadius: 2, yRadius: 2).fill() }
-            if m.hasChildren { drawChevron(in: chevron, expanded: m.expanded, color: m.kind == .notebook ? Palette.text : Palette.secondary) }
-            var x = chevron.maxX
-            if m.kind == .notebook {
-                FluentIcon.image("notebook", size: 22, tint: m.accent).draw(in: CGRect(x: x, y: (bounds.height - 22) / 2, width: 22, height: 22), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-                x += 30
-            } else {
-                m.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: x, y: (bounds.height - 22) / 2, width: 4, height: 22), xRadius: 2, yRadius: 2).fill()
-                x += 12
-            }
-            let strong = m.kind == .notebook ? m.active : m.selected
-            let color = m.kind == .notebook ? (m.active ? Palette.text : Palette.secondary) : (m.selected ? Palette.accent : Palette.text)
-            line(m.title, in: CGRect(x: x, y: 0, width: bounds.width - x - 10, height: bounds.height), size: 13, weight: strong ? .semibold : .regular, color: color)
+            if m.hasChildren { drawChevron(in: chevron, expanded: m.expanded, color: Palette.secondary) }
+            let x = chevron.maxX
+            m.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: x, y: (bounds.height - 22) / 2, width: 4, height: 22), xRadius: 2, yRadius: 2).fill()
+            line(m.title, in: CGRect(x: x + 12, y: 0, width: bounds.width - x - 22, height: bounds.height),
+                 font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, color: m.selected ? Palette.accent : Palette.text)
         case .header:
             let box = CGRect(x: 6, y: 5, width: bounds.width - 12, height: bounds.height - 5)
             Palette.toolbar.setFill(); NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
             let x = box.minX + 9 + CGFloat(m.depth) * 13
             m.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: x, y: box.midY - 9, width: 3, height: 18), xRadius: 1, yRadius: 1).fill()
-            line(m.title, in: CGRect(x: x + 11, y: box.minY, width: box.maxX - x - 19, height: box.height), size: 11, weight: .semibold, color: Palette.secondary)
+            line(m.title, in: CGRect(x: x + 11, y: box.minY, width: box.maxX - x - 19, height: box.height), font: WorkspaceFont.emphasizedDetail, color: Palette.secondary)
         case .page:
             let box = CGRect(x: 6, y: 1, width: bounds.width - 12, height: bounds.height - 2)
             if m.selected { Palette.selected.setFill(); NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill() }
             let x = box.minX + 13 + CGFloat(m.depth) * 13, right = box.maxX - (m.pdf ? 34 : 10)
             let titleHeight: CGFloat = m.subtitle.isEmpty ? box.height : 22
-            line(m.title, in: CGRect(x: x, y: m.subtitle.isEmpty ? box.minY : box.minY + 8, width: right - x, height: titleHeight), size: 13, weight: m.selected ? .semibold : .regular, color: Palette.text)
-            if !m.subtitle.isEmpty { line(m.subtitle, in: CGRect(x: x, y: box.minY + 30, width: right - x, height: 16), size: 10, weight: .regular, color: Palette.secondary) }
-            if m.pdf { line("PDF", in: CGRect(x: box.maxX - 34, y: box.minY, width: 30, height: box.height), size: 9, weight: .semibold, color: Palette.muted, center: true) }
+            line(m.title, in: CGRect(x: x, y: m.subtitle.isEmpty ? box.minY : box.minY + 8, width: right - x, height: titleHeight), font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, color: Palette.text)
+            if !m.subtitle.isEmpty { line(m.subtitle, in: CGRect(x: x, y: box.minY + 30, width: right - x, height: 16), font: WorkspaceFont.detail, color: Palette.secondary) }
+            if m.pdf { line("PDF", in: CGRect(x: box.maxX - 34, y: box.minY, width: 30, height: box.height), font: WorkspaceFont.emphasizedDetail, color: Palette.muted, center: true) }
         }
     }
-    private func line(_ text: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight, color: NSColor, center: Bool = false) {
+    private func line(_ text: String, in rect: CGRect, font: NSFont, color: NSColor, center: Bool = false) {
         guard rect.width > 4 else { return }
         let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail; style.alignment = center ? .center : .left
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
         let height = ceil(font.ascender - font.descender + font.leading)
         (text as NSString).draw(with: CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                 attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])

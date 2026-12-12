@@ -2,17 +2,20 @@ import AppKit
 import MojianCore
 
 @MainActor final class DesktopSession {
-    let store: CanonicalStore
+    private(set) var store: CanonicalStore
     private let preferences: UserDefaults
     private let preferenceKey: String
-    private let writer: DesktopWriter
+    private var writer: DesktopWriter
     private var delayedSave: DispatchWorkItem?
     private var histories = [String: ([PageDocument], [PageDocument])]()
+    private var inactiveHistoryBases = [String: PageDocument]()
     private(set) var notebooks: [Notebook]
     private(set) var notebook: Notebook?
     private(set) var section: Section?
     private(set) var page: Page?
-    private var browsedFolderID: String?
+    private var selectedFolderID: String?
+    private(set) var needsSyncRecovery = false
+    var syncActivationInProgress = false
     var document: PageDocument?
     var settings = Settings()
     var dark = true
@@ -33,12 +36,15 @@ import MojianCore
     private var generation = 0
     private var completionEpoch = 0
     private var libraryDirty = false
+    private var stagedAssets = [String: Data]()
     var syncStatus: String?
     var syncRevision: Int64?
-    var canEdit: Bool { !store.readOnly && page != nil }
+    var canManageFolders: Bool { !store.readOnly && !syncActivationInProgress && !needsSyncRecovery && !store.hasPendingStructure }
+    var canEdit: Bool { canManageFolders && page != nil }
     var canUndo: Bool { page.map { !(histories[$0.id]?.0.isEmpty ?? true) } ?? false }
     var canRedo: Bool { page.map { !(histories[$0.id]?.1.isEmpty ?? true) } ?? false }
     var status: String {
+        if needsSyncRecovery || store.hasPendingStructure { return syncStatus ?? "需要完成笔记库恢复" }
         if let saveError { return "保存失败：\(saveError.localizedDescription)" }
         if dirty { return "正在保存…" }
         if let syncStatus { return syncStatus }
@@ -62,67 +68,96 @@ import MojianCore
         lastPaper = preferences.string(forKey: "lastPaper") ?? "BOUNDLESS"
         if let ids = preferences.stringArray(forKey: preferenceKey + ":collapsed") { collapsed = Set(ids) }
         else { collapsed = Set(notebooks.flatMap(\.allSections).filter { !$0.expanded }.map(\.id)) }
-        if store.readOnly { browsedFolderID = preferences.string(forKey: preferenceKey + ":folder") }
+        selectedFolderID = preferences.string(forKey: preferenceKey + ":folder")
         let last = preferences.string(forKey: preferenceKey + ":page")
-        notebook = notebooks.first(where: { $0.pages.contains { $0.id == last } }) ?? notebooks.first
-        section = notebook?.allSections.first(where: { $0.pages.contains { $0.id == last } }) ?? notebook?.allSections.first
-        page = section?.pages.first(where: { $0.id == last }) ?? section?.pages.first
-        if store.readOnly, browsedFolderID.flatMap(folderLocation) == nil { browsedFolderID = section?.id ?? notebook?.id }
-        if let n = notebook, let p = page { document = try store.loadPage(notebook: n.id, page: p.id) }
-    }
-    /// Read-only navigation points at the visible folder independently of the open page.
-    var browsedFolder: (owner: Notebook, folder: Section?)? {
-        guard store.readOnly else { return nil }
-        if let id = browsedFolderID, let target = folderLocation(id) { return target }
-        if let notebook { return (notebook, section?.id == notebook.id ? nil : section) }
-        return notebooks.first.map { ($0, nil) }
+        try bindLibrary(notebooks, pageID: last, fallback: !preferences.bool(forKey: preferenceKey + ":restoreSelection"), preserveDocument: false)
     }
 
-    @discardableResult func browseFolder(_ id: String) -> Bool {
-        guard store.readOnly, folderLocation(id) != nil else { return false }
-        browsedFolderID = id
+    var selectedFolder: WorkspaceFolder? { selectedFolderID.flatMap { Self.folderLocation($0, in: notebooks) } }
+
+    @discardableResult func selectFolder(_ id: String) -> Bool {
+        guard Self.folderLocation(id, in: notebooks) != nil else { return false }
+        selectedFolderID = id
         preferences.set(id, forKey: preferenceKey + ":folder")
         return true
     }
 
-    private func folderLocation(_ id: String) -> (owner: Notebook, folder: Section?)? {
+    nonisolated static func folderLocation(_ id: String, in notebooks: [Notebook]) -> WorkspaceFolder? {
         for owner in notebooks {
-            if owner.id == id { return (owner, nil) }
-            if let folder = owner.allSections.first(where: { $0.id == id }) { return (owner, folder) }
+            if owner.id == id { return WorkspaceFolder(owner: owner, folder: nil) }
+            if let folder = owner.allSections.first(where: { $0.id == id }) { return WorkspaceFolder(owner: owner, folder: folder) }
+        }
+        return nil
+    }
+
+    func pageLocation(_ id: String) -> (Notebook, Section, Page)? { Self.pageLocation(id, in: notebooks) }
+
+    private static func pageLocation(_ id: String, in notebooks: [Notebook]) -> (Notebook, Section, Page)? {
+        for owner in notebooks {
+            for section in owner.allSections {
+                if let page = section.pages.first(where: { $0.id == id }) { return (owner, section, page) }
+            }
         }
         return nil
     }
 
     var displayPage: Page? { page.map { AppearanceBridge.display($0, dark: dark) } }
-    func reloadReadOnlyLibrary() throws {
-        guard store.readOnly else { throw MojianError.invalid("只读同步不能更新可编辑笔记库") }
-        let selectedPage = page?.id ?? preferences.string(forKey: preferenceKey + ":page")
-        let selectedNotebook = notebook?.id, selectedSection = section?.id
-        let loaded = try store.loadLibrary()
-        let n = loaded.first(where: { $0.pages.contains { $0.id == selectedPage } })
-            ?? loaded.first(where: { $0.id == selectedNotebook }) ?? loaded.first
-        let s = n?.allSections.first(where: { $0.pages.contains { $0.id == selectedPage } })
-            ?? n?.allSections.first(where: { $0.id == selectedSection }) ?? n?.allSections.first
-        let p = s?.pages.first(where: { $0.id == selectedPage }) ?? s?.pages.first
-        let d = try p.flatMap { p in try n.map { try store.loadPage(notebook: $0.id, page: p.id) } }
-        notebooks = loaded; notebook = n; section = s; page = p; document = d
-        if browsedFolderID.flatMap(folderLocation) == nil { browsedFolderID = s?.id ?? n?.id }
-        histories.removeAll(); savePreferences()
+
+    private func bindLibrary(_ loaded: [Notebook], pageID: String?, fallback: Bool, preserveDocument: Bool) throws {
+        let located = pageID.flatMap { Self.pageLocation($0, in: loaded) }
+        let folder = selectedFolderID.flatMap { Self.folderLocation($0, in: loaded) }
+            ?? located.map { WorkspaceFolder(owner: $0.0, folder: $0.1.id == $0.0.id ? nil : $0.1) }
+            ?? loaded.first.map { WorkspaceFolder(owner: $0, folder: nil) }
+        let first = fallback ? loaded.lazy.compactMap { owner -> (Notebook, Section, Page)? in
+            for section in owner.allSections { if let page = section.pages.first { return (owner, section, page) } }
+            return nil
+        }.first : nil
+        let next = located ?? first
+        if let document, document.pageID != next?.2.id { rememberHistoryBase(document) }
+        let nextDocument = try next.map { owner, _, page -> PageDocument in
+            if preserveDocument, var document, document.pageID == page.id {
+                document.json["notebookId"] = .string(owner.id)
+                return document
+            }
+            return try store.loadPage(notebook: owner.id, page: page.id)
+        }
+        notebooks = loaded; (notebook, section, page) = (next?.0, next?.1, next?.2)
+        selectedFolderID = folder?.id; document = nextDocument
     }
-    func suspendReadOnlyLibrary() {
-        guard store.readOnly else { return }
+
+    func reloadLibrary() throws {
+        let before = document
+        let currentID = page?.id ?? (needsSyncRecovery ? preferences.string(forKey: preferenceKey + ":page") : nil)
+        try bindLibrary(store.loadLibrary(), pageID: currentID, fallback: false, preserveDocument: false)
+        if let before, let current = document, before.pageID == current.pageID { validateHistory(current, against: before) }
+        needsSyncRecovery = false; savePreferences()
+    }
+
+    func suspendLibrary() {
+        needsSyncRecovery = true
         notebooks = []; notebook = nil; section = nil; page = nil; document = nil
-        histories.removeAll()
+        histories.removeAll(); inactiveHistoryBases.removeAll()
+    }
+
+    func replaceStore(_ replacement: CanonicalStore) throws {
+        guard CanonicalStore.canonicalRoot(replacement.root) == CanonicalStore.canonicalRoot(store.root), !dirty else { throw MojianError.invalid("无法启用笔记编辑") }
+        let previous = store
+        store = replacement
+        do { try reloadLibrary() } catch { store = previous; throw error }
+        writer = DesktopWriter(store: replacement)
     }
     func savePreferences() {
         preferences.set(try? JSONEncoder().encode(settings), forKey: "drawing")
         preferences.set(dark, forKey: "darkPages"); preferences.set(defaultBackground, forKey: "defaultBackground")
-        preferences.set(page?.id, forKey: preferenceKey + ":page")
+        if !needsSyncRecovery {
+            preferences.set(page?.id, forKey: preferenceKey + ":page")
+            preferences.set(true, forKey: preferenceKey + ":restoreSelection")
+        }
         preferences.set(try? JSONEncoder().encode(presets), forKey: "toolPresets"); preferences.set(activePreset, forKey: "activePreset")
         preferences.set(mouseWriting, forKey: "mouseWriting"); preferences.set(lastPaper, forKey: "lastPaper")
         preferences.set(showSectionPane, forKey: "showSectionPane"); preferences.set(showPagePane, forKey: "showPagePane")
         preferences.set(Array(collapsed).sorted(), forKey: preferenceKey + ":collapsed")
-        if store.readOnly { preferences.set(browsedFolderID, forKey: preferenceKey + ":folder") }
+        preferences.set(selectedFolderID, forKey: preferenceKey + ":folder")
     }
     func isCollapsed(_ id: String) -> Bool { collapsed.contains(id) }
     func toggleCollapsed(_ id: String) {
@@ -152,21 +187,36 @@ import MojianCore
         guard let id = page?.id else { return }
         preferences.set([viewport.scale, viewport.x, viewport.y], forKey: preferenceKey + ":view:" + id)
     }
-    func select(_ n: Notebook, _ s: Section?, _ p: Page?) throws {
+    func openPage(_ id: String) throws {
+        guard !needsSyncRecovery, let (owner, folder, page) = pageLocation(id) else { throw MojianError.invalid("页面已不存在") }
+        guard self.page?.id != id else { return }
         try flush()
-        let next = try p.map { try store.loadPage(notebook: n.id, page: $0.id) }
-        notebook = n; section = s; page = p; document = next
+        let next = try store.loadPage(notebook: owner.id, page: page.id)
+        if let document { rememberHistoryBase(document) }
+        if let baseline = inactiveHistoryBases.removeValue(forKey: id) { validateHistory(next, against: baseline) }
+        notebook = owner; section = folder; self.page = page; document = next
         savePreferences(); changed?()
     }
-    func mutate(_ action: (inout PageDocument) -> Void) {
+    func mutate(assets: [String: Data] = [:], _ action: (inout PageDocument) -> Void) {
         guard canEdit, var d = document else { return }
         let before = d; action(&d)
         guard d != before else { return }
+        stagedAssets.merge(assets) { _, replacement in replacement }
         pushUndo(before); document = d; contentChanged()
     }
+    func stagedAsset(_ name: String) -> Data? { stagedAssets[name] }
     func commitPreview(_ before: PageDocument) {
         guard canEdit, document != before else { return }
         pushUndo(before); contentChanged()
+    }
+    private func rememberHistoryBase(_ document: PageDocument) {
+        if histories[document.pageID] != nil { inactiveHistoryBases[document.pageID] = document }
+    }
+    private func validateHistory(_ current: PageDocument, against baseline: PageDocument) {
+        func body(_ document: PageDocument) -> [String: JSON] {
+            document.json.dictionary.filter { !["notebookId", "revision", "updatedAt"].contains($0.key) }
+        }
+        if body(current) != body(baseline) { histories[current.pageID] = nil }
     }
     private func pushUndo(_ before: PageDocument) {
         var h = histories[before.pageID] ?? ([], [])
@@ -196,10 +246,11 @@ import MojianCore
         guard dirty, let d = document else { return }
         let epoch = completionEpoch
         let current = generation, library: JSON? = libraryDirty ? .array(notebooks.map(\.json)) : nil
-        writer.enqueue(d, library: library, generation: current) { [weak self] result in
+        writer.enqueue(d, library: library, assets: stagedAssets, generation: current) { [weak self] result in
             guard let self, self.completionEpoch == epoch, self.page?.id == d.pageID else { return }
             switch result {
-            case .success:
+            case .success(let assets):
+                for name in assets { self.stagedAssets[name] = nil }
                 if self.generation == current { self.dirty = false; self.libraryDirty = false }; self.saveError = nil
             case .failure(let error): self.saveError = error; self.dirty = true
             }
@@ -211,59 +262,78 @@ import MojianCore
         delayedSave?.cancel(); delayedSave = nil; completionEpoch += 1
         do {
             let library: JSON? = libraryDirty ? .array(notebooks.map(\.json)) : nil
-            try writer.flush(dirty ? document : nil, library: library, generation: generation)
+            try writer.flush(dirty ? document : nil, library: library, assets: stagedAssets, generation: generation)
+            stagedAssets.removeAll()
             dirty = false; libraryDirty = false; saveError = nil; savePreferences()
         } catch { saveError = error; dirty = true; changed?(); throw error }
     }
     func undo() {
         guard canEdit, let d = document, var h = histories[d.pageID], let prior = h.0.popLast() else { return }
-        h.1.append(d); histories[d.pageID] = h; document = prior; contentChanged()
+        h.1.append(d); histories[d.pageID] = h; document = reowned(prior, by: d.notebookID); contentChanged()
     }
     func redo() {
         guard canEdit, let d = document, var h = histories[d.pageID], let next = h.1.popLast() else { return }
-        h.0.append(d); histories[d.pageID] = h; document = next; contentChanged()
+        h.0.append(d); histories[d.pageID] = h; document = reowned(next, by: d.notebookID); contentChanged()
     }
     func choose(_ tool: PenTool) {
         if let preset = presets.first(where: { $0.tool == tool && $0.id == activePreset }) ?? presets.first(where: { $0.tool == tool }) { apply(preset) }
         else { settings.tool = tool; savePreferences(); changed?() }
     }
-    func addPage(title: String, paper: String, background: String? = nil, in target: Section? = nil) throws {
-        guard !store.readOnly, let n = notebook, let s = target ?? section else { throw MojianError.invalid("请先选择可编辑分区") }
+    func editTree(_ change: (inout WorkspaceTree) throws -> Void) throws {
+        guard canManageFolders else { throw MojianError.invalid("当前笔记库暂不可编辑") }
         try flush()
-        let p = CanonicalStore.newPage(title: title, paper: paper, background: background ?? defaultBackground)
-        let now = ISO8601DateFormatter().string(from: Date())
-        p.json["createdAt"] = .string(now); p.json["updatedAt"] = .string(now)
-        try store.writePage(PageDocument(notebook: n.id, page: p.id), incrementRevision: false)
-        s.pages.append(p)
-        do { try store.saveLibrary(notebooks) } catch { s.pages.removeAll { $0.id == p.id }; throw error }
-        try select(n, s, p)
+        var tree = WorkspaceTree(notebooks: notebooks.map { Notebook($0.json) })
+        try change(&tree)
+        try store.saveLibrary(tree.notebooks, newPages: tree.newPages, newAssets: tree.newAssets)
+        if let folderID = tree.selectedFolderID { selectedFolderID = folderID }
+        if let expanded = tree.expandedFolderID { collapsed.remove(expanded) }
+        try bindLibrary(store.loadLibrary(), pageID: tree.openedPageID ?? page?.id, fallback: false, preserveDocument: true)
+        for id in tree.deletedPageIDs { histories[id] = nil; inactiveHistoryBases[id] = nil }
+        savePreferences(); changed?()
     }
-    func addNotebook(title: String) throws {
-        guard !store.readOnly else { throw MojianError.invalid("当前笔记库为只读") }; try flush()
-        let n = Notebook(title: title, sections: [Section(title: "笔记")]); notebooks.append(n)
-        do { try store.saveLibrary(notebooks) } catch { notebooks.removeLast(); throw error }
-        try select(n, n.sections.first, nil)
+
+    private func reowned(_ document: PageDocument, by owner: String) -> PageDocument {
+        var document = document
+        document.json["notebookId"] = .string(owner)
+        return document
     }
-    /// A notebook is always created at library root; a section under `parent`, or at the notebook root.
-    func addSection(title: String, in target: Notebook? = nil, parent: Section?) throws {
-        guard !store.readOnly, let n = target ?? notebook else { throw MojianError.invalid("请先打开可编辑笔记本") }; try flush()
-        let s = Section(title: title)
-        if let parent { parent.children.append(s) } else { n.sections.append(s) }
-        do { try store.saveLibrary(notebooks) } catch {
-            if let parent { parent.children.removeAll { $0.id == s.id } } else { n.sections.removeAll { $0.id == s.id } }; throw error
+
+    @discardableResult func addFolder(title: String, parentID: String? = nil) throws -> String {
+        let id = JSON.id("folder")
+        try editTree { tree in
+            try tree.addFolder(Section(id: id, title: title), parentID: parentID)
+            tree.selectedFolderID = id
+            tree.expandedFolderID = parentID
         }
-        if let parent { collapsed.remove(parent.id) }
-        try select(n, s, nil)
+        return id
     }
-    private func commitLibrary(_ change: () -> Void, revert: () -> Void) throws {
-        guard !store.readOnly else { throw MojianError.invalid("当前笔记库为只读") }; try flush()
-        change()
-        do { try store.saveLibrary(notebooks); changed?() } catch { revert(); throw error }
+
+    @discardableResult func addPage(title: String, paper: String, background: String? = nil, in folderID: String? = nil) throws -> String {
+        guard let targetID = folderID ?? selectedFolder?.id else { throw MojianError.invalid("请先选择文件夹") }
+        let new = CanonicalStore.newPage(title: title, paper: paper, background: background ?? defaultBackground)
+        let now = ISO8601DateFormatter().string(from: Date())
+        new.json["createdAt"] = .string(now); new.json["updatedAt"] = .string(now)
+        try editTree { tree in
+            let target = try tree.folder(targetID)
+            tree.directPages(target).pages.append(new)
+            tree.newPages.append(PageDocument(notebook: target.owner.id, page: new.id))
+            tree.selectedFolderID = targetID; tree.openedPageID = new.id
+        }
+        return new.id
     }
-    func rename(_ n: Notebook, _ title: String) throws { let old = n.title; try commitLibrary({ n.title = title }, revert: { n.title = old }) }
-    func rename(_ s: Section, _ title: String) throws { let old = s.title; try commitLibrary({ s.title = title }, revert: { s.title = old }) }
-    func rename(_ p: Page, _ title: String) throws { let old = p.title; try commitLibrary({ p.title = title }, revert: { p.title = old }) }
-    func renamePage(_ title: String) throws { if let page { try rename(page, title) } }
+
+    func rename(_ node: NavNode, to title: String) throws {
+        try editTree { tree in
+            switch node {
+            case .folder(let id):
+                let target = try tree.folder(id)
+                if let folder = target.folder { folder.title = title } else { target.owner.title = title }
+            case .page(let id): try tree.page(id).2.title = title
+            }
+        }
+    }
+
+    func renamePage(_ title: String) throws { if let page { try rename(.page(page.id), to: title) } }
     private func editAppearance(_ change: (inout JSON) -> Void) throws {
         guard canEdit, let page else { return }; try flush()
         let old = page.json
@@ -283,83 +353,66 @@ import MojianCore
             var value = item; change(&value); return value
         } }
     }
-    // MARK: Hierarchy deletion
-    /// The index commits first; page files then move to the macOS Trash so a mistaken delete is recoverable.
-    func delete(_ p: Page, from s: Section, in n: Notebook) throws {
-        guard let index = s.pages.firstIndex(where: { $0 === p }) else { return }
-        try commitLibrary({ s.pages.remove(at: index) }, revert: { s.pages.insert(p, at: index) })
-        finishDeletion(notebook: n.id, pages: [p.id], directory: false)
-    }
-    func delete(_ s: Section, in n: Notebook) throws {
-        var restore: (() -> Void)?
-        try commitLibrary({
-            if let i = n.sections.firstIndex(where: { $0 === s }) { n.sections.remove(at: i); restore = { n.sections.insert(s, at: i) }; return }
-            for parent in n.allSections { if let i = parent.children.firstIndex(where: { $0 === s }) { parent.children.remove(at: i); restore = { parent.children.insert(s, at: i) }; return } }
-        }, revert: { restore?() })
-        finishDeletion(notebook: n.id, pages: s.all.flatMap(\.pages).map(\.id), directory: false)
-    }
-    /// Deleting the last notebook leaves a fresh empty notebook, never the sample library.
-    func delete(_ n: Notebook) throws {
-        guard let index = notebooks.firstIndex(where: { $0 === n }) else { return }
-        let replacement = notebooks.count == 1 ? Notebook(title: "我的笔记本", sections: [Section(title: "笔记")]) : nil
-        try commitLibrary({ notebooks.remove(at: index); if let replacement { notebooks.append(replacement) } },
-                          revert: { notebooks.removeAll { $0 === replacement }; notebooks.insert(n, at: index) })
-        finishDeletion(notebook: n.id, pages: n.pages.map(\.id), directory: true)
-    }
-    private func finishDeletion(notebook id: String, pages: [String], directory: Bool) {
-        if directory { store.trashNotebook(id) } else { store.trash(notebook: id, pages: pages) }
-        for page in pages { histories[page] = nil }
-        let liveSection = section.map { s in notebooks.contains { $0.allSections.contains { $0 === s } } } ?? false
-        let livePage = page.map { p in notebooks.contains { $0.pages.contains { $0 === p } } } ?? liveSection
-        if livePage && liveSection { changed?(); return }
-        let n = notebooks.first { $0 === notebook } ?? notebooks.first
-        let s = liveSection ? section : n?.allSections.first
-        page = nil; document = nil; dirty = false
-        do { if let n { try select(n, s, s?.pages.first) } } catch { onError?(error) }
-        changed?()
-    }
-    func folderArchiveTarget(_ id: String? = nil) -> (owner: Notebook, folder: Section?)? {
-        if let id { return folderLocation(id) }
-        return store.readOnly ? browsedFolder : notebook.map { ($0, nil) }
-    }
-    func exchangeNotebook(_ target: Notebook? = nil) throws -> Notebook {
-        guard let target = target ?? notebook else { throw MojianError.invalid("请先打开文件夹") }
-        try flush()
-        let copy = Notebook(target.json)
-        for s in copy.allSections { s.pages = s.pages.map { AppearanceBridge.display($0) } }
-        return copy
-    }
-    func exportFolder(_ target: (owner: Notebook, folder: Section?), to url: URL) throws {
-        let archiveStore = WorkspaceStore(canonical: store)
-        if let folder = target.folder {
-            try flush()
-            let copy = Section(folder.json)
-            for s in copy.all { s.pages = s.pages.map { AppearanceBridge.display($0) } }
-            try NotebookArchive.exportSection(copy, in: target.owner, store: archiveStore, to: url)
-        } else {
-            try NotebookArchive.export(exchangeNotebook(target.owner), store: archiveStore, to: url)
+    func delete(_ node: NavNode) throws {
+        try editTree { tree in
+            switch node {
+            case .folder(let id):
+                let folder = try tree.folder(id)
+                tree.deletedPageIDs = (folder.directPages?.pages ?? []).map(\.id) + folder.descendants.flatMap(\.pages).map(\.id)
+                if let selected = selectedFolder?.id, selected == id || folder.descendants.contains(where: { $0.id == selected }) {
+                    tree.selectedFolderID = tree.parentID(of: folder)
+                }
+                _ = try tree.removeFolder(id)
+            case .page(let id):
+                let (_, folder, _) = try tree.page(id)
+                folder.pages.removeAll { $0.id == id }; tree.deletedPageIDs = [id]
+            }
         }
     }
-    func importNotebook(_ url: URL) throws {
-        guard !store.readOnly else { throw MojianError.invalid("请在本地可编辑笔记库中导入") }; try flush()
+
+    func exportFolder(_ id: String, to url: URL) throws {
+        guard let target = Self.folderLocation(id, in: notebooks) else { throw MojianError.invalid("文件夹已不存在") }
+        try flush()
+        let root = target.folder.map { Notebook(id: target.owner.id, title: $0.title, sections: [Section($0.json)]) }
+            ?? Notebook(target.owner.json)
+        let staging = URL(fileURLWithPath: "/tmp/.agents/mojian-macos-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        var archiveStore = WorkspaceStore(canonical: store)
+        let groupUsesSharedPDF = root.pages.contains { p in
+            let source = p.json["pdfPage"]["sourceOwnerPageId"].string
+            return !source.isEmpty && source != p.id
+        }
+        if groupUsesSharedPDF {
+            let staged = try WorkspaceStore(root: staging)
+            for page in root.pages {
+                let (metadata, document, assets) = try WorkspaceTree.archiveSnapshot(page, from: root.id, assigningOwner: page.id, store: store)
+                page.json = metadata
+                try staged.writePage(document)
+                for (name, bytes) in assets { try staged.writeAsset(bytes, notebook: root.id, page: page.id, name: name) }
+            }
+            archiveStore = staged
+        }
+        for s in root.allSections { s.pages = s.pages.map { AppearanceBridge.display($0) } }
+        if target.folder != nil, let section = root.sections.first {
+            try NotebookArchive.exportSection(section, in: root, store: archiveStore, to: url)
+        } else { try NotebookArchive.export(root, store: archiveStore, to: url) }
+    }
+
+    func importFolder(_ url: URL) throws {
+        guard canManageFolders else { throw MojianError.invalid("请在可编辑笔记库中导入") }
         let staging = URL(fileURLWithPath: "/tmp/.agents/mojian-macos-import-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staging) }
         let stagedStore = try WorkspaceStore(root: staging)
         let imported = try NotebookArchive.importNotebook(from: url, store: stagedStore)
-        for p in imported.pages {
-            AppearanceBridge.makeCanonical(p)
-            let d = try stagedStore.loadPage(notebook: imported.id, page: p.id)
-            let dir = try stagedStore.assets(notebook: imported.id, page: p.id)
-            if FileManager.default.fileExists(atPath: dir.path) {
-                for asset in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-                    try store.writeAsset(Data(contentsOf: asset), notebook: imported.id, page: p.id, name: asset.lastPathComponent)
-                }
+        try editTree { tree in
+            for p in imported.pages {
+                AppearanceBridge.makeCanonical(p)
+                tree.newPages.append(try stagedStore.loadPage(notebook: imported.id, page: p.id))
+                let dir = try stagedStore.assets(notebook: imported.id, page: p.id)
+                tree.newAssets[p.id] = try WorkspaceTree.loadAssets(dir)
             }
-            try store.writePage(d, incrementRevision: false)
+            tree.notebooks.append(imported); tree.selectedFolderID = imported.id
         }
-        notebooks.append(imported)
-        do { try store.saveLibrary(notebooks) } catch { notebooks.removeLast(); throw error }
-        let s = imported.allSections.first; try select(imported, s, s?.pages.first)
     }
 }
 
@@ -369,19 +422,24 @@ private final class DesktopWriter: @unchecked Sendable {
     private let store: CanonicalStore
     private var savedGeneration = 0
     init(store: CanonicalStore) { self.store = store }
-    private func persist(_ document: PageDocument?, library: JSON?, generation: Int) throws {
-        guard generation > savedGeneration else { return }
-        if let document { _ = try store.writePage(document) }
-        if let library { try store.saveLibrarySnapshot(library) }
-        savedGeneration = generation
+    private var publishedAssets = Set<String>()
+    private func persist(_ document: PageDocument?, library: JSON?, assets: [String: Data], generation: Int) throws -> Set<String> {
+        let staged = assets.filter { !publishedAssets.contains($0.key) }
+        if generation > savedGeneration {
+            if let document { try store.saveEditorSnapshot(document, library: library, newAssets: staged) }
+            savedGeneration = generation
+            publishedAssets.formUnion(staged.keys)
+        }
+        return Set(assets.keys.filter { publishedAssets.contains($0) })
     }
-    func enqueue(_ document: PageDocument, library: JSON?, generation: Int, completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
+    func enqueue(_ document: PageDocument, library: JSON?, assets: [String: Data], generation: Int,
+                 completion: @escaping @MainActor @Sendable (Result<Set<String>, Error>) -> Void) {
         queue.async {
-            let result = Result { try self.persist(document, library: library, generation: generation) }
+            let result = Result { try self.persist(document, library: library, assets: assets, generation: generation) }
             DispatchQueue.main.async { completion(result) }
         }
     }
-    func flush(_ document: PageDocument?, library: JSON?, generation: Int) throws {
-        try queue.sync { try persist(document, library: library, generation: generation) }
+    func flush(_ document: PageDocument?, library: JSON?, assets: [String: Data], generation: Int) throws {
+        _ = try queue.sync { try persist(document, library: library, assets: assets, generation: generation) }
     }
 }

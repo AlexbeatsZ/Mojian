@@ -18,7 +18,7 @@ import MojianCore
         theme.addItems(withTitles: ["暗色", "浅色"])
         mouse.addItems(withTitles: ["选择对象", "使用当前工具书写"])
         for control in [pageMode, background, theme, mouse, pinch] { control.target = self; control.action = #selector(changed(_:)) }
-        func label(_ text: String) -> NSTextField { let l = NSTextField(labelWithString: text); l.alignment = .right; return l }
+        func label(_ text: String) -> NSTextField { let l = NSTextField(labelWithString: text); l.font = WorkspaceFont.label; l.alignment = .right; return l }
         let grid = NSGridView(views: [
             [label("页面列表："), pageMode], [label("新建页默认背景："), background], [label("页面主题（所有页面）："), theme],
             [label("鼠标与触控板："), mouse], [NSGridCell.emptyContentView, pinch]

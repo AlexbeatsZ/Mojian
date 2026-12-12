@@ -27,10 +27,7 @@ enum RibbonTab: Int, CaseIterable {
     private let statusLabel = NSTextField(labelWithString: "")
     var tabButtons = [TabButton]()
     var tab = RibbonTab.draw
-    private var navRows = [NavRow](), pageRows = [PageRow]()
-    /// Black-pane focus and gray-pane root; a deep recursive page never moves it.
-    private(set) var root: Section?
-    private var notebookFocused = false
+    private var navRows = [FolderRow](), pageRows = [PageRow]()
     private(set) var fullPage = false
     private var transientSections = false, transientPages = false
     private var railButtons = [RibbonButton](), floatingButtons = [RibbonButton]()
@@ -42,18 +39,21 @@ enum RibbonTab: Int, CaseIterable {
     var popoverPreset: String?
     var lastPopoverClose: (String, Date)?
     private var clipboard: (PageDocument, [String: Data], Int)?
+    private var hierarchyClipboard: (node: NavNode, operation: FolderTransfer, changeCount: Int)?
+    private var listInsets = [NSLayoutConstraint]()
     var closeHandler: (() -> Void)?
-    var readOnlySync: ReadOnlySyncController?
+    var sync: MacSyncController?
+    var configuresSync = false
+    var configureSync: (() -> Void)?
 
-    init(session: DesktopSession) {
+    init(session: DesktopSession, persistWindowFrame: Bool = true) {
         self.session = session; canvas = NoteCanvas(session: session)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.minSize = CGSize(width: 960, height: 600); window.title = "墨笺"
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.backgroundColor = Palette.chrome
         window.tabbingMode = .disallowed; window.appearance = NSAppearance(named: .darkAqua)
         super.init(window: window); window.delegate = self
-        if !["--smoke-test", "--verify-reopen", "--ui-snapshots"].contains(where: CommandLine.arguments.contains) { window.setFrameAutosaveName("MojianMacMainWindow") }; window.center()
-        root = session.section
+        if persistWindowFrame { window.setFrameAutosaveName("MojianMacMainWindow") }; window.center()
         let toolbar = NSToolbar(identifier: "MojianRibbonTabs"); toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
         window.toolbar = toolbar; window.toolbarStyle = .unifiedCompact
         buildContent()
@@ -95,15 +95,16 @@ enum RibbonTab: Int, CaseIterable {
         railStack.translatesAutoresizingMaskIntoConstraints = false; rail.addSubview(railStack)
 
         sectionPane.right = true; pagePane.right = true
-        let addSection = RibbonButton(icon: "add", tip: "新建笔记本或分区", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] b in self?.showAddMenu(b) }
+        let addSection = RibbonButton(icon: "add", tip: "新建文件夹", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] b in self?.showAddMenu(b) }
         let addPage = RibbonButton(icon: "add", tip: "新建页面", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] _ in self?.newPage(nil) }
-        addSection.isHidden = session.store.readOnly; addPage.isHidden = session.store.readOnly
         keyed["addSection"] = addSection; keyed["addPage"] = addPage
         for (pane, add, header, list) in [(sectionPane, addSection, 44.0, sectionList), (pagePane, addPage, 48.0, pageList)] {
             pane.addSubview(add); pane.addSubview(list.scroll)
+            let inset = list.scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: session.store.readOnly ? 0 : header)
+            listInsets.append(inset)
             NSLayoutConstraint.activate([
                 add.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -7), add.centerYAnchor.constraint(equalTo: pane.topAnchor, constant: header / 2),
-                list.scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: session.store.readOnly ? 0 : header), list.scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+                inset, list.scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
                 list.scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -1), list.scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor)
             ])
         }
@@ -122,7 +123,7 @@ enum RibbonTab: Int, CaseIterable {
         for b in floatingButtons { b.resting = Palette.canvasAction }
         floatingStack = NSStackView(views: floatingButtons); floatingStack.orientation = .vertical; floatingStack.spacing = 4; floatingStack.translatesAutoresizingMaskIntoConstraints = false
         statusBadge.top = true; statusBadge.left = true
-        statusLabel.font = .systemFont(ofSize: 11); statusLabel.textColor = Palette.secondary; statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = WorkspaceFont.detail; statusLabel.lineBreakMode = .byTruncatingTail; statusLabel.textColor = Palette.secondary; statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusBadge.addSubview(statusLabel)
         for v in [actions, floatingStack, statusBadge] as [NSView] { canvasHost.addSubview(v) }
         NSLayoutConstraint.activate([
@@ -131,7 +132,8 @@ enum RibbonTab: Int, CaseIterable {
             actions.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 7), actions.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor, constant: -7),
             floatingStack.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 8), floatingStack.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor, constant: 8),
             // Sync/save status: compact bottom-right overlay with zero right/bottom margin.
-            statusBadge.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor), statusBadge.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
+            statusBadge.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor),
+            statusBadge.widthAnchor.constraint(lessThanOrEqualTo: canvasHost.widthAnchor), statusBadge.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: statusBadge.leadingAnchor, constant: 8), statusLabel.trailingAnchor.constraint(equalTo: statusBadge.trailingAnchor, constant: -8),
             statusLabel.topAnchor.constraint(equalTo: statusBadge.topAnchor, constant: 4), statusLabel.bottomAnchor.constraint(equalTo: statusBadge.bottomAnchor, constant: -4)
         ])
@@ -173,22 +175,16 @@ enum RibbonTab: Int, CaseIterable {
         sectionList.height = { _ in 42 }
         sectionList.configure = { [weak self] view, row in
             guard let self, row < navRows.count else { return }
-            switch navRows[row] {
-            case .notebook(let n, let index):
-                let active = n === session.notebook
-                let browsed = session.browsedFolder
-                let selected = browsed.map { $0.owner === n && $0.folder == nil } ?? (active && notebookFocused)
-                view.model = .init(kind: session.store.readOnly ? .section : .notebook, title: n.title, accent: Palette.sections[index % 4], expanded: !session.isCollapsed(n.id),
-                                   hasChildren: n.sections.contains { $0.id != n.id }, selected: selected, active: active)
-                view.onClick = { [weak self] chevron, _ in chevron ? self?.toggle(n.id) : self?.selectNotebook(n) }
-                view.onMenu = { [weak self] in self?.contextMenu(.notebook(n)) }
-            case .section(let n, let s, let depth):
-                let focusedFolder = session.store.readOnly ? session.browsedFolder?.folder : root
-                view.model = .init(kind: .section, title: s.title, depth: depth, accent: Palette.sections[(depth + 1) % 4], expanded: !session.isCollapsed(s.id),
-                                   hasChildren: !s.children.isEmpty, selected: s === focusedFolder && (session.store.readOnly || !notebookFocused))
-                view.onClick = { [weak self] chevron, _ in chevron ? self?.toggle(s.id) : self?.selectSection(n, s) }
-                view.onMenu = { [weak self] in self?.contextMenu(.section(n, s)) }
+            let (target, depth, color) = (navRows[row].target, navRows[row].depth, navRows[row].colorIndex)
+            view.model = .init(kind: .folder, title: target.title, depth: depth, accent: Palette.sections[color],
+                               expanded: !session.isCollapsed(target.id), hasChildren: !target.children.isEmpty,
+                               selected: session.selectedFolder?.id == target.id)
+            view.onClick = { [weak self] arrow, _ in
+                guard let self else { return }
+                if arrow { session.toggleCollapsed(target.id); refresh() }
+                else if session.selectFolder(target.id) { refresh() }
             }
+            view.onMenu = { [weak self] in self?.contextMenu(.folder(target.id)) }
         }
         pageList.count = { [weak self] in self?.pageRows.count ?? 0 }
         pageList.height = { [weak self] row in
@@ -201,99 +197,113 @@ enum RibbonTab: Int, CaseIterable {
             case .header(let s, let depth):
                 view.model = .init(kind: .header, title: s.title, depth: depth - 1, accent: Palette.sections[(depth + 1) % 4])
                 view.onClick = nil; view.onMenu = nil
-            case .page(let n, let s, let p, let depth):
-                view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: p.paneSubtitle, depth: depth, selected: p === session.page, pdf: p.isPDF)
+            case .page(_, _, let p, let depth):
+                view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: p.paneSubtitle,
+                                   depth: depth, selected: p.id == session.page?.id, pdf: p.isPDF)
                 view.onClick = { [weak self] _, double in
                     guard let self else { return }
-                    if double && !session.store.readOnly { renamePage(nil) } else if p !== session.page {
-                        navigate(n, s, p, root: root, focusNotebook: false, keepBrowsedFolder: true)
-                    }
+                    if double && session.canManageFolders { promptRename(.page(p.id)) }
+                    else { navigate(to: p.id) }
                 }
-                view.onMenu = { [weak self] in self?.contextMenu(.page(n, s, p)) }
+                view.onMenu = { [weak self] in self?.contextMenu(.page(p.id)) }
             }
         }
     }
+
     private func rebuildRows() {
         navRows = []
-        for (index, n) in session.notebooks.enumerated() {
-            navRows.append(.notebook(n, index: index))
-            guard !session.isCollapsed(n.id) else { continue }
-            func add(_ s: Section, _ depth: Int) {
-                navRows.append(.section(n, s, depth: depth))
-                if !session.isCollapsed(s.id) { for child in s.children { add(child, depth + 1) } }
+        func addFolder(_ folder: WorkspaceFolder, depth: Int, color: Int) {
+            navRows.append(FolderRow(target: folder, depth: depth, colorIndex: color))
+            if !session.isCollapsed(folder.id) {
+                for child in folder.children {
+                    addFolder(WorkspaceFolder(owner: folder.owner, folder: child), depth: depth + 1, color: (color + 1) % Palette.sections.count)
+                }
             }
-            for s in n.sections where s.id != n.id { add(s, session.store.readOnly ? 1 : 0) }
+        }
+        for (i, owner) in session.notebooks.enumerated() {
+            addFolder(WorkspaceFolder(owner: owner, folder: nil), depth: 0, color: i % Palette.sections.count)
         }
         pageRows = []
-        let focus = session.store.readOnly ? session.browsedFolder : session.notebook.map { ($0, root) }
-        guard let (n, folder) = focus else { return }
-        func add(_ section: Section, depth: Int) {
-            // Header depth matches the black pane, so its color bar is the same section color.
-            if depth > 0 { pageRows.append(.header(section, depth: depth)) }
-            for p in section.pages { pageRows.append(.page(n, section, p, depth: depth)) }
-            if session.settings.recursivePages { for child in section.children { add(child, depth: depth + 1) } }
-        }
-        if let folder { add(folder, depth: 0) }
-        else if session.store.readOnly {
-            if let direct = n.sections.first(where: { $0.id == n.id }) { add(direct, depth: 0) }
+        guard let focus = session.selectedFolder else { return }
+        func addPages(_ folder: WorkspaceFolder, depth: Int) {
+            if depth > 0, let section = folder.folder { pageRows.append(.header(section, depth: depth)) }
+            if let direct = folder.directPages {
+                pageRows += direct.pages.map { PageRow.page(folder.owner, direct, $0, depth: depth) }
+            }
             if session.settings.recursivePages {
-                for child in n.sections where child.id != n.id { add(child, depth: 1) }
+                for child in folder.children { addPages(WorkspaceFolder(owner: folder.owner, folder: child), depth: depth + 1) }
             }
         }
+        addPages(focus, depth: 0)
     }
-    private func toggle(_ id: String) { session.toggleCollapsed(id); refresh() }
-    private func selectNotebook(_ n: Notebook) {
-        if session.store.readOnly { if session.browseFolder(n.id) { refresh() }; return }
-        if let direct = n.sections.first(where: { $0.id == n.id }) {
-            navigate(n, direct, direct.pages.first, root: direct, focusNotebook: true); return
-        }
-        if n === session.notebook { notebookFocused = true; refresh(); return }
-        let s = n.allSections.first
-        navigate(n, s, s?.pages.first, root: s, focusNotebook: true)
-    }
-    private func selectSection(_ n: Notebook, _ s: Section) {
-        if session.store.readOnly { if session.browseFolder(s.id) { refresh() }; return }
-        if s === root && n === session.notebook && !notebookFocused { return }
-        let candidates = session.settings.recursivePages ? s.all : [s]
-        let owner = candidates.first { !$0.pages.isEmpty } ?? s
-        navigate(n, owner, owner.pages.first, root: s, focusNotebook: false)
-    }
-    func navigate(_ n: Notebook, _ s: Section?, _ p: Page?, root target: Section?, focusNotebook: Bool,
-                  keepBrowsedFolder: Bool = false) {
-        do {
-            try session.select(n, s, p)
-            root = target ?? s; notebookFocused = focusNotebook
-            if session.store.readOnly && !keepBrowsedFolder {
-                session.browseFolder(focusNotebook ? n.id : (root?.id ?? n.id))
-            }
-            canvas.rebind(resetViewport: true); refresh(reloadTree: true)
-        } catch { showError(error); refresh() }
-    }
-    func applyReadOnlySync(_ publish: () throws -> Void) throws {
-        let oldPage = session.page?.id, oldRoot = root?.id
-        canvas.cancelOperation(nil); session.remember(canvas.viewport)
-        do {
-            try publish(); try session.reloadReadOnlyLibrary()
-            root = session.notebook?.allSections.first { $0.id == oldRoot } ?? session.section
-            canvas.rebind(resetViewport: oldPage != session.page?.id); refresh(reloadTree: true)
-        } catch {
-            session.suspendReadOnlyLibrary(); root = nil
-            canvas.rebind(); refresh(reloadTree: true); throw error
+
+    func navigate(to id: String, selectOwner: Bool = false) {
+        guard let (_, folder, _) = session.pageLocation(id) else { return }
+        run {
+            if canvas.hasActiveEdit { canvas.cancelOperation(nil) }
+            try session.openPage(id)
+            if selectOwner { session.selectFolder(folder.id) }
         }
     }
-    @objc func synchronizeReadOnly(_ sender: Any?) { readOnlySync?.request() }
+
+    var canApplySync: Bool {
+        !canvas.hasActiveEdit && window?.attachedSheet == nil && NSApp.modalWindow == nil
+            && (window?.firstResponder as? NSTextView)?.hasMarkedText() != true
+    }
+
+    func applySync(_ publish: () throws -> Void) throws {
+        guard canApplySync, !session.dirty, session.saveError == nil else { throw SyncEditorBusy() }
+        let oldPage = session.page?.id
+        session.remember(canvas.viewport)
+        do { try publish() }
+        catch {
+            if MacSync.incomingExists(root: session.store.root) { suspendForRecovery() }
+            throw error
+        }
+        do { try session.reloadLibrary() }
+        catch { suspendForRecovery(); throw error }
+        canvas.rebind(resetViewport: oldPage != session.page?.id)
+        refresh(reloadTree: true)
+    }
+
+    func suspendForRecovery() {
+        if !session.needsSyncRecovery { session.suspendLibrary() }
+        canvas.rebind(); refresh(reloadTree: true)
+    }
+
+    @objc func synchronize(_ sender: Any?) { sync?.request(manual: true) }
+    func restoreWorkspace() throws {
+        guard canApplySync else { throw SyncEditorBusy() }
+        try session.store.recoverStructure()
+        // A failed atomic editor save may have both a recovery record and a dirty document.
+        // Keep its draft until the restored library accepts the original save.
+        if session.dirty { try session.flush() }
+        try applySync({})
+    }
+
+    @objc func recoverWorkspace(_ sender: Any?) {
+        do { try restoreWorkspace() } catch { showError(error) }
+    }
+
+    @objc func activateSync(_ sender: Any?) { sync?.confirmActivation() }
+    @objc func pauseSync(_ sender: Any?) { sync?.togglePause() }
+    @objc func reviewSyncConflict(_ sender: Any?) { sync?.reviewConflict() }
+    @objc func openSyncConfiguration(_ sender: Any?) { configureSync?() }
+
     func refresh(reloadTree: Bool = false) {
-        if let r = root, !(session.notebook?.allSections.contains(where: { $0 === r }) ?? false) { root = nil }
-        if root == nil { root = session.section }
         rebuildRows()
         sectionList.table.reloadData(); pageList.table.reloadData()
         if reloadTree, let id = session.page?.id, let row = pageRows.firstIndex(where: { if case .page(_, _, let p, _) = $0 { return p.id == id }; return false }) {
             pageList.table.scrollRowToVisible(row)
         }
+        keyed["addSection"]?.isHidden = session.store.readOnly
+        keyed["addPage"]?.isHidden = session.store.readOnly
+        for (inset, height) in zip(listInsets, [44.0, 48.0]) { inset.constant = session.store.readOnly ? 0 : height }
         let title = session.page.map { $0.title.isEmpty ? "无标题页" : $0.title } ?? "墨笺"
         window?.title = title + (session.store.readOnly ? " — 只读" : "")
         window?.representedURL = session.store.root; window?.isDocumentEdited = session.dirty
         statusLabel.stringValue = session.status
+        statusLabel.toolTip = session.status
         statusLabel.textColor = session.saveError == nil ? Palette.secondary : .systemRed
         updateRibbonState(); canvas.needsDisplay = true
     }
@@ -301,48 +311,62 @@ enum RibbonTab: Int, CaseIterable {
     // MARK: Hierarchy commands
     private func showAddMenu(_ b: RibbonButton) {
         let menu = NSMenu(); menu.autoenablesItems = false
-        menu.addItem(item("新建笔记本", #selector(newNotebook(_:)), nil, enabled: !session.store.readOnly))
-        let target: NavNode? = notebookFocused || root == nil ? session.notebook.map { .notebook($0) } : session.notebook.flatMap { n in root.map { .section(n, $0) } }
-        menu.addItem(item("新建分区", #selector(newSectionAt(_:)), target, enabled: !session.store.readOnly && target != nil))
+        let selected = session.selectedFolder.map { NavNode.folder($0.id) }
+        menu.addItem(item("新建顶层文件夹…", #selector(newFolder(_:)), nil))
+        menu.addItem(item("新建子文件夹…", #selector(newFolder(_:)), selected, enabled: selected != nil))
+        if canPasteHierarchy(into: nil) { menu.addItem(item("粘贴到笔记库根目录", #selector(pasteHierarchy(_:)), nil)) }
         menu.popUp(positioning: nil, at: CGPoint(x: 0, y: b.bounds.height + 2), in: b)
     }
+
     func item(_ title: String, _ action: Selector, _ node: NavNode?, enabled: Bool = true, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; item.representedObject = node; item.isEnabled = enabled; return item
     }
-    /// Native context menus carry only operations that really exist on macOS.
-    private func contextMenu(_ node: NavNode) -> NSMenu? {
+
+    private var hierarchyPaste: (node: NavNode, operation: FolderTransfer)? {
+        guard let entry = hierarchyClipboard, entry.changeCount == NSPasteboard.general.changeCount else { return nil }
+        return (entry.node, entry.operation)
+    }
+
+    private func canPasteHierarchy(into target: String?) -> Bool {
+        guard session.canManageFolders, let source = hierarchyPaste else { return false }
+        return session.canTransfer(source.node, operation: source.operation, to: target)
+    }
+
+    func contextMenu(_ node: NavNode) -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
-        let writable = !session.store.readOnly
-        if writable { menu.addItem(item("重命名…", #selector(renameNode(_:)), node)) }
+        let writable = session.canManageFolders
         switch node {
-        case .notebook:
+        case .folder(let id):
             if writable {
-                menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node))
+                menu.addItem(item("新建子文件夹…", #selector(newFolder(_:)), node))
+                menu.addItem(item("新建页面…", #selector(newPage(_:)), node))
+                menu.addItem(item("粘贴", #selector(pasteHierarchy(_:)), node, enabled: canPasteHierarchy(into: id)))
                 menu.addItem(.separator())
             }
-            let label = writable ? "导出笔记本 (.mjn)…" : "导出文件夹 (.mjn)…"
-            menu.addItem(item(label, #selector(exportNotebook(_:)), node))
-        case .section:
-            if writable { menu.addItem(item("新建分区…", #selector(newSectionAt(_:)), node)) }
-            else { menu.addItem(item("导出文件夹 (.mjn)…", #selector(exportNotebook(_:)), node)) }
+            menu.addItem(item("导出文件夹 (.mjn)…", #selector(exportFolder(_:)), node))
         case .page:
-            if writable { menu.addItem(.separator()) }
-            menu.addItem(item("导出 PDF…", #selector(exportPDF(_:)), node)); menu.addItem(item("打印…", #selector(printPage(_:)), node))
+            menu.addItem(item("导出 PDF…", #selector(exportPDF(_:)), node))
+            menu.addItem(item("打印…", #selector(printPage(_:)), node))
         }
         if writable {
+            menu.addItem(.separator())
+            menu.addItem(item("重命名…", #selector(renameNode(_:)), node))
+            menu.addItem(item("剪切", #selector(cutHierarchy(_:)), node))
+            menu.addItem(item("复制", #selector(copyHierarchy(_:)), node))
+            menu.addItem(item("复制到…", #selector(transferNode(_:)), node))
+            let move = item("移动到…", #selector(transferNode(_:)), node); move.tag = 1; menu.addItem(move)
+            if case .folder = node {
+                let merge = item("合并到…", #selector(transferNode(_:)), node); merge.tag = 2; menu.addItem(merge)
+            }
             menu.addItem(.separator()); menu.addItem(item("删除…", #selector(deleteNode(_:)), node))
         }
-        return menu.items.isEmpty ? nil : menu
+        return menu
     }
-    /// Opens the page a menu item refers to before page-scoped output commands.
+
     private func focus(_ sender: Any?) -> Bool {
-        guard let node = (sender as? NSMenuItem)?.representedObject as? NavNode else { return true }
-        switch node {
-        case .page(let n, let s, let p) where p !== session.page:
-            navigate(n, s, p, root: root, focusNotebook: false, keepBrowsedFolder: true)
-            return session.page === p
-        default: return true
-        }
+        guard case .page(let id)? = (sender as? NSMenuItem)?.representedObject as? NavNode else { return true }
+        navigate(to: id)
+        return session.page?.id == id
     }
     func ask(_ message: String, value: String = "", informative: String? = nil, completion: @escaping (String) -> Void) {
         let alert = NSAlert(); alert.messageText = message; if let informative { alert.informativeText = informative }
@@ -360,63 +384,129 @@ enum RibbonTab: Int, CaseIterable {
         else { completion(alert.runModal()) }
     }
     func run(_ action: () throws -> Void) {
-        do { try action(); canvas.rebind(resetViewport: true); refresh(reloadTree: true) } catch { showError(error); refresh() }
+        let oldPage = session.page?.id
+        session.remember(canvas.viewport)
+        do {
+            try action(); canvas.rebind(resetViewport: session.page?.id != oldPage); refresh(reloadTree: true)
+        } catch { showError(error); refresh() }
     }
+
     @objc func renameNode(_ sender: NSMenuItem) {
         guard let node = sender.representedObject as? NavNode else { return }
+        promptRename(node)
+    }
+
+    private func promptRename(_ node: NavNode) {
+        guard session.canManageFolders else { return }
+        let (kind, title): (String, String)
         switch node {
-        case .notebook(let n): ask("重命名笔记本", value: n.title) { [weak self] t in self?.run { try self?.session.rename(n, t) } }
-        case .section(_, let s): ask("重命名分区", value: s.title) { [weak self] t in self?.run { try self?.session.rename(s, t) } }
-        case .page(_, _, let p): ask("重命名页面", value: p.title) { [weak self] t in self?.run { try self?.session.rename(p, t) } }
+        case .folder(let id):
+            guard let folder = DesktopSession.folderLocation(id, in: session.notebooks) else { return }
+            (kind, title) = ("文件夹", folder.title)
+        case .page(let id):
+            guard let (_, _, page) = session.pageLocation(id) else { return }
+            (kind, title) = ("页面", page.title)
+        }
+        ask("重命名\(kind)", value: title) { [weak self] name in
+            self?.run { try self?.session.rename(node, to: name) }
         }
     }
-    @objc func newSectionAt(_ sender: NSMenuItem) {
-        guard let node = sender.representedObject as? NavNode else { return }
-        let (n, parent): (Notebook, Section?) = { if case .section(let n, let s) = node { return (n, s) }; if case .notebook(let n) = node { return (n, nil) }; return (session.notebook!, nil) }()
-        ask(parent == nil ? "新建分区" : "新建子分区", value: "新分区") { [weak self] t in
-            self?.run { try self?.session.addSection(title: t, in: n, parent: parent); self?.root = self?.session.section; self?.notebookFocused = false }
-        }
-    }
+
     @objc func deleteNode(_ sender: NSMenuItem) {
-        guard let node = sender.representedObject as? NavNode else { return }
+        guard session.canManageFolders, let node = sender.representedObject as? NavNode else { return }
         let alert = NSAlert(); alert.alertStyle = .critical; alert.addButton(withTitle: "删除"); alert.addButton(withTitle: "取消")
         alert.buttons.first?.hasDestructiveAction = true
         switch node {
-        case .notebook(let n):
-            alert.messageText = "删除笔记本“\(n.title)”？"
-            alert.informativeText = "将同时删除其中 \(n.allSections.count) 个分区和 \(n.pages.count) 个页面。文件会移到废纸篓。"
-        case .section(_, let s):
-            alert.messageText = "删除分区“\(s.title)”？"
-            alert.informativeText = "将同时删除 \(s.all.count - 1) 个子分区和 \(s.all.flatMap(\.pages).count) 个页面。文件会移到废纸篓。"
-        case .page(_, _, let p):
-            alert.messageText = "删除页面“\(p.title.isEmpty ? "无标题页" : p.title)”？"; alert.informativeText = "页面文件和附件会移到废纸篓。"
+        case .folder(let id):
+            guard let target = DesktopSession.folderLocation(id, in: session.notebooks) else { return }
+            let childPages = target.descendants.flatMap(\.pages).count
+            let pages = (target.directPages?.pages.count ?? 0) + childPages
+            alert.messageText = "删除文件夹“\(target.title)”？"
+            alert.informativeText = "将删除其中的 \(target.descendants.count) 个子文件夹和 \(pages) 个页面。"
+        case .page(let id):
+            guard let (_, _, page) = session.pageLocation(id) else { return }
+            alert.messageText = "删除页面“\(page.title)”？"
         }
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            run {
-                switch node {
-                case .notebook(let n): try self.session.delete(n)
-                case .section(let n, let s): try self.session.delete(s, in: n)
-                case .page(let n, let s, let p): try self.session.delete(p, from: s, in: n)
-                }
-            }
+            run { try self.session.delete(node) }
         }
     }
-    @objc func newNotebook(_ sender: Any?) {
-        ask("新建笔记本", value: "新笔记本") { [weak self] t in
-            self?.run { try self?.session.addNotebook(title: t); self?.root = self?.session.section; self?.notebookFocused = false }
+
+    @objc func newFolder(_ sender: Any?) {
+        guard session.canManageFolders else { return }
+        let menu = sender as? NSMenuItem
+        let parentID: String?
+        if case .folder(let id)? = menu?.representedObject as? NavNode { parentID = id }
+        else if menu?.tag == 1 {
+            guard let selected = session.selectedFolder else { return }
+            parentID = selected.id
+        } else { parentID = nil }
+        ask(parentID == nil ? "新建顶层文件夹" : "新建子文件夹", value: "新文件夹") { [weak self] title in
+            self?.run { try self?.session.addFolder(title: title, parentID: parentID) }
         }
     }
-    @objc func newSection(_ sender: NSMenuItem) {
-        guard let n = session.notebook else { return }
-        let parent = sender.tag == 1 ? root : nil
-        ask(parent == nil ? "新建分区" : "新建子分区", value: "新分区") { [weak self] t in
-            self?.run { try self?.session.addSection(title: t, in: n, parent: parent); self?.root = self?.session.section; self?.notebookFocused = false }
+
+    @objc func copyHierarchy(_ sender: NSMenuItem) { captureHierarchy(sender, operation: .copy) }
+    @objc func cutHierarchy(_ sender: NSMenuItem) { captureHierarchy(sender, operation: .move) }
+
+    private func captureHierarchy(_ sender: NSMenuItem, operation: FolderTransfer) {
+        guard let node = sender.representedObject as? NavNode else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(UUID().uuidString, forType: .init("com.meta.mojian.hierarchy"))
+        hierarchyClipboard = (node, operation, NSPasteboard.general.changeCount)
+    }
+
+    @objc func pasteHierarchy(_ sender: NSMenuItem) {
+        if case .folder(let id)? = sender.representedObject as? NavNode { pasteHierarchy(into: id) }
+        else { pasteHierarchy(into: nil) }
+    }
+
+    @objc func pasteInSelectedFolder(_ sender: Any?) {
+        if let folder = session.selectedFolder { pasteHierarchy(into: folder.id) }
+    }
+
+    private func pasteHierarchy(into id: String?) {
+        guard let source = hierarchyPaste, canPasteHierarchy(into: id) else { return }
+        run {
+            try session.transfer(source.node, operation: source.operation, to: id)
+            if source.operation == .move { hierarchyClipboard = nil }
         }
     }
-    /// Page/PDF chooser adapted as a sheet: paper template, baseline and title; remembers the paper.
+
+    @objc func transferNode(_ sender: NSMenuItem) {
+        guard session.canManageFolders, let node = sender.representedObject as? NavNode else { return }
+        let operation: FolderTransfer = sender.tag == 2 ? .merge : sender.tag == 1 ? .move : .copy
+        let chooser = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 400, height: 28))
+        if session.canTransfer(node, operation: operation, to: nil) {
+            chooser.addItem(withTitle: "笔记库根目录")
+        }
+        for (id, title) in session.destinationFolders(for: node, operation: operation) {
+            // The menu can contain identical display paths (for names containing the separator).
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = id; chooser.menu?.addItem(item)
+        }
+        guard chooser.numberOfItems > 0 else {
+            let alert = NSAlert(); alert.messageText = "没有可用的目标文件夹"; present(alert) { _ in }
+            return
+        }
+        chooser.selectItem(at: 0)
+        let alert = NSAlert(); alert.messageText = operation.title
+        alert.addButton(withTitle: operation == .copy ? "复制" : operation == .move ? "移动" : "合并")
+        alert.addButton(withTitle: "取消"); alert.accessoryView = chooser
+        present(alert) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            run { try self.session.transfer(node, operation: operation, to: chooser.selectedItem?.representedObject as? String) }
+        }
+    }
+
+    /// Paper template, guides and title are local preferences after successful creation.
     @objc func newPage(_ sender: Any?) {
-        guard !session.store.readOnly, let target = root ?? session.section else { return }
+        guard session.canManageFolders else { return }
+        let target: String
+        if case .folder(let id)? = (sender as? NSMenuItem)?.representedObject as? NavNode { target = id }
+        else if let id = session.selectedFolder?.id { target = id }
+        else { return }
         let alert = NSAlert(); alert.messageText = "新建页面"; alert.addButton(withTitle: "创建"); alert.addButton(withTitle: "取消")
         let title = NSTextField(string: "无标题页")
         let paper = NSSegmentedControl(labels: ["无界纸张", "A4 连续纸张"], trackingMode: .selectOne, target: nil, action: nil)
@@ -430,17 +520,22 @@ enum RibbonTab: Int, CaseIterable {
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             let name = title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            session.lastPaper = paper.selectedSegment == 1 ? "A4" : "BOUNDLESS"
-            run { try self.session.addPage(title: name.isEmpty ? "无标题页" : name, paper: self.session.lastPaper, background: background.selectedItem?.representedObject as? String, in: target) }
+            let selectedPaper = paper.selectedSegment == 1 ? "A4" : "BOUNDLESS"
+            let selectedBackground = background.selectedItem?.representedObject as? String
+            run {
+                try self.session.addPage(title: name.isEmpty ? "无标题页" : name, paper: selectedPaper, background: selectedBackground, in: target)
+                self.session.lastPaper = selectedPaper
+                if let selectedBackground { self.session.defaultBackground = selectedBackground }
+                self.session.savePreferences()
+            }
         }
     }
     @objc func renamePage(_ sender: Any?) {
-        guard let page = session.page, !session.store.readOnly else { return }
-        ask("重命名页面", value: page.title) { [weak self] t in self?.run { try self?.session.rename(page, t) } }
+        if let id = session.page?.id { promptRename(.page(id)) }
     }
     @objc func deleteCurrentPage(_ sender: Any?) {
-        guard let n = session.notebook, let s = session.section, let p = session.page else { return }
-        let item = NSMenuItem(); item.representedObject = NavNode.page(n, s, p); deleteNode(item)
+        guard let id = session.page?.id else { return }
+        let item = NSMenuItem(); item.representedObject = NavNode.page(id); deleteNode(item)
     }
 
     // MARK: View state
@@ -458,8 +553,8 @@ enum RibbonTab: Int, CaseIterable {
     @objc func fullScreen(_ sender: Any?) { window?.toggleFullScreen(sender) }
     private func showSearch(_ b: RibbonButton) {
         popover?.close()
-        let controller = SearchController(notebooks: session.notebooks) { [weak self] n, s, p in
-            self?.popover?.close(); self?.navigate(n, s, p, root: s, focusNotebook: false)
+        let controller = SearchController(notebooks: session.notebooks) { [weak self] _, _, p in
+            self?.popover?.close(); self?.navigate(to: p.id, selectOwner: true)
         }
         let p = NSPopover(); p.behavior = .transient; p.contentViewController = controller; p.contentSize = CGSize(width: 360, height: 380)
         p.appearance = NSAppearance(named: .darkAqua); p.delegate = self; popover = p; popoverPreset = nil
@@ -510,7 +605,7 @@ enum RibbonTab: Int, CaseIterable {
     func editText(_ item: JSON?, at point: CGPoint) {
         guard session.canEdit else { return }
         let alert = NSAlert(); alert.messageText = item == nil ? "插入文字" : "编辑文字"; alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
-        let editor = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 180)); editor.isRichText = false; editor.font = .systemFont(ofSize: 16); editor.string = item?["text"].string ?? ""
+        let editor = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 180)); editor.isRichText = false; editor.font = WorkspaceFont.body; editor.string = item?["text"].string ?? ""
         let scroller = NSScrollView(); scroller.documentView = editor; scroller.hasVerticalScroller = true; scroller.frame = editor.frame
         alert.accessoryView = scroller; alert.window.initialFirstResponder = editor
         present(alert) { [weak self] response in
@@ -525,28 +620,25 @@ enum RibbonTab: Int, CaseIterable {
         if panel.runModal() == .OK, let url = panel.url { do { try insertImageData(Data(contentsOf: url), title: url.lastPathComponent) } catch { showError(error) } }
     }
     func insertImageData(_ data: Data, title: String) throws {
-        guard session.canEdit, let d = session.document, let image = NSImage(data: data), let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) else { throw MojianError.invalid("图片格式无效或当前页不可编辑") }
+        guard session.canEdit, let image = NSImage(data: data), let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) else { throw MojianError.invalid("图片格式无效或当前页不可编辑") }
         let name = JSON.id("image") + ".png", point = canvas.viewport.document(CGPoint(x: 60, y: 100)), width = min(480, Double(bitmap.pixelsWide)), height = width * Double(bitmap.pixelsHigh) / Double(max(1, bitmap.pixelsWide))
-        try session.store.writeAsset(png, notebook: d.notebookID, page: d.pageID, name: name)
         let value: JSON = .object(["id": .string(JSON.id("object")), "kind": .number(2), "x": .number(point.x), "y": .number(point.y), "width": .number(width), "height": .number(height), "assetName": .string(name), "displayName": .string(title), "viewInverted": .bool(false)])
-        session.mutate { $0.objects.append(value) }; canvas.rebind()
+        session.mutate(assets: [name: png]) { $0.objects.append(value) }; canvas.rebind()
     }
-    @objc func importNotebook(_ sender: Any?) {
+    @objc func importFolder(_ sender: Any?) {
+        guard session.canManageFolders else { return }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "mjn") ?? .zip, .zip]
-        if panel.runModal() == .OK, let url = panel.url { run { try session.importNotebook(url); root = session.section; notebookFocused = false } }
+        if panel.runModal() == .OK, let url = panel.url { run { try session.importFolder(url) } }
     }
-    @objc func exportNotebook(_ sender: Any?) {
-        let node = (sender as? NSMenuItem)?.representedObject as? NavNode
-        let folderID: String?
-        switch node {
-        case .notebook(let owner): folderID = owner.id
-        case .section(_, let folder): folderID = folder.id
-        default: folderID = nil
-        }
-        guard let target = session.folderArchiveTarget(folderID) else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "mjn") ?? .zip]; panel.nameFieldStringValue = (target.folder?.title ?? target.owner.title) + ".mjn"
+    @objc func exportFolder(_ sender: Any?) {
+        let id: String
+        if case .folder(let folderID)? = (sender as? NSMenuItem)?.representedObject as? NavNode { id = folderID }
+        else if let selected = session.selectedFolder { id = selected.id }
+        else { return }
+        guard let target = DesktopSession.folderLocation(id, in: session.notebooks) else { return }
+        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "mjn") ?? .zip]; panel.nameFieldStringValue = target.title + ".mjn"
         if panel.runModal() == .OK, let url = panel.url {
-            do { try session.exportFolder(target, to: url) } catch { showError(error) }
+            do { try session.exportFolder(id, to: url) } catch { showError(error) }
         }
     }
     @objc func exportPDF(_ sender: Any?) {
@@ -590,7 +682,13 @@ enum RibbonTab: Int, CaseIterable {
         do {
             var assets = [String: Data]()
             for item in d.objects { for key in ["assetName", "sourceAssetName"] where !item[key].string.isEmpty {
-                let name = item[key].string; assets[name] = try Data(contentsOf: session.store.assetURL(name, document: d))
+                let name = item[key].string
+                if let bytes = session.stagedAsset(name) { assets[name] = bytes }
+                else {
+                    let pdf = session.page?.json["pdfPage"]
+                    let owner = key == "sourceAssetName" && pdf?["sourceAssetName"].string == name ? pdf?["sourceOwnerPageId"].string : nil
+                    assets[name] = try Data(contentsOf: session.store.assetURL(name, document: d, owner: owner.flatMap { $0.isEmpty ? nil : $0 }))
+                }
             } }
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(UUID().uuidString, forType: .init("com.meta.mojian.selection"))
             clipboard = (d, assets, NSPasteboard.general.changeCount)
@@ -607,17 +705,22 @@ enum RibbonTab: Int, CaseIterable {
         canvas.selected = Set(["strokes", "objects", "textItems", "tags"].flatMap { d.json[$0].array.filter { !$0["isPageBackground"].bool() }.map { $0["id"].string } }); canvas.needsDisplay = true
     }
     @objc func paste(_ sender: Any?) {
-        guard session.canEdit, let target = session.document else { return }
+        if hierarchyPaste != nil { pasteInSelectedFolder(sender); return }
+        guard session.canEdit else { return }
         do {
             if let (source, assets, count) = clipboard, count == NSPasteboard.general.changeCount {
-                var copy = source, ids = Set<String>(), mapping = [String: String]()
-                for (old, data) in assets { let name = JSON.id("pasted") + "." + (old as NSString).pathExtension; mapping[old] = name; try session.store.writeAsset(data, notebook: target.notebookID, page: target.pageID, name: name) }
+                var copy = source, ids = Set<String>(), mapping = [String: String](), newAssets = [String: Data]()
+                for (old, data) in assets {
+                    let ext = (old as NSString).pathExtension
+                    let name = JSON.id("pasted") + (ext.isEmpty ? "" : "." + ext)
+                    mapping[old] = name; newAssets[name] = data
+                }
                 for key in ["strokes", "objects", "textItems", "tags"] { copy.json[key] = .array(copy.json[key].array.map { old in
                     var j = old; j["id"] = .string(JSON.id("pasted")); ids.insert(j["id"].string); j["layerId"] = .string(""); j["zOrder"] = .number(0)
                     for field in ["assetName", "sourceAssetName"] { if let name = mapping[j[field].string] { j[field] = .string(name) } }; return j
                 }) }
                 let b = copy.contentBounds; copy.transform(ids: ids, from: b, to: b.offsetBy(dx: 24, dy: 24))
-                session.mutate { d in for key in ["strokes", "objects", "textItems", "tags"] { d.json[key] = .array(d.json[key].array + copy.json[key].array) } }; canvas.selected = ids
+                session.mutate(assets: newAssets) { d in for key in ["strokes", "objects", "textItems", "tags"] { d.json[key] = .array(d.json[key].array + copy.json[key].array) } }; canvas.selected = ids
             } else if let image = NSImage(pasteboard: .general), let data = image.tiffRepresentation { try insertImageData(data, title: "粘贴的图片") }
             else if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
                 let p = canvas.viewport.document(CGPoint(x: 60, y: 100)); session.mutate { $0.texts.append(.object(["id": .string(JSON.id("text")), "x": .number(p.x), "y": .number(p.y), "width": .number(400), "height": .number(180), "fontSize": .number(16), "text": .string(text)])) }
@@ -626,7 +729,7 @@ enum RibbonTab: Int, CaseIterable {
         } catch { showError(error) }
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let action = menuItem.action, writable = !session.store.readOnly
+        let action = menuItem.action, writable = session.canManageFolders
         if action == #selector(performUndo(_:)) { return session.canEdit && session.canUndo }
         if action == #selector(performRedo(_:)) { return session.canEdit && session.canRedo }
         if action == #selector(toggleMouseWriting(_:)) { menuItem.state = session.mouseWriting ? .on : .off }
@@ -641,12 +744,27 @@ enum RibbonTab: Int, CaseIterable {
         if action == #selector(chooseWidth(_:)) { return [.pen, .shape].contains(session.active.tool) }
         if action == #selector(chooseBackground(_:)) { menuItem.state = menuItem.representedObject as? String == session.displayPage?.view["backgroundFormat"].string ? .on : .off }
         if action == #selector(choosePaper(_:)) { menuItem.state = menuItem.representedObject as? String == session.displayPage?.paper ? .on : .off; return session.canEdit && session.displayPage?.paper != "PDF" }
-        if action == #selector(newPage(_:)) { return writable && (root ?? session.section) != nil }
-        let edits: [Selector] = [#selector(insertTextBlock(_:)), #selector(insertImage(_:)), #selector(renamePage(_:)), #selector(chooseBackground(_:)), #selector(paste(_:)),
+        if action == #selector(newPage(_:)) { return writable && session.selectedFolder != nil }
+        let edits: [Selector] = [#selector(insertTextBlock(_:)), #selector(insertImage(_:)), #selector(renamePage(_:)), #selector(chooseBackground(_:)),
                                  #selector(cut(_:)), #selector(delete(_:)), #selector(clearPage(_:)), #selector(toggleTitle(_:)), #selector(deleteCurrentPage(_:))]
+        if action == #selector(paste(_:)) {
+            if hierarchyPaste != nil { return session.selectedFolder.map { canPasteHierarchy(into: $0.id) } == true }
+            return session.canEdit
+        }
         if edits.contains(where: { $0 == action }) { return session.canEdit }
-        if action == #selector(newNotebook(_:)) || action == #selector(newSection(_:)) || action == #selector(importNotebook(_:)) { return writable }
-        if action == #selector(exportNotebook(_:)) { return session.folderArchiveTarget() != nil || menuItem.representedObject != nil }
+        if action == #selector(newFolder(_:)) { return writable && (menuItem.tag != 1 || session.selectedFolder != nil) }
+        if action == #selector(importFolder(_:)) { return writable }
+        if action == #selector(exportFolder(_:)) { return session.selectedFolder != nil || menuItem.representedObject != nil }
+        if action == #selector(pasteInSelectedFolder(_:)) { return session.selectedFolder.map { canPasteHierarchy(into: $0.id) } == true }
+        if action == #selector(synchronize(_:)) { return sync?.canRequest == true }
+        if action == #selector(recoverWorkspace(_:)) { return session.store.hasPendingStructure && !session.store.readOnly }
+        if action == #selector(activateSync(_:)) { return sync?.canActivate == true }
+        if action == #selector(reviewSyncConflict(_:)) { return sync?.canReviewConflict == true }
+        if action == #selector(pauseSync(_:)) {
+            menuItem.title = sync?.isPaused == true ? "继续同步" : "暂停同步"
+            return sync?.isActivated == true
+        }
+        if action == #selector(openSyncConfiguration(_:)) { return configuresSync }
         if action == #selector(exportPDF(_:)) || action == #selector(printPage(_:)) { return session.page != nil || menuItem.representedObject != nil }
         return true
     }
@@ -654,7 +772,7 @@ enum RibbonTab: Int, CaseIterable {
         canvas.cancelOperation(nil)
         do { try session.flush(); return true } catch { showError(error); return false }
     }
-    func windowWillClose(_ notification: Notification) { readOnlySync?.close(); closeHandler?() }
+    func windowWillClose(_ notification: Notification) { sync?.close(); closeHandler?() }
     func showError(_ error: Error) {
         let alert = NSAlert(error: error)
         if let window, window.isVisible, window.attachedSheet == nil { alert.beginSheetModal(for: window) } else { alert.runModal() }
