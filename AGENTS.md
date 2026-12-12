@@ -12,9 +12,8 @@
 - **Android 0.9.9/code60**: category tabs, tool ribbons, Notes/Settings rail, tree toolbar, canvas
   actions, floating tools and zoom use 48 dp targets. The ribbon is 50 dp and the overlay tree 196 dp.
   The floating strips scroll within the active page, including split view. The slider thumb and tracks
-  follow the active palette. Xiaomi Pad 6 Pro passed the in-place upgrade and launch-entry check.
-  K70 was offline and still needed the update. See material-expressive.md, workspace-ui.md and the
-  December log.
+  follow the active palette. Xiaomi Pad 6 Pro and Redmi K70 both passed the in-place upgrade from
+  0.9.8 and launcher-entry checks. See material-expressive.md, workspace-ui.md and the December log.
 - **Windows 0.9.7 on OMEN** passed 370/370 in the interactive desktop session on the same source
   and original thresholds. The previous noninteractive SSH run showed the HandPan pixel baseline
   divergence (1.870/4.546) and WebView2 invalid window handle `0x80070578`. On the desktop, HandPan
