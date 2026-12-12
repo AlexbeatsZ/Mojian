@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -20,8 +19,6 @@ internal object ConflictColors {
     val REMOTE = ConflictMark.ADD.color
     val LOCAL = ConflictMark.DELETE.color
     val CHANGED = ConflictMark.MODIFY.color
-    const val BAR = 0xF0262626.toInt()
-    const val TEXT = 0xFFE8E8E8.toInt()
 }
 
 /**
@@ -92,7 +89,6 @@ internal class ConflictReviewBar(context: Context, private var palette: ChromePa
         orientation = VERTICAL
         isClickable = true // the bar sits on the canvas: touches on it must not draw
         setPadding(dp(10), dp(5), dp(6), dp(5))
-        background = GradientDrawable().apply { setColor(ConflictColors.BAR); cornerRadius = dp(6).toFloat() }
         elevation = dp(3).toFloat()
         letter.apply {
             gravity = Gravity.CENTER
@@ -100,7 +96,6 @@ internal class ConflictReviewBar(context: Context, private var palette: ChromePa
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         summary.apply {
-            setTextColor(ConflictColors.TEXT)
             setUiTextSize(R.dimen.ui_text_body)
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -109,6 +104,7 @@ internal class ConflictReviewBar(context: Context, private var palette: ChromePa
             addView(letter, LayoutParams(dp(18), LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
             addView(summary, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        applyPalette(palette)
         addView(DialogActionBar(context).apply {
             listOf(keepLocal to NativeSyncChoice.LOCAL, takeRemote to NativeSyncChoice.REMOTE, keepBoth to NativeSyncChoice.BOTH)
                 .forEach { (view, choice) ->
@@ -124,7 +120,7 @@ internal class ConflictReviewBar(context: Context, private var palette: ChromePa
             styleActions(entry)
         }
         letter.text = entry.mark.letter
-        letter.setTextColor(entry.mark.color)
+        letter.setTextColor(entry.mark.colorForBackground(palette.high))
         summary.text = SyncConflictReview.summaryText(entry.item.summary).ifEmpty { entry.label }
         keepBoth.visibility = if (entry.canKeepBoth) VISIBLE else GONE
         contentDescription = "同步冲突 ${entry.label} ${summary.text}"
@@ -136,7 +132,12 @@ internal class ConflictReviewBar(context: Context, private var palette: ChromePa
 
     fun applyPalette(palette: ChromePalette) {
         this.palette = palette
-        current?.let(::styleActions)
+        background = chromeSurface(context, palette.high, 16f, palette.line)
+        summary.setTextColor(palette.text)
+        current?.let { entry ->
+            letter.setTextColor(entry.mark.colorForBackground(palette.high))
+            styleActions(entry)
+        }
     }
 
     private fun styleActions(entry: ConflictEntry) {

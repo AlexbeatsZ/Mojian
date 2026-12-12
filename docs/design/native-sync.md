@@ -1,6 +1,7 @@
 # Native HTTPS synchronization
 
-Windows, Android and macOS 0.3.3 offer opt-in native synchronization for v3 folder libraries.
+Windows, Android and macOS offer opt-in native synchronization for v3 folder libraries.
+macOS added two-way synchronization in version 0.3.3.
 The original Windows/Android service dates to 2026-10-28. The user retired the old Syncthing
 Mojian libraries on 2026-11-23. This document describes the common transport and Windows/Android
 implementation. See `macos-sync.md` for the Mac activation, private checkpoint and recovery,
@@ -130,6 +131,8 @@ That overlay is display-only on both clients: it never consumes taps, stylus hov
 pointer input, and never opens configuration. Windows marks it `IsHitTestVisible="False"`;
 Android uses `PassiveStatusView` (no click listener, no tooltip, touch/hover dispatch returns
 false). Do not add a tooltip on Android: a tooltip alone makes the view consume touches.
+On Android 0.9.8 the successful canvas status is `本轮已同步`. Route choice belongs to the
+transport and the ordered addresses in settings.
 Configuration (addresses, token, enable switch, dedicated clone) lives only in settings:
 Windows Backstage `原生同步设置`, Android `选项 → 常规 → 同步 → 原生 HTTPS 同步` (also the
 left `同步` entry). Android keeps ordinary note-folder selection, reloading and permissions

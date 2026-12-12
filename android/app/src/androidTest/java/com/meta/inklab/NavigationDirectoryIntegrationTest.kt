@@ -198,6 +198,126 @@ class NavigationDirectoryIntegrationTest {
     }
 
     @Test
+    fun startupRecoveryActionsRemainReachable() {
+        check(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk")) { "Use a disposable emulator" }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val automation = instrumentation.uiAutomation
+        val prefs = context.getSharedPreferences("workspace-options", 0)
+        val rootKey = "sharedWorkspaceRoot"
+        val noticeKey = "legacy-v2-notice"
+        val previousRoot = prefs.getString(rootKey, null)
+        val previousNotice = prefs.getString(noticeKey, null)
+        val root = File(context.filesDir, "startup-fixture-${UUID.randomUUID()}").apply { mkdirs() }
+        val output = File(context.getExternalFilesDir(null), "startup-verification").apply { mkdirs() }
+        fun launch() = ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java))
+        fun scrollToActions(scenario: ActivityScenario<MainActivity>) {
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+                val scroll = content.children.filterIsInstance<ScrollView>().single()
+                if (scroll.canScrollVertically(1)) scroll.fullScroll(View.FOCUS_DOWN)
+            }
+            instrumentation.waitForIdleSync()
+        }
+        try {
+            assertTrue(prefs.edit().remove(rootKey).commit())
+            launch().use {
+                awaitWindowText(automation, "选择笔记文件夹")
+                awaitWindowText(automation, "选择文件夹")
+                captureNativeScreenshot(automation, output, "choose-folder")
+            }
+            val missing = generateSequence(root) { File(it, "不存在的隔离测试目录") }.elementAt(18)
+            assertTrue(prefs.edit().putString(rootKey, missing.path).commit())
+            launch().use { scenario ->
+                awaitWindowText(automation, "无法打开笔记库")
+                scrollToActions(scenario)
+                awaitWindowText(automation, "管理存储权限")
+                scenario.onActivity {
+                    listOf("重新加载", "选择其他笔记文件夹", "管理存储权限").map(::visibleText).forEach(::fullyVisibleBounds)
+                }
+                captureNativeScreenshot(automation, output, "load-failure-actions")
+            }
+
+            // An empty checkpoint enters initial receive. The absent dedicated marker blocks network I/O.
+            File(root, ".mojian-sync").mkdirs()
+            File(root, ".mojian-sync/state.json").writeText("{}")
+            val notice = List(10) { "备份：合成测试笔记 ${it + 1}" }.joinToString("\n")
+            assertTrue(prefs.edit().putString(rootKey, root.path).putString(noticeKey, notice).commit())
+            launch().use { scenario ->
+                waitUntil(scenario) { runCatching { visibleText("重试") }.isSuccess }
+                scrollToActions(scenario)
+                awaitWindowText(automation, "重试")
+                scenario.onActivity { fullyVisibleBounds(visibleText("重试")) }
+                captureNativeScreenshot(automation, output, "first-receive-actions")
+            }
+        } finally {
+            prefs.edit().putString(rootKey, previousRoot).putString(noticeKey, previousNotice).commit()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun changingAppearanceWhileSettingsIsOpenKeepsTheTreeScrollAndEditor() = withLibrary { scenario, _ ->
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val previous = ChromeAppearance.load(context)
+        val output = File(context.getExternalFilesDir(null), "folder-management").apply { mkdirs() }
+        lateinit var originalSession: Any
+        var originalScroll = 0
+        try {
+            scenario.onActivity { activity ->
+                library(activity).activeNotebook().sections.addAll(
+                    List(48) { SectionNode("appearance-folder-$it", "测试文件夹 $it") },
+                )
+                call(activity, "renderSections", emptyArray())
+                if (!(field(activity, "navigationPane") as View).isShown) {
+                    (field(activity, "workspaceChrome") as MaterialWorkspaceLayout).toggleDrawer()
+                }
+                originalSession = checkNotNull(field(activity, "boundPageKey"))
+            }
+            waitUntil(scenario) { (field(it, "sectionScroll") as ScrollView).canScrollVertically(1) }
+            scenario.onActivity { activity ->
+                val tree = field(activity, "sectionScroll") as ScrollView
+                tree.scrollTo(0, tree.height)
+                originalScroll = tree.scrollY
+                assertTrue(originalScroll > 0)
+                assertTrue((field(activity, "settingsDestinationButton") as View).performClick())
+                assertEquals(View.GONE, (field(activity, "rootLayout") as View).visibility)
+            }
+            val automation = instrumentation.uiAutomation
+            fun press(label: String) {
+                assertTrue(awaitWindowText(automation, label).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            press("选项")
+            press("快捷键")
+            press("外观")
+            press("深色")
+            press("浅色")
+            captureNativeScreenshot(automation, output, "appearance-choices-light")
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            awaitWindowText(automation, "触控笔")
+            captureNativeScreenshot(automation, output, "options-shortcuts-light")
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitUntil(scenario) { it.hasWindowFocus() }
+            scenario.onActivity { activity ->
+                assertTrue((field(activity, "sectionPaneToggle") as View).performClick())
+            }
+            waitUntil(scenario) { (field(it, "sectionScroll") as ScrollView).scrollY == originalScroll }
+            scenario.onActivity { activity ->
+                val palette = field(activity, "chromePalette") as ChromePalette
+                assertSame(originalSession, field(activity, "boundPageKey"))
+                assertTrue(androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightStatusBars)
+                assertEquals(palette.muted, (field(activity, "nativeSyncStatusView") as TextView).currentTextColor)
+                val chip = field(activity, "conflictChip") as TextView
+                assertEquals(ConflictMark.MODIFY.colorForBackground(palette.high), chip.currentTextColor)
+            }
+            captureNativeScreenshot(automation, output, "tree-scroll-light")
+        } finally {
+            previous.save(context)
+        }
+    }
+
+    @Test
     fun exportDialogAndExistingShortcutUseTheCurrentFolder() = withLibrary { scenario, _ ->
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val monitor = object : Instrumentation.ActivityMonitor() {

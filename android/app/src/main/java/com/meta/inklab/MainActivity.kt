@@ -48,9 +48,6 @@ import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Spinner
 import android.widget.EditText
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -64,6 +61,13 @@ import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.loadingindicator.LoadingIndicator
+import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -192,7 +196,7 @@ class MainActivity : Activity() {
     private val fullPageToolbarConfig by lazy { FullPageToolbarConfig(loadFullPageToolbarIds()) }
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var nativeSyncStatusView: TextView? = null
-    private var nativeSyncStatus = "原生同步未启用"
+    private var nativeSyncStatus = "同步未启用"
     private var nativeSyncForeground = false
     private var nativeSyncStatusVisible = false
     private val nativeSyncController by lazy {
@@ -210,6 +214,7 @@ class MainActivity : Activity() {
     private var conflictPreviewKey: String? = null
     private var conflictResolving = false
     private var sectionScroll: ScrollView? = null
+    private var pendingThemeTreeScrollY: Int? = null
     private val workspace: NotebookWorkspace
         get() = notebookLibrary.activeNotebook()
 
@@ -339,10 +344,32 @@ class MainActivity : Activity() {
     private var darkCanvasActive = true
     private var legacyBackgroundFormat = CanvasBackgroundFormat.GRID_STANDARD
     private var zoomLocked = false
-    private val hideFloatingZoom = Runnable { floatingZoomBar?.visibility = View.GONE }
+    private val hideFloatingZoom = Runnable {
+        val bar = floatingZoomBar ?: return@Runnable
+        bar.animate().cancel()
+        if (android.animation.ValueAnimator.areAnimatorsEnabled() && bar.visibility == View.VISIBLE) {
+            bar.animate().alpha(0f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_ACCELERATE)
+                .withEndAction { bar.visibility = View.GONE; bar.alpha = 1f }.start()
+        } else {
+            bar.visibility = View.GONE
+            bar.alpha = 1f
+        }
+    }
     private var floatingZoomBar: View? = null
     private fun revealFloatingZoom() {
-        floatingZoomBar?.visibility = View.VISIBLE
+        val bar = floatingZoomBar ?: return
+        bar.animate().cancel()
+        if (bar.visibility != View.VISIBLE) {
+            bar.visibility = View.VISIBLE
+            if (android.animation.ValueAnimator.areAnimatorsEnabled() && bar.isLaidOut) {
+                bar.alpha = 0f
+                bar.animate().alpha(1f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
+            } else {
+                bar.alpha = 1f
+            }
+        } else {
+            bar.alpha = 1f
+        }
         mainHandler.removeCallbacks(hideFloatingZoom)
         mainHandler.postDelayed(hideFloatingZoom, 3500)
     }
@@ -393,10 +420,10 @@ class MainActivity : Activity() {
                 TextView(this).apply {
                     text = darkTooltipLabel
                     gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
+                    setTextColor(chromePalette.inverseOnSurface)
                     setUiTextSize(R.dimen.ui_text_compact)
-                    setPadding(dp(8), dp(5), dp(8), dp(5))
-                    background = rounded(DARK_TOOLTIP_BACKGROUND, dp(4).toFloat(), DARK_TOOLTIP_BACKGROUND)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    background = chromeSurface(this@MainActivity, chromePalette.inverseSurface, 8f)
                 }
             darkTooltipPopup =
                 PopupWindow(label, WRAP, WRAP, false).apply {
@@ -432,8 +459,7 @@ class MainActivity : Activity() {
         chromePalette = ChromePalette.create(this, chromeAppearance)
         android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener(wallpaperColorsChanged, mainHandler)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
-        window.statusBarColor = TITLE_PURPLE
-        window.navigationBarColor = NAV_BACKGROUND
+        updateSystemBarAppearance(chromeAppearance.isDark(this))
         loadPreferences()
         waitingForFolderPermission = savedInstanceState?.getBoolean("waitingForFolderPermission") ?: false
         shortcutDispatcher.handler = StylusShortcutHandler(::handleXiaomiStylusSignal)
@@ -476,6 +502,8 @@ class MainActivity : Activity() {
         pageLoads.cancel()
         pageLoadingFeedback.finished()
         mainHandler.removeCallbacks(removePageLoadingOverlay)
+        mainHandler.removeCallbacks(hideFloatingZoom)
+        floatingZoomBar?.animate()?.cancel()
         pageLoadExecutor.shutdown()
         pageWrites.close()
         super.onDestroy()
@@ -542,7 +570,7 @@ class MainActivity : Activity() {
         }
         if(root != filesDir.canonicalFile) {
             check(root.canonicalFile.toPath().startsWith(filesDir.canonicalFile.toPath()) || hasSharedStorageAccess()) {
-                "共享文件夹需要 Android 11 或更高版本，并允许墨笺访问共享笔记文件夹"
+                "需要文件访问权限才能打开所选笔记文件夹"
             }
             pageContentRepository.folder.recoverBeforeIncoming()
             if (File(root, ".mojian-sync/incoming.json").isFile) {
@@ -555,7 +583,7 @@ class MainActivity : Activity() {
                 val configuration = NativeSyncConfiguration.load(this, root)
                 val unsynced = NativeSyncClient(root, configuration.endpoint, configuration.token).retireLegacyLayout()
                 getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit().putString(KEY_LEGACY_NOTICE, if (unsynced.isEmpty()) null else
-                    "旧格式中有 ${unsynced.size} 个文件的修改未同步，已保存在 .mojian/legacy-v2：${unsynced.take(3).joinToString("、")}").apply()
+                    "有 ${unsynced.size} 个旧版笔记未同步，已备份到 .mojian/legacy-v2：${unsynced.take(3).joinToString("、")}").apply()
             }
             notebookLibrary = pageContentRepository.loadLibrary()
             if (notebookLibrary.notebooks.isEmpty() && File(root, ".mojian-sync/state.json").isFile &&
@@ -577,24 +605,27 @@ class MainActivity : Activity() {
         workspaceLoaded = true
     }
 
-    private class FirstReceivePending(val root: File) : Exception("正在接收文件夹格式笔记")
+    private class FirstReceivePending(val root: File) : Exception("正在接收笔记")
 
     /** Receives the folder library into an empty (just migrated) library, then opens it; failures show their reason. */
     private fun showFirstReceive(root: File) {
-        val status = TextView(this).apply { setTextColor(TEXT_PRIMARY) }
-        val indicator = com.google.android.material.loadingindicator.LoadingIndicator(this).apply {
-            setIndicatorColor(ACCENT_PURPLE)
+        val status = workspaceScreenText("", R.dimen.ui_text_body)
+        val indicator = LoadingIndicator(this).apply {
+            setIndicatorColor(chromePalette.primary)
             containerColor = Color.TRANSPARENT
             contentDescription = "正在接收笔记"
         }
         val notice = getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).getString(KEY_LEGACY_NOTICE, null)
-        fun show(text: String) { status.text = listOfNotNull("笔记库已改为真实文件夹格式；旧格式文件已移到 .mojian/legacy-v2。", notice, text).joinToString("\n\n") }
-        val retry = android.widget.Button(this).apply { setUiTextSize(R.dimen.ui_text_body); text = "重试"; visibility = View.GONE }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(30), dp(24), dp(24)); setBackgroundColor(NAV_BACKGROUND)
-            addView(indicator, LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(18) })
-            addView(status); addView(retry)
-        })
+        fun show(text: String) { status.text = listOfNotNull(notice, text).joinToString("\n\n") }
+        val retry = workspaceScreenAction("重试", DialogAction.PRIMARY).apply { visibility = View.GONE }
+        showWorkspaceScreen("正在同步笔记") {
+            addView(indicator, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            })
+            addView(status, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+            addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END })
+        }
         fun start() {
             retry.visibility = View.GONE
             indicator.visibility = View.VISIBLE
@@ -619,13 +650,61 @@ class MainActivity : Activity() {
     }
 
     private fun showWorkspaceLoadFailure(error: Throwable) {
-        setContentView(LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(30),dp(24),dp(24));setBackgroundColor(NAV_BACKGROUND)
-            addView(TextView(this@MainActivity).apply { text="笔记库暂时无法读取\n${error.message}\n恢复完成前不会打开笔记。原生同步接收日志会在重新加载时离线恢复；共享文件夹请确认传输完整。";setTextColor(TEXT_PRIMARY) })
-            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="重新加载";setOnClickListener { recreate() } })
-            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="选择其他笔记文件夹";setOnClickListener { openWorkspaceFolderPicker() } })
-            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="共享文件夹权限";setOnClickListener { openSharedStoragePermission() } })
+        showWorkspaceScreen("无法打开笔记库") {
+            addView(workspaceScreenText(
+                error.message ?: "请检查存储权限或文件夹状态后重试。",
+                R.dimen.ui_text_body,
+            ), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+            addView(workspaceScreenAction("重新加载", DialogAction.PRIMARY).apply {
+                setOnClickListener { recreate() }
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(workspaceScreenAction("选择其他笔记文件夹", DialogAction.SUPPORTING).apply {
+                setOnClickListener { openWorkspaceFolderPicker() }
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(workspaceScreenAction("管理存储权限", DialogAction.DISMISS).apply {
+                setOnClickListener { openSharedStoragePermission() }
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+    }
+
+    private fun showWorkspaceScreen(title: String, content: LinearLayout.() -> Unit) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(20))
+            background = chromeSurface(this@MainActivity, chromePalette.container, 28f, chromePalette.line)
+            addView(workspaceScreenText(title, R.dimen.ui_text_page_title).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                ViewCompat.setAccessibilityHeading(this, true)
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+            content()
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(chromePalette.surface)
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(card, FrameLayout.LayoutParams(
+                    minOf(dp(440), (resources.displayMetrics.widthPixels - dp(48)).coerceAtLeast(dp(100))),
+                    WRAP,
+                    Gravity.CENTER,
+                ))
+            }, ViewGroup.LayoutParams(MATCH, WRAP))
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                view.setPadding(bars.left + dp(12), bars.top + dp(16), bars.right + dp(12), bars.bottom + dp(16))
+                insets
+            }
         })
+    }
+
+    private fun workspaceScreenText(value: String, @androidx.annotation.DimenRes role: Int) = TextView(this).apply {
+        text = value
+        setUiTextSize(role)
+        setTextColor(if (role == R.dimen.ui_text_body) chromePalette.muted else chromePalette.text)
+    }
+
+    private fun workspaceScreenAction(label: String, role: DialogAction) = MaterialButton(this).apply {
+        text = label
+        styleDialogAction(chromePalette, role)
     }
 
     private fun refreshSharedWorkspace(force: Boolean = false, failOnError: Boolean = false) {
@@ -1013,9 +1092,20 @@ class MainActivity : Activity() {
             WorkspaceSyncOptionsDialog(this, chromePalette, pageContentRepository.root, nativeSyncStatus) { configuration, destination ->
                 if (!saveBoundPageSession() || !persistWorkspacePreferences()) return@WorkspaceSyncOptionsDialog
                 val source = pageContentRepository.root
-                val progress = chromePalette.dialog(this).setMessage(if (destination == null) "正在保存同步设置…" else "正在创建独立同步副本，原笔记保持不变…")
-                    .setCancelable(false).create()
-                progress.show()
+                val progress = chromePalette.dialog(this)
+                    .setView(LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(24), dp(16), dp(24), dp(16))
+                        addView(LoadingIndicator(this@MainActivity).apply {
+                            setIndicatorColor(chromePalette.primary)
+                            containerColor = Color.TRANSPARENT
+                        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
+                        addView(workspaceScreenText(
+                            if (destination == null) "正在保存同步设置…" else "正在创建独立同步副本…",
+                            R.dimen.ui_text_body,
+                        ), LinearLayout.LayoutParams(0, WRAP, 1f))
+                    })
+                    .setCancelable(false).show()
                 nativeSyncController.pause()
                 ioExecutor.execute {
                     val result = runCatching {
@@ -1045,23 +1135,18 @@ class MainActivity : Activity() {
     }
 
     private fun showWorkspaceSelection() {
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(30), dp(24), dp(24))
-            setBackgroundColor(NAV_BACKGROUND)
-            addView(TextView(this@MainActivity).apply {
-                text = "选择笔记文件夹\n打开已有墨笺笔记库，或选择空文件夹新建。不会自动选择目录，也不会搬动或覆盖原笔记。选择后会记住，下次直接打开。"
-                setTextColor(TEXT_PRIMARY)
-            })
-            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text = "选择文件夹"; setOnClickListener { openWorkspaceFolderPicker() } })
+        showWorkspaceScreen("选择笔记文件夹") {
+            addView(workspaceScreenText("打开已有墨笺笔记库，或选择空文件夹新建。", R.dimen.ui_text_body),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+            addView(workspaceScreenAction("选择文件夹", DialogAction.PRIMARY).apply {
+                setOnClickListener { openWorkspaceFolderPicker() }
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
             if (getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).contains(KEY_NOTEBOOK_LIBRARY)) {
-                addView(android.widget.Button(this@MainActivity).apply {
-                    setUiTextSize(R.dimen.ui_text_body)
-                    text = "继续应用内原有笔记"
+                addView(workspaceScreenAction("继续应用内原有笔记", DialogAction.SUPPORTING).apply {
                     setOnClickListener { activateWorkspaceFolder(filesDir, legacyPrivate = true) }
-                })
+                }, LinearLayout.LayoutParams(MATCH, WRAP))
             }
-        })
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -1668,7 +1753,7 @@ class MainActivity : Activity() {
             maxWidth = dp(430)
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(TEXT_SECONDARY)
-            background = rounded(0xEE232323.toInt(), 0f, Color.TRANSPARENT)
+            background = chromeSurface(this@MainActivity, chromePalette.high, 8f, chromePalette.line)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             visibility = View.GONE
         }
@@ -1680,9 +1765,10 @@ class MainActivity : Activity() {
         val canvasArea = FrameLayout(this).apply {
             addView(buildSplitCanvasHost(), FrameLayout.LayoutParams(MATCH, MATCH))
             addView(nativeSyncStatusView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply {
-                marginStart = 0
+                marginEnd = dp(8)
+                bottomMargin = dp(8)
             })
-            conflictReviewBar = ConflictReviewBar(this@MainActivity, conflictBarPalette()).apply { visibility = View.GONE }
+            conflictReviewBar = ConflictReviewBar(this@MainActivity, chromePalette).apply { visibility = View.GONE }
             addView(conflictReviewBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(8)
                 marginStart = dp(8)
@@ -1690,13 +1776,16 @@ class MainActivity : Activity() {
             })
             conflictChip = PassiveStatusView(this@MainActivity).apply {
                 setUiTextSize(R.dimen.ui_text_caption)
-                setTextColor(ConflictMark.MODIFY.color)
+                setTextColor(ConflictMark.MODIFY.colorForBackground(chromePalette.high))
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = rounded(0xEE232323.toInt(), 0f, Color.TRANSPARENT)
+                background = chromeSurface(this@MainActivity, chromePalette.high, 8f, chromePalette.line)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 visibility = View.GONE
             }
-            addView(conflictChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END))
+            addView(conflictChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(8)
+                bottomMargin = dp(8)
+            })
         }
         workspaceChrome = MaterialWorkspaceLayout(this, navigationPane, canvasArea)
         rootLayout.addView(workspaceChrome, LinearLayout.LayoutParams(MATCH, 0, 1f))
@@ -1710,17 +1799,30 @@ class MainActivity : Activity() {
         return shell
     }
 
+    private fun updateSystemBarAppearance(isDark: Boolean) {
+        if (Build.VERSION.SDK_INT < 35) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = TITLE_PURPLE
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = NAV_BACKGROUND
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
+    }
+
     private fun applyChromeAppearance(next: ChromeAppearance) {
         if (activeStrokes.isNotEmpty() || pageLoadingFeedback.active) return
+        MojianCommandMenu.dismissActive()
         toolDetailPopup?.dismiss()
         dismissDarkTooltip()
         chromeAppearance = next
         next.save(this)
         setTheme(if (next.isDark(this)) R.style.Theme_Mojian_Material else R.style.Theme_Mojian_Material_Light)
         chromePalette = ChromePalette.create(this, next)
-        conflictReviewBar?.applyPalette(conflictBarPalette())
-        window.statusBarColor = TITLE_PURPLE
-        window.navigationBarColor = NAV_BACKGROUND
+        conflictReviewBar?.applyPalette(chromePalette)
+        updateSystemBarAppearance(next.isDark(this))
         if (!::rootLayout.isInitialized) return
         (workspaceDestinations.parent as? View)?.setBackgroundColor(TITLE_PURPLE)
         rootLayout.removeView(ribbonTabs)
@@ -1736,7 +1838,14 @@ class MainActivity : Activity() {
                 RibbonPage.VIEW -> buildViewRibbon()
             }, FrameLayout.LayoutParams(MATCH, MATCH))
         }
+        pendingThemeTreeScrollY = pendingThemeTreeScrollY ?: sectionScroll?.scrollY
         navigationPane = buildNavigationPane()
+        sectionScroll?.doOnNextLayout { scroll ->
+            if (sectionScroll === scroll) {
+                scroll.scrollTo(0, pendingThemeTreeScrollY ?: 0)
+                pendingThemeTreeScrollY = null
+            }
+        }
         workspaceChrome.replaceTree(navigationPane)
         fun replace(old: View, nextView: View) {
             val parent = old.parent as? ViewGroup ?: return
@@ -1761,7 +1870,15 @@ class MainActivity : Activity() {
                 }
             }
         }
-        floatingZoomLabel?.background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
+        floatingZoomLabel?.background = chromeSurface(this, chromePalette.high, 8f, BORDER_STRONG)
+        nativeSyncStatusView?.apply {
+            setTextColor(TEXT_SECONDARY)
+            background = chromeSurface(this@MainActivity, chromePalette.high, 8f, chromePalette.line)
+        }
+        conflictChip?.apply {
+            setTextColor(ConflictMark.MODIFY.colorForBackground(chromePalette.high))
+            background = chromeSurface(this@MainActivity, chromePalette.high, 8f, chromePalette.line)
+        }
         (pageLoadingProgress as? com.google.android.material.loadingindicator.LoadingIndicator)?.setIndicatorColor(ACCENT_PURPLE)
         renderSections()
         renderToolShelf()
@@ -1773,80 +1890,93 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun conflictBarPalette(): ChromePalette =
-        ChromePalette.create(this, chromeAppearance.copy(mode = "dark"))
-
-    private fun showAppearanceSettings() {
+    private fun showAppearanceSettings(onThemeUpdated: (() -> Unit)? = null) {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         fun render() {
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(TITLE_PURPLE)
-                setPadding(dp(24), dp(18), dp(24), dp(24))
+                setBackgroundColor(chromePalette.surface)
+                setPadding(dp(24), dp(12), dp(24), dp(24))
             }
-            layout.addView(titleIconButton("back", "返回") { dialog.dismiss() }, LinearLayout.LayoutParams(dp(44), dp(44)))
-            val scroll = ScrollView(this)
-            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(24)) }
-            scroll.addView(content)
-            layout.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            fun label(text: String, @androidx.annotation.DimenRes role: Int = R.dimen.ui_text_body) = TextView(this).apply {
-                this.text = text; setUiTextSize(role); setTextColor(TEXT_PRIMARY)
-                setPadding(0, dp(12), 0, dp(12))
+            layout.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(titleIconButton("back", "返回") { dialog.dismiss() }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(workspaceScreenText("外观", R.dimen.ui_text_page_title).apply {
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(8) })
+            })
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            layout.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            fun section(title: String) {
+                content.addView(optionsSectionTitle(title), LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                    topMargin = dp(16)
+                    bottomMargin = dp(4)
+                })
             }
-            content.addView(label("外观", R.dimen.ui_text_page_title))
-            content.addView(label("颜色来源"))
-            fun choice(text: String, selected: Boolean, refresh: Boolean = true, action: () -> Unit) {
-                content.addView(com.google.android.material.button.MaterialButton(this).apply {
-                    this.text = text; isAllCaps = false; setUiTextSize(R.dimen.ui_text_body)
-                    setTextColor(if (selected) chromePalette.onSelected else TEXT_PRIMARY)
-                    backgroundTintList = ColorStateList.valueOf(if (selected) SELECTED_LAVENDER else TOOLBAR_BACKGROUND)
-                    cornerRadius = dp(22)
-                    isCheckable = true; isChecked = selected
-                    setOnClickListener { action(); if (refresh) render() }
-                }, LinearLayout.LayoutParams(MATCH, dp(56)).apply { bottomMargin = dp(6) })
+            fun choose(next: ChromeAppearance) {
+                applyChromeAppearance(next)
+                onThemeUpdated?.invoke()
+                render()
             }
-            for ((id, name) in listOf("system" to "系统动态配色", "custom" to "自选主题色", "default" to "墨紫")) {
-                choice(name, chromeAppearance.source == id) { applyChromeAppearance(chromeAppearance.copy(source = id)) }
+            fun choices(items: List<Pair<String, String>>, selectedId: String, update: (String) -> ChromeAppearance) {
+                content.addView(DialogActionBar(this).apply {
+                    gravity = Gravity.START
+                    items.forEach { (id, name) ->
+                        addAction(MaterialButton(this@MainActivity).apply {
+                            text = name
+                            styleDialogAction(chromePalette, if (id == selectedId) DialogAction.SUPPORTING else DialogAction.DISMISS)
+                            isCheckable = true
+                            isChecked = id == selectedId
+                            setOnClickListener { choose(update(id)) }
+                        })
+                    }
+                }, LinearLayout.LayoutParams(MATCH, WRAP))
+            }
+            section("颜色来源")
+            choices(listOf("default" to "墨紫", "system" to "系统动态配色", "custom" to "自选主题色"), chromeAppearance.source) {
+                chromeAppearance.copy(source = it)
             }
             if (chromeAppearance.source == "system" && !com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
-                content.addView(label("此设备未提供系统动态配色，当前使用墨紫。", R.dimen.ui_text_caption))
+                content.addView(workspaceScreenText("此设备未提供系统动态配色，当前使用墨紫。", R.dimen.ui_text_body))
             }
             if (chromeAppearance.source == "custom") {
-                content.addView(label("自定义颜色"))
-                val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                section("自定义颜色")
+                val colors = LinearLayout(this)
                 for (color in listOf(0xFF6750A4.toInt(), 0xFF2872B5.toInt(), 0xFF307B62.toInt(), 0xFFA34865.toInt(), 0xFFB16C29.toInt())) {
-                    colors.addView(com.google.android.material.button.MaterialButton(this).apply {
+                    colors.addView(MaterialButton(this).apply {
                         contentDescription = "主题色 #${Integer.toHexString(color).takeLast(6)}"
                         backgroundTintList = ColorStateList.valueOf(color)
                         cornerRadius = dp(24)
-                        setOnClickListener { applyChromeAppearance(chromeAppearance.copy(seed = color)); render() }
-                    }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
+                        minWidth = 0
+                        setOnClickListener { choose(chromeAppearance.copy(seed = color)) }
+                    }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
                 }
                 content.addView(colors)
                 val input = EditText(this).apply {
-                    setUiTextSize(R.dimen.ui_text_body)
-                    setSingleLine(); setText(String.format("#%06X", chromeAppearance.seed and 0xFFFFFF))
+                    setSingleLine()
+                    setText(String.format(Locale.ROOT, "#%06X", chromeAppearance.seed and 0xFFFFFF))
                     contentDescription = "主题色十六进制"
-                    setTextColor(TEXT_PRIMARY)
                     inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    styleDialogField(chromePalette)
                 }
-                content.addView(input, LinearLayout.LayoutParams(MATCH, dp(52)))
-                choice("应用颜色", false, refresh = false) {
-                    val value = input.text.toString().trim()
-                    if (Regex("#[0-9a-fA-F]{6}").matches(value)) {
-                        applyChromeAppearance(chromeAppearance.copy(seed = Color.parseColor(value)))
-                        render()
+                content.addView(input, LinearLayout.LayoutParams(MATCH, WRAP))
+                content.addView(MaterialButton(this).apply {
+                    text = "应用颜色"
+                    styleDialogAction(chromePalette, DialogAction.PRIMARY)
+                    setOnClickListener {
+                        val value = input.text.toString().trim()
+                        if (Regex("#[0-9a-fA-F]{6}").matches(value)) choose(chromeAppearance.copy(seed = Color.parseColor(value)))
+                        else input.error = "请输入 #RRGGBB 格式的颜色"
                     }
-                    else { input.error = "请输入 #RRGGBB 格式的颜色"; return@choice }
-                }
+                }, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END })
             }
-            content.addView(label("明暗模式"))
-            for ((id, name) in listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")) {
-                choice(name, chromeAppearance.mode == id) { applyChromeAppearance(chromeAppearance.copy(mode = id)) }
+            section("明暗模式")
+            choices(listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色"), chromeAppearance.mode) {
+                chromeAppearance.copy(mode = it)
             }
             dialog.setContentView(layout)
-            dialog.window?.setBackgroundDrawable(ColorDrawable(TITLE_PURPLE))
+            dialog.window?.setBackgroundDrawable(ColorDrawable(chromePalette.surface))
         }
         render()
         dialog.show()
@@ -1873,6 +2003,10 @@ class MainActivity : Activity() {
         toolDetailPopup?.dismiss()
         settingsPane = buildBackstage(::closeBackstage).also {
             workspaceDestinations.addView(it, FrameLayout.LayoutParams(MATCH, MATCH))
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                it.alpha = 0f
+                it.animate().alpha(1f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
+            }
         }
         rootLayout.visibility = View.GONE
         settingsPane?.apply {
@@ -1891,31 +2025,32 @@ class MainActivity : Activity() {
     private fun buildBackstage(onClose: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(TITLE_PURPLE)
+            setBackgroundColor(chromePalette.surface)
 
             val navigation =
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(8), dp(8), dp(8), dp(10))
                     setBackgroundColor(NAV_BACKGROUND)
-                    addView(backstageNavItem("信息", true) {}, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("新建", false) { onClose(); showCreateFolderDialog(null) }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("打开文件夹", false) { onClose(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("信息", true) {}, LinearLayout.LayoutParams(MATCH, WRAP))
+                    addView(backstageNavItem("新建", false) { onClose(); showCreateFolderDialog(null) }, LinearLayout.LayoutParams(MATCH, WRAP))
+                    addView(backstageNavItem("打开文件夹", false) { onClose(); openWorkspaceFolderPicker() }, LinearLayout.LayoutParams(MATCH, WRAP))
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(8), dp(4), dp(8)) })
-                    addView(backstageNavItem("保存副本", false) { showShell("保存副本") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("打印", false) { onClose(); showExportDialog(printing = true) }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("共享", false) { showShell("共享") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("导出", false) { onClose(); showExportDialog() }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("打印", false) { onClose(); showExportDialog(printing = true) }, LinearLayout.LayoutParams(MATCH, WRAP))
+                    addView(backstageNavItem("导出", false) { onClose(); showExportDialog() }, LinearLayout.LayoutParams(MATCH, WRAP))
                     addView(View(this@MainActivity), LinearLayout.LayoutParams(MATCH, 0, 1f))
-                    addView(backstageNavItem("帐户", false) { showShell("帐户") }, LinearLayout.LayoutParams(MATCH, dp(42)))
-                    addView(backstageNavItem("选项", false) { showOptionsDialog() }, LinearLayout.LayoutParams(MATCH, dp(42)))
+                    addView(backstageNavItem("选项", false) { showOptionsDialog() }, LinearLayout.LayoutParams(MATCH, WRAP))
                 }
-            addView(navigation, LinearLayout.LayoutParams(dp(124), MATCH))
+            addView(ScrollView(this@MainActivity).apply {
+                isFillViewport = true
+                setBackgroundColor(NAV_BACKGROUND)
+                addView(navigation, ViewGroup.LayoutParams(MATCH, WRAP))
+            }, LinearLayout.LayoutParams(dp(124), MATCH))
 
             val notebookList =
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(30), dp(22), dp(30), dp(30))
+                    setPadding(dp(18), dp(20), dp(18), dp(24))
                     addView(
                         TextView(this@MainActivity).apply {
                             text = "文件夹信息"
@@ -1923,7 +2058,7 @@ class MainActivity : Activity() {
                             setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
-                        LinearLayout.LayoutParams(MATCH, dp(46)),
+                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) },
                     )
                     addView(
                         TextView(this@MainActivity).apply {
@@ -1931,7 +2066,7 @@ class MainActivity : Activity() {
                             setTextColor(TEXT_SECONDARY)
                             setUiTextSize(R.dimen.ui_text_caption)
                         },
-                        LinearLayout.LayoutParams(MATCH, dp(40)),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
 
                 }
@@ -1945,13 +2080,13 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = label
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
-            setTextColor(if (selected) TEXT_PRIMARY else TEXT_SECONDARY)
-            setUiTextSize(R.dimen.ui_text_compact)
+            minHeight = dp(44)
+            setPadding(dp(12), dp(4), dp(8), dp(4))
+            setTextColor(if (selected) chromePalette.onSelected else TEXT_PRIMARY)
+            setUiTextSize(R.dimen.ui_text_body)
             typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
-            background =
-                if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), ACCENT_PURPLE)
-                else rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
+            background = chromeBackground(this@MainActivity,
+                if (selected) chromePalette.selected else Color.TRANSPARENT, chromePalette.primary, 12f)
             setOnClickListener { action() }
         }
 
@@ -1966,35 +2101,48 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun optionsSidebarWidth() = dp(if (resources.configuration.screenWidthDp >= 600) 160 else 112)
+
+    private fun buildOptionsSidebar(dialog: Dialog, shortcuts: Boolean): View = ScrollView(this).apply {
+        setBackgroundColor(NAV_BACKGROUND)
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(14))
+            fun item(label: String, selected: Boolean = false, action: () -> Unit) {
+                addView(backstageNavItem(label, selected, action), LinearLayout.LayoutParams(MATCH, WRAP))
+            }
+            item("←  返回") { dialog.dismiss() }
+            addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply {
+                setMargins(dp(4), dp(4), dp(4), dp(8))
+            })
+            item("常规", !shortcuts) { if (shortcuts) dialog.setContentView(buildOptionsPage(dialog)) }
+            item("快捷键", shortcuts) { if (!shortcuts) dialog.setContentView(buildShortcutOptionsPage(dialog)) }
+            item("外观") {
+                showAppearanceSettings {
+                    dialog.window?.setBackgroundDrawable(ColorDrawable(chromePalette.surface))
+                    dialog.setContentView(if (shortcuts) buildShortcutOptionsPage(dialog) else buildOptionsPage(dialog))
+                }
+            }
+            item("同步") { showSyncOptions() }
+        }, ViewGroup.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun optionSwitch(checked: Boolean, onToggle: (Boolean) -> Unit) = MaterialSwitch(this).apply {
+        isChecked = checked
+        styleChromeSwitch(chromePalette)
+        setOnCheckedChangeListener { _, active -> onToggle(active) }
+    }
+
     private fun buildOptionsPage(dialog: Dialog, focusDefaultBackground: Boolean = false): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(chromePalette.surface)
-            addView(
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(8), dp(8), dp(8), dp(14))
-                    setBackgroundColor(NAV_BACKGROUND)
-                    addView(backstageNavItem("←  返回", false) { dialog.dismiss() }, LinearLayout.LayoutParams(MATCH, dp(44)))
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
-                    addView(backstageNavItem("外观", false) { showAppearanceSettings() }, LinearLayout.LayoutParams(MATCH, dp(48)))
-                    addView(backstageNavItem("常规", true) {}, LinearLayout.LayoutParams(MATCH, dp(40)))
-                    addView(
-                        backstageNavItem("快捷键", false) { dialog.setContentView(buildShortcutOptionsPage(dialog)) },
-                        LinearLayout.LayoutParams(MATCH, dp(40)),
-                    )
-                    addView(backstageNavItem("同步", false) { showSyncOptions() },LinearLayout.LayoutParams(MATCH,dp(40)))
-                    for (label in listOf("显示", "保存和备份", "语言", "高级")) {
-                        addView(backstageNavItem(label, false) { showShell("$label 选项") }, LinearLayout.LayoutParams(MATCH, dp(40)))
-                    }
-                },
-                LinearLayout.LayoutParams(dp(150), MATCH),
-            )
+            addView(buildOptionsSidebar(dialog, shortcuts = false), LinearLayout.LayoutParams(optionsSidebarWidth(), MATCH))
 
             val settings =
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(30), dp(22), dp(34), dp(28))
+                    setPadding(dp(18), dp(20), dp(18), dp(28))
                     addView(
                         TextView(this@MainActivity).apply {
                             text = "墨笺选项"
@@ -2002,9 +2150,9 @@ class MainActivity : Activity() {
                             setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
-                        LinearLayout.LayoutParams(MATCH, dp(54)),
+                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(16) },
                     )
-                    addView(optionsSectionTitle("绘图与页面"), LinearLayout.LayoutParams(MATCH, dp(36)))
+                    addView(optionsSectionTitle("绘图与页面"), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
 
                     val backgroundValue = settingsValueButton(appearancePreferences.defaultBackground.label)
@@ -2018,35 +2166,26 @@ class MainActivity : Activity() {
                         }
                     }
                     val backgroundRow = settingsRow("默认页面背景", "用于以后新建的页面；页面中的背景菜单只修改当前页。", backgroundValue)
-                    backgroundValue.layoutParams.width = dp(150)
-                    addView(backgroundRow, LinearLayout.LayoutParams(MATCH, dp(76)))
+                    addView(backgroundRow, LinearLayout.LayoutParams(MATCH, WRAP))
                     if (focusDefaultBackground) backgroundRow.post {
                         backgroundRow.requestRectangleOnScreen(android.graphics.Rect(0, 0, backgroundRow.width, backgroundRow.height), true)
                         backgroundValue.requestFocus()
                     }
-                    val themeValue = settingsValueButton(if (appearancePreferences.darkBackground) "开启" else "关闭")
-                    themeValue.setOnClickListener {
+                    addView(settingsRow("页面暗色模式", "应用于所有页面", optionSwitch(appearancePreferences.darkBackground) {
                         toggleGlobalPageTheme()
                         dialog.setContentView(buildOptionsPage(dialog))
-                    }
-                    addView(settingsRow("暗色模式", "应用于所有页面，并在下次打开时保留。", themeValue), LinearLayout.LayoutParams(MATCH, dp(72)))
+                    }), LinearLayout.LayoutParams(MATCH, WRAP))
 
-                    val predictionValue = settingsValueButton(if (predictionEnabled) "开启" else "关闭")
-                    predictionValue.setOnClickListener {
-                        predictionEnabled = !predictionEnabled
-                        predictionValue.text = if (predictionEnabled) "开启" else "关闭"
+                    addView(settingsRow("笔迹预测", "降低快速书写延迟", optionSwitch(predictionEnabled) { checked ->
+                        predictionEnabled = checked
                         persistWorkspacePreferences()
-                    }
-                    addView(settingsRow("笔迹预测", "使用预测触点降低快速书写时的视觉延迟。", predictionValue), LinearLayout.LayoutParams(MATCH, dp(72)))
+                    }), LinearLayout.LayoutParams(MATCH, WRAP))
 
-                    val undoTapValue = settingsValueButton(if (undoDoubleTapRedoEnabled) "开启" else "关闭")
-                    undoTapValue.setOnClickListener {
+                    addView(settingsRow("双击撤销重做", "开启后，单击撤销会等待 0.3 秒。", optionSwitch(undoDoubleTapRedoEnabled) { checked ->
                         undoTap.flush()
-                        undoDoubleTapRedoEnabled = !undoDoubleTapRedoEnabled
-                        undoTapValue.text = if (undoDoubleTapRedoEnabled) "开启" else "关闭"
+                        undoDoubleTapRedoEnabled = checked
                         persistWorkspacePreferences()
-                    }
-                    addView(settingsRow("双击撤销重做", "快速点击两次撤销按钮执行重做；开启后单击撤销会在 0.3 秒后执行。", undoTapValue), LinearLayout.LayoutParams(MATCH, dp(72)))
+                    }), LinearLayout.LayoutParams(MATCH, WRAP))
 
                     if (appearancePreferences.darkBackground) {
                         val imageFilterValue = settingsValueButton(imageImportDisplayMode.label)
@@ -2061,7 +2200,7 @@ class MainActivity : Activity() {
                                 "默认自动反色，不询问；可改为询问或保持原图。",
                                 imageFilterValue,
                             ),
-                            LinearLayout.LayoutParams(MATCH, dp(72)),
+                            LinearLayout.LayoutParams(MATCH, WRAP),
                         )
 
                         val pdfFilterValue = settingsValueButton(pdfPrintoutDisplayMode.label)
@@ -2076,11 +2215,11 @@ class MainActivity : Activity() {
                                 "导入 PDF 和插入打印样式时的显示方式；保留原始 PDF 文件。",
                                 pdfFilterValue,
                             ),
-                            LinearLayout.LayoutParams(MATCH, dp(72)),
+                            LinearLayout.LayoutParams(MATCH, WRAP),
                         )
                     }
 
-                    addView(optionsSectionTitle("整页视图"), LinearLayout.LayoutParams(MATCH, dp(44)).apply { topMargin = dp(12) })
+                    addView(optionsSectionTitle("整页视图"), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16); bottomMargin = dp(6) })
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
                     val toolbarValue = settingsValueButton("配置")
                     toolbarValue.setOnClickListener { showFullPageToolbarOptions() }
@@ -2090,35 +2229,35 @@ class MainActivity : Activity() {
                             "添加或移除任意开始、绘图按钮；整页视图中可横向滑动使用。",
                             toolbarValue,
                         ),
-                        LinearLayout.LayoutParams(MATCH, dp(76)),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
 
                     // Sync configuration lives only here; the canvas status overlay is display-only.
-                    addView(optionsSectionTitle("同步"), LinearLayout.LayoutParams(MATCH, dp(44)).apply { topMargin = dp(12) })
+                    addView(optionsSectionTitle("同步"), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16); bottomMargin = dp(6) })
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
                     val nativeSyncValue = settingsValueButton("配置")
                     nativeSyncValue.setOnClickListener { showNativeSyncOptions() }
                     addView(
-                        settingsRow("原生 HTTPS 同步", "服务器地址、访问令牌、启用开关和独立副本。当前：$nativeSyncStatus", nativeSyncValue),
-                        LinearLayout.LayoutParams(MATCH, dp(76)),
+                        settingsRow("原生 HTTPS 同步", nativeSyncStatus, nativeSyncValue),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
                     val folderValue = settingsValueButton("选择")
                     folderValue.setOnClickListener { openWorkspaceFolderPicker() }
                     addView(
-                        settingsRow("笔记文件夹", "打开已有墨笺笔记库，或选择空文件夹新建。", folderValue),
-                        LinearLayout.LayoutParams(MATCH, dp(72)),
+                        settingsRow("笔记文件夹", pageContentRepository.root.name, folderValue),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
                     val reloadFolder = settingsValueButton("重新加载")
                     reloadFolder.setOnClickListener { refreshSharedWorkspace(true) }
                     addView(
                         settingsRow("重新加载笔记文件夹", "重新扫描当前文件夹中的笔记。", reloadFolder),
-                        LinearLayout.LayoutParams(MATCH, dp(72)),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
                     val folderPermission = settingsValueButton("设置")
                     folderPermission.setOnClickListener { openSharedStoragePermission() }
                     addView(
                         settingsRow("笔记文件夹权限", "授予或检查本机存储访问权限。", folderPermission),
-                        LinearLayout.LayoutParams(MATCH, dp(72)),
+                        LinearLayout.LayoutParams(MATCH, WRAP),
                     )
                 }
             addView(
@@ -2163,7 +2302,7 @@ class MainActivity : Activity() {
                             setUiTextSize(R.dimen.ui_text_section)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
-                        LinearLayout.LayoutParams(0, MATCH, 1f),
+                        LinearLayout.LayoutParams(0, WRAP, 1f),
                     )
                     addView(
                         TextView(this@MainActivity).apply {
@@ -2183,21 +2322,13 @@ class MainActivity : Activity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(26), dp(18), dp(26), dp(28))
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = "点击“添加”会把按钮放到快捷栏末尾；点击“移除”会立即从整页视图隐藏。"
-                            setTextColor(TEXT_SECONDARY)
-                            setUiTextSize(R.dimen.ui_text_caption)
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(36)),
-                    )
-                    addView(optionsSectionTitle("当前按钮"), LinearLayout.LayoutParams(MATCH, dp(38)))
+                    addView(optionsSectionTitle("已添加"), LinearLayout.LayoutParams(MATCH, dp(38)))
                     fullPageToolbarConfig.ids.mapNotNull { id -> catalog.firstOrNull { it.id == id } }.forEach { descriptor ->
-                        addView(fullPageToolbarOptionRow(descriptor, selected = true, refresh), LinearLayout.LayoutParams(MATCH, dp(48)))
+                        addView(fullPageToolbarOptionRow(descriptor, selected = true, refresh), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
                     }
-                    addView(optionsSectionTitle("可添加按钮"), LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(10) })
+                    addView(optionsSectionTitle("可添加"), LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(10) })
                     catalog.filterNot { fullPageToolbarConfig.contains(it.id) }.forEach { descriptor ->
-                        addView(fullPageToolbarOptionRow(descriptor, selected = false, refresh), LinearLayout.LayoutParams(MATCH, dp(48)))
+                        addView(fullPageToolbarOptionRow(descriptor, selected = false, refresh), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) })
                     }
                 }
             addView(
@@ -2210,12 +2341,14 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(8), 0)
-            background = rounded(if (selected) Color.rgb(43, 43, 43) else Color.TRANSPARENT, dp(2).toFloat(), BORDER_COLOR)
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(4), dp(8), dp(4))
+            val labelColor = if (selected) chromePalette.onSelected else chromePalette.text
+            background = chromeSurface(this@MainActivity, if (selected) chromePalette.selected else chromePalette.container, 12f, chromePalette.line)
             addView(
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(descriptor.icon))
-                    imageTintList = ColorStateList.valueOf(if (descriptor.redAccent) CanvasTagLayer.TAG_RED else TEXT_PRIMARY)
+                    imageTintList = ColorStateList.valueOf(if (descriptor.redAccent) CanvasTagLayer.TAG_RED else labelColor)
                 },
                 LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) },
             )
@@ -2223,16 +2356,19 @@ class MainActivity : Activity() {
                 TextView(this@MainActivity).apply {
                     text = descriptor.label
                     gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(TEXT_PRIMARY)
-                    setUiTextSize(R.dimen.ui_text_compact)
+                    setTextColor(labelColor)
+                    setUiTextSize(R.dimen.ui_text_body)
                 },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
+                LinearLayout.LayoutParams(0, WRAP, 1f),
             )
             addView(
                 TextView(this@MainActivity).apply {
                     text = if (selected) "移除" else "添加"
                     gravity = Gravity.CENTER
-                    setTextColor(if (selected) TEXT_SECONDARY else ACCENT_PURPLE)
+                    minHeight = dp(40)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setTextColor(if (selected) labelColor else ACCENT_PURPLE)
+                    background = chromeBackground(this@MainActivity, Color.TRANSPARENT, chromePalette.primary, 8f)
                     setUiTextSize(R.dimen.ui_text_body)
                     setOnClickListener {
                         if (selected) fullPageToolbarConfig.remove(descriptor.id) else fullPageToolbarConfig.add(descriptor.id)
@@ -2241,7 +2377,7 @@ class MainActivity : Activity() {
                         refresh()
                     }
                 },
-                LinearLayout.LayoutParams(dp(64), dp(36)),
+                LinearLayout.LayoutParams(WRAP, WRAP),
             )
         }
 
@@ -2289,26 +2425,12 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(chromePalette.surface)
-            addView(
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(8), dp(8), dp(8), dp(14))
-                    setBackgroundColor(NAV_BACKGROUND)
-                    addView(backstageNavItem("←  返回", false) { dialog.dismiss() }, LinearLayout.LayoutParams(MATCH, dp(44)))
-                    addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
-                    addView(backstageNavItem("常规", false) { dialog.setContentView(buildOptionsPage(dialog)) }, LinearLayout.LayoutParams(MATCH, dp(40)))
-                    addView(backstageNavItem("快捷键", true) {}, LinearLayout.LayoutParams(MATCH, dp(40)))
-                    for (label in listOf("显示", "同步", "保存和备份", "语言", "高级")) {
-                        addView(backstageNavItem(label, false) { showShell("$label 选项") }, LinearLayout.LayoutParams(MATCH, dp(40)))
-                    }
-                },
-                LinearLayout.LayoutParams(dp(150), MATCH),
-            )
+            addView(buildOptionsSidebar(dialog, shortcuts = true), LinearLayout.LayoutParams(optionsSidebarWidth(), MATCH))
 
             val body =
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(30), dp(22), dp(34), dp(32))
+                    setPadding(dp(18), dp(20), dp(18), dp(24))
                     addView(
                         TextView(this@MainActivity).apply {
                             text = "快捷键"
@@ -2316,7 +2438,7 @@ class MainActivity : Activity() {
                             setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
-                        LinearLayout.LayoutParams(MATCH, dp(54)),
+                        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) },
                     )
                     addView(optionsSectionTitle("触控笔"), LinearLayout.LayoutParams(MATCH, dp(36)))
                     addView(horizontalDivider(), LinearLayout.LayoutParams(MATCH, dp(1)))
@@ -2338,7 +2460,7 @@ class MainActivity : Activity() {
                     )
                     XiaomiStylusKey.entries.forEach { key ->
                         val profile = xiaomiPenShortcutSettings.profile(key)
-                        val label = if (key == XiaomiStylusKey.PAGE_UP) "上键（远离笔尖，PageUp）" else "下键（靠近笔尖，PageDown）"
+                        val label = if (key == XiaomiStylusKey.PAGE_UP) "上键（远离笔尖）" else "下键（靠近笔尖）"
                         addView(optionsSectionTitle(label), LinearLayout.LayoutParams(MATCH, dp(42)).apply { topMargin = dp(8) })
                         addView(stylusBindingSettingsRow("单击", profile.single, holdOnly = false, allowLassoContext = true, dialog), LinearLayout.LayoutParams(MATCH, dp(46)))
                         addView(stylusBindingSettingsRow("双击", profile.double, holdOnly = false, allowLassoContext = false, dialog), LinearLayout.LayoutParams(MATCH, dp(46)))
@@ -2551,7 +2673,7 @@ class MainActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(24), dp(20), dp(20), dp(16))
-                background = rounded(TOOLBAR_BACKGROUND, dp(5).toFloat(), BORDER_STRONG)
+                background = chromeSurface(this@MainActivity, chromePalette.high, 28f, chromePalette.line)
                 addView(
                     TextView(this@MainActivity).apply {
                         text = "设置 ${descriptor.label}"
@@ -2559,7 +2681,7 @@ class MainActivity : Activity() {
                         setUiTextSize(R.dimen.ui_text_dialog_title)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(38)),
+                    LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
                 )
                 addView(
                     TextView(this@MainActivity).apply {
@@ -2568,18 +2690,15 @@ class MainActivity : Activity() {
                         setUiTextSize(R.dimen.ui_text_body)
                         gravity = Gravity.CENTER_VERTICAL
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(42)),
+                    LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) },
                 )
                 addView(
-                    TextView(this@MainActivity).apply {
+                    MaterialButton(this@MainActivity).apply {
                         text = "取消"
-                        gravity = Gravity.CENTER
-                        setTextColor(TEXT_PRIMARY)
-                        setUiTextSize(R.dimen.ui_text_compact)
-                        background = rounded(Color.rgb(48, 48, 48), dp(3).toFloat(), BORDER_COLOR)
+                        styleDialogAction(chromePalette, DialogAction.DISMISS)
                         setOnClickListener { capture.dismiss() }
                     },
-                    LinearLayout.LayoutParams(dp(78), dp(36)).apply { gravity = Gravity.END },
+                    LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END },
                 )
             },
         )
@@ -2598,7 +2717,7 @@ class MainActivity : Activity() {
         capture.show()
         capture.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(dp(420), WRAP)
+            setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(32)), WRAP)
         }
     }
 
@@ -2835,41 +2954,37 @@ class MainActivity : Activity() {
 
     private fun settingsRow(title: String, description: String, valueView: View): View =
         LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            val config = resources.configuration
+            val stacked = config.screenWidthDp < 600 && config.fontScale > 1.25f && valueView !is MaterialSwitch
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = title
-                            setTextColor(TEXT_PRIMARY)
-                            setUiTextSize(R.dimen.ui_text_compact)
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(28)),
-                    )
-                    addView(
-                        TextView(this@MainActivity).apply {
-                            text = description
-                            setTextColor(TEXT_SECONDARY)
-                            setUiTextSize(R.dimen.ui_text_caption)
-                        },
-                        LinearLayout.LayoutParams(MATCH, dp(26)),
-                    )
-                },
-                LinearLayout.LayoutParams(0, MATCH, 1f),
-            )
-            addView(valueView, LinearLayout.LayoutParams(dp(82), dp(36)))
+            setPadding(0, dp(8), 0, dp(8))
+            val labels = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(workspaceScreenText(title, R.dimen.ui_text_body).apply { setTextColor(TEXT_PRIMARY) })
+                if (description.isNotBlank()) addView(TextView(this@MainActivity).apply {
+                    text = description
+                    setTextColor(TEXT_SECONDARY)
+                    setUiTextSize(R.dimen.ui_text_compact)
+                })
+            }
+            addView(labels, if (stacked) LinearLayout.LayoutParams(MATCH, WRAP) else LinearLayout.LayoutParams(0, WRAP, 1f))
+            if (valueView is MaterialSwitch) valueView.contentDescription = title
+            addView(valueView, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                if (stacked) { gravity = Gravity.END; topMargin = dp(4) }
+                else marginStart = dp(8)
+            })
         }
 
     private fun settingsValueButton(value: String): TextView =
         TextView(this).apply {
             text = value
             gravity = Gravity.CENTER
-            setTextColor(ACCENT_PURPLE)
-            setUiTextSize(R.dimen.ui_text_compact)
-            background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
+            minHeight = dp(40)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setTextColor(chromePalette.onSelected)
+            setUiTextSize(R.dimen.ui_text_body)
+            background = chromeBackground(this@MainActivity, chromePalette.selected, chromePalette.primary, 12f)
         }
 
     private fun buildRibbonTabs(): View =
@@ -2929,9 +3044,9 @@ class MainActivity : Activity() {
                     addView(verticalDivider())
                     addView(insertCommandButton("attach", "文件附件") { launchDocumentPicker(REQUEST_ATTACHMENT, "*/*") })
                     addView(insertCommandButton("document_page", "文件打印样式") { launchDocumentPicker(REQUEST_PDF_PRINTOUT, "application/pdf") })
-                    addView(insertCommandButton("table_simple", "电子表格", iconTint = Color.rgb(73, 170, 107)) { launchSpreadsheetPicker() })
+                    addView(insertCommandButton("table_simple", "电子表格") { launchSpreadsheetPicker() })
                     addView(verticalDivider())
-                    addView(insertCommandButton("image", "图片", iconTint = Color.rgb(86, 156, 214)) { launchImagePicker(REQUEST_IMAGES) })
+                    addView(insertCommandButton("image", "图片") { launchImagePicker(REQUEST_IMAGES) })
                     addView(insertCommandButton("sticker", "贴纸") { showStickerPicker() })
                     addView(verticalDivider())
                     addView(insertCommandButton("link", "链接") { showNoteLinkPicker() })
@@ -2950,7 +3065,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(7), 0, dp(7), 0)
-            background = rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
+            background = chromeBackground(this@MainActivity, Color.TRANSPARENT, chromePalette.primary, 8f)
             addView(
                 ImageView(this@MainActivity).apply {
                     setImageDrawable(fluentIcon(icon))
@@ -3335,7 +3450,7 @@ class MainActivity : Activity() {
         renderToolShelf()
         Toast.makeText(
             this,
-            if (insertSpaceModeEnabled) "已开启插入空白空间：笔尖悬浮可预览基准线，按下并向下拖动可推移下方内容" else "已退出插入空白空间",
+            if (insertSpaceModeEnabled) "已开启插入空白空间" else "已退出插入空白空间",
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -3364,7 +3479,7 @@ class MainActivity : Activity() {
         renderToolShelf()
         Toast.makeText(
             this,
-            if (readingViewEnabled) "已开启阅读视图：单指、触控笔和鼠标拖动都平移页面，不会选中内容" else "已退出阅读视图",
+            if (readingViewEnabled) "已开启阅读视图" else "已退出阅读视图",
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -3378,7 +3493,7 @@ class MainActivity : Activity() {
         renderToolShelf()
         Toast.makeText(
             this,
-            if (fingerCursorModeEnabled) "已开启光标模式：手指单击空白处会新建文本框" else "已关闭光标模式：手指单击空白处不再新建文本框，鼠标单击不受影响",
+            if (fingerCursorModeEnabled) "光标模式已开启" else "光标模式已关闭",
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -5109,7 +5224,7 @@ class MainActivity : Activity() {
         val failure = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = rounded(Color.argb(240, 35, 35, 35), dp(12).toFloat(), BORDER_COLOR)
+            background = chromeSurface(this@MainActivity, (chromePalette.high and 0x00FFFFFF) or 0xF0000000.toInt(), 16f, chromePalette.line)
             setPadding(dp(22), dp(14), dp(22), dp(14))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             addView(TextView(this@MainActivity).apply {
@@ -5147,9 +5262,11 @@ class MainActivity : Activity() {
             view.animate().cancel()
             if (visible) {
                 view.visibility = View.VISIBLE
-                view.animate().alpha(1f).setDuration(PageLoadingFeedback.FADE_IN_MS).start()
+                view.animate().alpha(1f).setDuration(PageLoadingFeedback.FADE_IN_MS)
+                    .setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
             } else if (view.visibility == View.VISIBLE) {
                 view.animate().alpha(0f).setDuration(PageLoadingFeedback.FADE_OUT_MS)
+                    .setInterpolator(M3Motion.EMPHASIZED_ACCELERATE)
                     .withEndAction { view.visibility = View.INVISIBLE }.start()
             }
         }
@@ -5396,18 +5513,33 @@ class MainActivity : Activity() {
                 addPaletteControls(tool)
                 val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 presetRow.addView(detailHint("预设"))
-                presetRow.addView(Spinner(this).apply {
-                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, toolShelf.penStyles.map { it.name })
-                    setSelection(toolShelf.penStyles.indexOfFirst { it.id == tool.penStyleId }.coerceAtLeast(0))
-                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            val preset = toolShelf.penStyles[position]
-                            if (toolShelf.selectedId != tool.id || tool.penStyleId == preset.id) return
-                            toolShelf.applyPenStyle(tool, preset); persistToolShelf(); rebuildBrush(); renderToolDetails()
-                        }
-                    }
-                }, LinearLayout.LayoutParams(0, dp(42), 1f))
+                val currentStyleName = toolShelf.penStyles.firstOrNull { it.id == tool.penStyleId }?.name ?: toolShelf.penStyles.first().name
+                presetRow.addView(
+                    templateSettingButton("pen", currentStyleName) { anchor ->
+                        MojianCommandMenu.show(
+                            this,
+                            anchor,
+                            toolShelf.penStyles.map { preset ->
+                                MojianCommandMenu.Item(
+                                    label = preset.name,
+                                    icon = "pen",
+                                    checked = preset.id == tool.penStyleId,
+                                    action = {
+                                        if (toolShelf.selectedId == tool.id && tool.penStyleId != preset.id) {
+                                            toolShelf.applyPenStyle(tool, preset)
+                                            persistToolShelf()
+                                            rebuildBrush()
+                                            renderToolDetails()
+                                        }
+                                    },
+                                )
+                            },
+                            widthDp = 210,
+                            windowAnchor = rootLayout,
+                        )
+                    },
+                    LinearLayout.LayoutParams(0, dp(38), 1f),
+                )
                 toolDetailRow.addView(presetRow, LinearLayout.LayoutParams(MATCH, dp(42)))
                 toolDetailRow.addView(
                     parameterControl("笔宽", ((tool.widthMm * 10).roundToInt() - 1).coerceIn(0, 19), 19, { "${(it + 1) / 10f} mm" }) {
@@ -5492,8 +5624,7 @@ class MainActivity : Activity() {
                     },
                     LinearLayout.LayoutParams(MATCH, dp(44)),
                 )
-                addToolDetailLine(detailHint("本次落笔超过上限后不再压感切换"))
-                addToolDetailLine(detailChip("整笔擦除", true) { }, detailHint("像素擦除稍后接入"))
+                addToolDetailLine(detailChip("整笔擦除", true) { }, detailHint("像素擦除（暂未开放）"))
             }
 
             DrawingToolKind.SHAPE -> {
@@ -5518,8 +5649,6 @@ class MainActivity : Activity() {
                         renderToolDetails()
                     },
                 )
-                addToolDetailLine(detailHint("选择笔迹、标记、文字框和图片"))
-                addToolDetailLine(detailHint("Backspace / Delete 删除所选；在框内按住拖动；拖动控点缩放"))
             }
         }
 
@@ -5576,12 +5705,12 @@ class MainActivity : Activity() {
             ScrollView(this).apply {
                 isFillViewport = true
                 addView(toolDetailRow, ViewGroup.LayoutParams(MATCH, WRAP))
-                background = rounded(TOOLBAR_BACKGROUND, dp(3).toFloat(), BORDER_STRONG)
+                background = chromeSurface(this@MainActivity, chromePalette.high, 16f, chromePalette.line)
             }
         val popup =
             PopupWindow(scroll, dp(316), WRAP, true).apply {
                 isOutsideTouchable = true
-                setBackgroundDrawable(rounded(TOOLBAR_BACKGROUND, dp(3).toFloat(), BORDER_STRONG))
+                setBackgroundDrawable(chromeSurface(this@MainActivity, chromePalette.high, 16f, chromePalette.line))
                 elevation = dp(10).toFloat()
                 setOnDismissListener { if (toolDetailPopup === this) toolDetailPopup = null }
             }
@@ -8713,7 +8842,6 @@ class MainActivity : Activity() {
     private val ACCENT_PURPLE: Int get() = chromePalette.primary
     private val SELECTED_LAVENDER: Int get() = chromePalette.selected
     private val TOOLBAR_BACKGROUND: Int get() = chromePalette.container
-    private val DARK_TOOLTIP_BACKGROUND: Int get() = chromePalette.highest
     private val NAV_BACKGROUND: Int get() = chromePalette.low
     private val BORDER_COLOR: Int get() = chromePalette.line
     private val BORDER_STRONG: Int get() = chromePalette.outline

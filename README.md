@@ -30,7 +30,7 @@
 | 平台 | 实现技术 | 已具备的主要能力与边界 |
 | --- | --- | --- |
 | **Windows** | C# / .NET / WPF / Windows Ink | **0.9.7**，混合对象编辑、原生笔输入、文件夹管理、导出、打印和原生同步 |
-| **Android** | Kotlin / Android 原生视图 | **0.9.7**（58），平板与触笔交互、文件树、画布、文件夹选择、导出和原生同步 |
+| **Android** | Kotlin / Android 原生视图 | **0.9.8**（59），平板与触笔交互、文件树、画布、文件夹选择、导出和原生同步 |
 | **macOS** | Swift / AppKit + 共享 MojianCore | **0.3.3**（9），可编辑 v3 本地库、文件夹管理、导入、导出、打印和手动启用的双向同步 |
 | **iOS / iPadOS** | Swift / UIKit | 历史实现，已停止维护、测试和发布 |
 
@@ -51,8 +51,8 @@ Windows、Android 和 macOS 使用同一套 v3 目录结构。
 
 文件夹和页面以稳定 ID 跟踪，文件名用于显示标题。启用同步前，每台设备需选择自己的专用
 本地副本，避开 Syncthing 管理的文件夹。macOS 先核对本机与服务器的基线，再为当前 Mac
-建立独立设备身份。既有只读连接保持待启用，直至用户确认启用双向同步。连接信息、
-检查点和冲突备份由各设备保留。详见 [v3 数据布局](docs/design/folder-library.md)、
+建立独立设备身份。macOS 0.3.3 将既有只读连接标为待启用，确认双向同步前仅浏览本地副本，
+暂停从服务器接收更新。连接信息、检查点和冲突备份由各设备保留。详见 [v3 数据布局](docs/design/folder-library.md)、
 [同步设计](docs/design/native-sync.md) 和 [macOS 启用流程](docs/design/macos-sync.md)。
 
 ## 下载与安装

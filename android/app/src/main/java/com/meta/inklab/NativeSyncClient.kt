@@ -273,7 +273,7 @@ class NativeSyncClient(
                 persistState()
             }) { setStatus("本地写入中，等待下一轮同步"); return }
             blobs.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
-            setStatus("本轮已同步" + (transport.selectedAddress?.let { " · ${java.net.URI(it).authority}" } ?: ""))
+            setStatus("本轮已同步")
         } catch (_: CancellationException) {
             setStatus("同步已暂停，下次继续")
         } catch (_: NativeSyncVersionConflict) {

@@ -16,13 +16,13 @@ internal class PenStyleDialog(private val activity: Activity, private val palett
             setText((preset.configuration ?: PenConfiguration.fromStyle(preset)).text)
             gravity = Gravity.TOP or Gravity.START; typeface = Typeface.MONOSPACE; setUiTextSize(R.dimen.ui_text_body)
             setTextColor(palette.text); setBackgroundColor(palette.container); setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = "笔触配置 JSON"
             filters = arrayOf(InputFilter.LengthFilter(PenConfiguration.MAXIMUM_BYTES)); isHorizontalScrollBarEnabled = true
             setHorizontallyScrolling(true)
         }
         val error = TextView(activity).apply { setUiTextSize(R.dimen.ui_text_caption); setTextColor(palette.error) }
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), dp(4))
-            addView(TextView(activity).apply { text = "笔触配置 JSON"; setUiTextSize(R.dimen.ui_text_section); setTextColor(palette.text); setPadding(0, 0, 0, dp(10)) })
             addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(error)
         }

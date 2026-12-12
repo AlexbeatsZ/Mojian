@@ -274,6 +274,21 @@ The December 11 review above records the earlier build. The monthly log tracks t
 build results for 0.9.7. Physical-device behavior and the remaining editor/Material gaps retain
 their existing verification scope.
 
+## Android workspace feedback (0.9.8)
+
+Folder selection, load failure and initial sync use the workspace palette and page title and
+action roles. If a saved library fails to open, the screen offers reload, a different folder
+and storage permissions. Initial sync shows the official Loading Indicator and offers retry
+if reception fails. The same Google component appears while saving sync settings, creating
+the dedicated sync copy and calculating the export or print page plan. In the export and print
+dialogs, the indicator and status text sit in the form, with preview and submission in the
+separate action area. The current page plan gates these actions.
+
+Android sync settings use labeled address, token and dedicated-directory fields and a Material
+switch. Sync status and conflict review surfaces use the workspace palette. Conflict markers select
+their foreground color against the active surface. The file tree, Settings transition and floating
+zoom strip use emphasized Material fades when Android animations are enabled.
+
 ## Official references
 
 - https://m3.material.io/

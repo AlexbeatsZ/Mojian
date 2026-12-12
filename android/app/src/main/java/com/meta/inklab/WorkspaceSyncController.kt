@@ -75,12 +75,12 @@ internal class WorkspaceSyncController(
                 if (cancelled()) return@execute
                 if (!File(workspace, ".mojian-native-workspace").isFile) {
                     enabled = false
-                    publish("原生同步未启用", false, request)
+                    publish("同步未启用", false, request)
                     return@execute
                 }
                 val configuration = NativeSyncConfiguration.load(context, workspace)
                 enabled = configuration.enabled
-                if (!enabled) { publish("原生同步已暂停", false, request); return@execute }
+                if (!enabled) { publish("同步已暂停", false, request); return@execute }
                 statusGeneration.set(request)
                 sync = clientFor(workspace, configuration)
                 sync.sync(onIdle(cancelled), cancelled)

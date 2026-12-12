@@ -303,11 +303,14 @@ and the private `.mjn` folder package keep their existing output formats.
 not a floating dialog. The working general-options panel owns the
 global motion-prediction toggle. The macOS page-pane mode (`本层` or `递归`) is device-local.
 
-The shortcut panel is a peer of `常规` inside that same Backstage/options shell: it keeps the same
-160 dp navigation column, heading rhythm, dividers, row density, and value buttons. The device
-section is named `触控笔`; product-facing text does not expose Xiaomi implementation names or
-platform qualifiers, and the single/double/hold rows do not carry redundant descriptive captions.
-The exact input-device name remains an internal filtering boundary only.
+The shortcut panel is a peer of `常规` inside the same options shell. On Android 0.9.8 both panels
+share a sidebar with `常规`, `快捷键`, `外观` and `同步`. It is 160 dp wide from 600 dp screen width
+and 112 dp below that. At a screen width below 600 dp and a font scale above 1.25, settings rows
+place value buttons below their text. Toggles use labeled Material switches. The Android Settings
+destination exposes folder information, create/open, print, export and options.
+The device section is named `触控笔`; product-facing text does not expose Xiaomi implementation
+names or platform qualifiers, and the single/double/hold rows do not carry redundant descriptive
+captions. The exact input-device name remains an internal filtering boundary only.
 
 Ribbon drop-downs and sidebar/object context menus are app-owned command surfaces rather than OEM
 `PopupMenu` widgets. They use the workspace's near-black panel, thin gray border, compact 40 dp

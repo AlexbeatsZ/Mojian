@@ -9,14 +9,21 @@
 
 # Current State
 
-- **0.9.7/code58 Windows/Android, 0.3.3/code9 macOS**: folder selection is independent of the
-  canvas and disclosure. Create/paste honors the selected or explicit folder, cross-top-level
+- **Android 0.9.8/code59**: the Material palette covers the startup, first receive and load failure
+  screens, sync/conflict feedback, and page loading and pagination feedback. The compact file tree
+  and editor keep their existing navigation and save model. See material-expressive.md and the
+  December log for Android verification and delivery.
+
+- **Windows 0.9.7, Android 0.9.7/code58 baseline, macOS 0.3.3/code9**: folder selection is independent
+  of the canvas and disclosure. Create/paste honors the selected or explicit folder, cross-top-level
   moves preserve IDs, and deleting the last folder leaves an empty library. Windows and Android
   share dialog/page/action type roles and keep the compact editor. Android retains ordinary folder
   selection/reload/permissions and `.stfolder` protection after removing retired Syncthing actions.
   AppKit supports writable v3 folder management and explicit two-way sync on a dedicated Mac
-  copy. Existing read-only connections await activation. Mac acceptance used isolated libraries
-  and loopback only. Read folder-library.md, workspace-ui.md, material-expressive.md and macos-sync.md.
+  copy. Existing read-only connections remain pending and receive no updates before confirmation.
+  The signed Mac release is installed, with smoke and fresh-process reopen verified on an isolated
+  library. OMEN 0.9.7 was installed in place and retained its saved preferences. Read
+  folder-library.md, workspace-ui.md, material-expressive.md and macos-sync.md.
 
 - **2026-12-10 0.9.6/code57**: persistent Notes/Settings rail, Shale-style overlay multi-level tree,
   unchanged canvas width, native tree/context/menu/save models reused; no Search/upper-left duplicate.
@@ -72,9 +79,8 @@
 - Folder-library v3 is live. Do not reintroduce pre-v3 clients or the 90 rejected pages.
   Earlier migration and deployment receipts are in the November and December logs.
 - User authorized Mojian deployment and future routine updates on 2026-11-25 without repeated
-  approval. Preserve notes/settings/signers/sync. For this Mac release the user authorized
-  only isolated verification. Keep the real library, existing connection and installed app
-  untouched until the user explicitly directs activation or installation.
+  approval. Preserve notes/settings/signers/sync. Require explicit user direction to activate
+  two-way sync on a real Mac library. Validate installed Mac builds with isolated fixtures.
 
 - Windows/Android admit file-manager copies with their page-owned assets. Missing assets defer the
   copy as one failed path during sync. Windows/Android resolve page and folder IDs across the library;
@@ -116,8 +122,8 @@
 
 # Active Work
 
-- v3 遗留验收包括实际设备导航、冲突审阅与 Mac 真实库双向启用。隔离库可以验证本地恢复、
-  写入和回环传输。实际部署与设备收敛另有验收记录。
+- v3 遗留验收包括实际设备导航和冲突审阅。隔离库可以验证本地恢复、写入和回环传输。
+  Mac 真实库双向启用及跨设备收敛需用户明确授权，安装与隔离验收见月度日志。
 
 - Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
   real-device wallpaper/accent changes remain separate acceptance work. Client installation receipts
@@ -150,8 +156,8 @@
   On Mac set JDK17/ANDROID_HOME and `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=<real nonsymlink path>`;
   run `npm ci` in sync-server first for `NativeSyncWireContractTest`.
 - Preserve `com.meta.inklab.debug` and OMEN's `~/.android/debug.keystore` signer. Mac builds need
-  re-signing before `adb install -r -t`; never uninstall/clear data to fix signing. Product is not
-  debuggable, so `run-as` is unavailable. ADB discovery/ports must be checked freshly.
+  re-signing before `adb install -r --user current <app.apk>`. Keep the installed package and its
+  data if signing fails. The Release product disables `run-as`. Check ADB discovery and ports freshly.
 - Never run `connectedDebugAndroidTest` or install a test APK on the only installed product: UTP
   can uninstall it and `allowBackup=false` would lose private notes. Native APK compilation is not
   device acceptance. Injected pen tests use temporary pages and must keep every sample in canvas;

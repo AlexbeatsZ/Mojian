@@ -1,17 +1,26 @@
 package com.meta.inklab
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.View
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.SchemeTonalSpot
 import kotlin.math.roundToInt
+
+internal object M3Motion {
+    val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+    val EMPHASIZED_ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+    const val SHORT_MS = 150L
+    const val MEDIUM_MS = 220L
+}
 
 /** Application chrome only. Never used by document, ink, PDF or export code. */
 internal data class ChromeAppearance(
@@ -46,6 +55,7 @@ internal data class ChromePalette(
     val surface: Int, val low: Int, val container: Int, val high: Int, val highest: Int,
     val primary: Int, val onPrimary: Int, val selected: Int, val onSelected: Int, val text: Int, val muted: Int,
     val outline: Int, val line: Int, val error: Int, val onError: Int,
+    val inverseSurface: Int, val inverseOnSurface: Int,
 ) {
     companion object {
         // MDC exposes the same Google color-utilities sources as public JVM classes but marks
@@ -83,28 +93,43 @@ internal data class ChromePalette(
                 role(com.google.android.material.R.attr.colorOutlineVariant, scheme.outlineVariant),
                 role(androidx.appcompat.R.attr.colorError, scheme.error),
                 role(com.google.android.material.R.attr.colorOnError, scheme.onError),
+                role(com.google.android.material.R.attr.colorSurfaceInverse, scheme.inverseSurface),
+                role(com.google.android.material.R.attr.colorOnSurfaceInverse, scheme.inverseOnSurface),
             )
         }
     }
 }
 
-internal fun chromeBackground(context: Context, fill: Int, primary: Int, radius: Float = 10f): RippleDrawable {
-    fun shape(color: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = radius * context.resources.displayMetrics.density
-    }
-    return RippleDrawable(android.content.res.ColorStateList.valueOf((primary and 0x00FFFFFF) or 0x22000000), shape(fill), shape(Color.WHITE))
+internal fun chromeSurface(context: Context, fill: Int, radius: Float, stroke: Int = Color.TRANSPARENT) = GradientDrawable().apply {
+    setColor(fill)
+    val density = context.resources.displayMetrics.density
+    cornerRadius = radius * density
+    if (stroke != Color.TRANSPARENT) setStroke(density.roundToInt(), stroke)
 }
+
+internal fun chromeBackground(context: Context, fill: Int, primary: Int, radius: Float = 10f, stroke: Int = Color.TRANSPARENT): RippleDrawable =
+    RippleDrawable(
+        android.content.res.ColorStateList.valueOf((primary and 0x00FFFFFF) or 0x22000000),
+        chromeSurface(context, fill, radius, stroke),
+        chromeSurface(context, Color.WHITE, radius),
+    )
 
 /** One 196 dp file tree overlays the canvas, matching Shale without changing its viewport. */
 internal class MaterialWorkspaceLayout(context: Context, private var tree: View, private val canvas: View) : FrameLayout(context) {
     private var preferred = true
     private var fullPage = false
+    private var treeWasVisible = false
     var drawerOpen = false
         private set
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
     init { addView(canvas); addView(tree) }
-    fun replaceTree(next: View) { removeView(tree); tree = next; addView(tree); requestLayout() }
+    fun replaceTree(next: View) {
+        tree.animate().cancel()
+        removeView(tree)
+        tree = next
+        addView(tree)
+        requestLayout()
+    }
     fun configure(visible: Boolean, full: Boolean) {
         if (fullPage != full) drawerOpen = false
         preferred = visible; fullPage = full; requestLayout()
@@ -134,8 +159,21 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
     }
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         canvas.layout(0, 0, width, height)
+        val visible = tree.visibility == VISIBLE
+        val wasLaidOut = tree.isLaidOut
         tree.layout(0, 0, tree.measuredWidth, height)
         tree.elevation = 0f
+        if (visible != treeWasVisible) {
+            treeWasVisible = visible
+            tree.animate().cancel()
+            if (visible && wasLaidOut && ValueAnimator.areAnimatorsEnabled()) {
+                tree.alpha = 0f
+                tree.animate().alpha(1f).setDuration(M3Motion.MEDIUM_MS)
+                    .setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
+            } else {
+                tree.alpha = 1f
+            }
+        }
     }
 }
 

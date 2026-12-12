@@ -15,6 +15,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.shape.MaterialShapeDrawable
 import kotlin.math.roundToInt
 
@@ -117,4 +118,12 @@ internal fun CheckBox.styleDialogCheck(palette: ChromePalette) {
         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
         intArrayOf(palette.primary, palette.muted),
     )
+}
+
+internal fun MaterialSwitch.styleChromeSwitch(palette: ChromePalette) {
+    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+    thumbTintList = ColorStateList(states, intArrayOf(palette.onPrimary, palette.outline))
+    trackTintList = ColorStateList(states, intArrayOf(palette.primary, palette.high))
+    setUiTextSize(R.dimen.ui_text_body)
+    setTextColor(palette.text)
 }

@@ -47,16 +47,17 @@ class MojianCommandMenu private constructor(
     private val TEXT_SECONDARY get() = palette.muted
     private val ICON_COLOR get() = palette.muted
     private val ACCENT get() = palette.primary
+    private val DESTRUCTIVE get() = palette.error
 
     private var rootPopup: PopupWindow? = null
     private var childPopup: PopupWindow? = null
     private var hostAnchor: View? = null
 
-    fun show(anchor: View) {
+    fun show(anchor: View, windowAnchor: View = anchor) {
         dismiss()
         val popup = createPopup(items, isRoot = true)
         rootPopup = popup
-        hostAnchor = anchor
+        hostAnchor = windowAnchor
         activeMenu = WeakReference(this)
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
@@ -65,7 +66,7 @@ class MojianCommandMenu private constructor(
         val x = location[0].coerceIn(dp(8), (metrics.widthPixels - width - dp(8)).coerceAtLeast(dp(8)))
         val below = location[1] + anchor.height + dp(2)
         val y = if (below + expectedHeight <= metrics.heightPixels - dp(8)) below else (location[1] - expectedHeight - dp(2)).coerceAtLeast(dp(8))
-        popup.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, y)
+        popup.showAtLocation(windowAnchor, Gravity.TOP or Gravity.START, x, y)
     }
 
     fun showAt(anchor: View, screenX: Int, screenY: Int) {
@@ -103,8 +104,8 @@ class MojianCommandMenu private constructor(
         }
         return PopupWindow(content, width, height.coerceAtMost(available), true).apply {
             isOutsideTouchable = true
-            elevation = dp(12).toFloat()
-            setBackgroundDrawable(rounded(MENU_BACKGROUND, dp(16).toFloat(), MENU_BORDER))
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(rounded(MENU_BACKGROUND, dp(12).toFloat(), MENU_BORDER))
             if (isRoot) {
                 // The submenu is a separate window above the root. A tap inside it reaches the root
                 // as ACTION_OUTSIDE; letting that dismiss the root would also remove the submenu
@@ -127,7 +128,7 @@ class MojianCommandMenu private constructor(
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(5), dp(6), dp(5), dp(6))
-            background = rounded(MENU_BACKGROUND, dp(16).toFloat(), MENU_BORDER)
+            background = rounded(MENU_BACKGROUND, dp(12).toFloat(), MENU_BORDER)
             setOnGenericMotionListener { _, event -> forwardPointerButton(event) }
             setOnTouchListener { _, event -> forwardPointerButton(event) }
             menuItems.forEach { item ->
@@ -181,7 +182,7 @@ class MojianCommandMenu private constructor(
                 TextView(context).apply {
                     text = item.label
                     gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(if (item.checked) ACCENT else TEXT_PRIMARY)
+                    setTextColor(if (item.destructive) DESTRUCTIVE else if (item.checked) ACCENT else TEXT_PRIMARY)
                     setUiTextSize(R.dimen.ui_text_body)
                 },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -303,8 +304,6 @@ class MojianCommandMenu private constructor(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), context.resources.displayMetrics).toInt()
 
     companion object {
-        private val DESTRUCTIVE = Color.rgb(238, 92, 92)
-
         private var activeMenu: WeakReference<MojianCommandMenu>? = null
 
         fun dismissActive(): Boolean {
@@ -318,6 +317,7 @@ class MojianCommandMenu private constructor(
             anchor: View,
             items: List<Item>,
             widthDp: Int = 232,
+            windowAnchor: View = anchor,
             pointerButtonHandler: ((MotionEvent) -> Boolean)? = null,
         ): MojianCommandMenu {
             dismissActive()
@@ -326,7 +326,7 @@ class MojianCommandMenu private constructor(
                 items,
                 TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, widthDp.toFloat(), context.resources.displayMetrics).toInt(),
                 pointerButtonHandler,
-            ).also { it.show(anchor) }
+            ).also { it.show(anchor, windowAnchor) }
         }
 
         fun showAt(

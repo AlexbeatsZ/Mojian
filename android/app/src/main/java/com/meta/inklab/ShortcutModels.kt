@@ -24,10 +24,10 @@ object ShortcutActionCatalog {
                 add(ShortcutActionDescriptor(id, label, category))
             }
 
-            add(ShortcutCategory.FILE, "file:backstage", "打开文件页")
+            add(ShortcutCategory.FILE, "file:backstage", "打开设置")
             add(ShortcutCategory.FILE, "file:save", "保存")
-            add(ShortcutCategory.FILE, "file:export-page-pdf", "导出当前页面 PDF")
-            add(ShortcutCategory.FILE, "file:export-notebook", "导出当前文件夹 .mjn")
+            add(ShortcutCategory.FILE, "file:export-page-pdf", "导出当前页 PDF")
+            add(ShortcutCategory.FILE, "file:export-notebook", "导出当前文件夹笔记包")
 
             add(ShortcutCategory.HOME, "home:paste", "粘贴")
             add(ShortcutCategory.HOME, "home:cut", "剪切")
@@ -74,11 +74,11 @@ object ShortcutActionCatalog {
                 ).forEach { tool -> add(ShortcutCategory.DRAW, "tool:${tool.id}", "切换工具：${tool.displayName}") }
             add(ShortcutCategory.DRAW, "draw:previous-tool", "切换到上一个工具")
             add(ShortcutCategory.DRAW, "draw:next-tool", "切换到下一个工具")
-            add(ShortcutCategory.DRAW, "draw:pan", "切换全景手柄")
+            add(ShortcutCategory.DRAW, "draw:pan", "切换触控笔抓手")
             add(ShortcutCategory.DRAW, "draw:reading-view", "切换阅读视图")
             add(ShortcutCategory.DRAW, "draw:insert-space", "切换插入空间")
             add(ShortcutCategory.DRAW, "draw:delete-selection", "删除所选内容")
-            add(ShortcutCategory.DRAW, "draw:clear", "清纸")
+            add(ShortcutCategory.DRAW, "draw:clear", "清空页面")
             CanvasBackgroundFormat.entries.forEach { format ->
                 add(ShortcutCategory.DRAW, "draw:background:${format.name}", "背景：${format.label}")
             }

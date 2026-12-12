@@ -128,9 +128,9 @@ desktop screen width. Both pattern palettes currently use the original uniform d
 
 ## User-visible behavior
 
-- Export has Page, Section and Notebook scopes. Section includes its descendants; Notebook follows
-  the canonical section tree and page order, regardless of collapsed navigation rows. Empty or
-  unavailable scopes disable the action with an explanation.
+- Windows and Android offer the current page and the selected folder as export and print scopes.
+  The selected folder includes its descendants in library order, regardless of tree expansion.
+  The dialog explains an unavailable scope. A selected empty folder can be exported as `.mjn`.
 - Windows offers vector PDF, editable `.mjn`, numbered PNG images in a ZIP (200 DPI), and XPS.
   Android offers PDF, `.mjn`, and the same image ZIP. No proprietary OneNote/Word formats are
   advertised without an actual writer.
@@ -153,7 +153,7 @@ desktop screen width. Both pattern palettes currently use the original uniform d
   ordered by its document Y coordinate. Automatic keeps each original page boundary/size, including
   mixed portrait/landscape dimensions; explicit paper uniformly fits each physical sheet separately.
   The source rectangle retains its original Y offset so annotations on later sheets are included.
-  Old split imports keep their prior single-sheet metadata path. Section/notebook counts and output
+  Old split imports keep their prior single-sheet metadata path. Folder counts and output
   page ranges continue to use physical sheets rather than the number of navigation entries.
 - Source PDF pages preserve their original page boundary in Automatic mode. Native Android PDF
   dimensions remain integer points. Actual PDF/image assets remain image content in the current

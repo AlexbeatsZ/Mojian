@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.loadingindicator.LoadingIndicator
 
 /** The scope/format/layout choices mirror the desktop export surface. */
 internal class ExportOptionsDialog(private val context: Context, private val palette: ChromePalette, private val printing: Boolean,
@@ -31,6 +32,7 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
     private var options = initialOptions.copy(printing=printing, marginMm=if(printing) 0f else initialOptions.marginMm,
         format=if(printing) ExportFormat.PDF else initialOptions.format, invertedImageIds=null)
     private lateinit var summary: TextView
+    private lateinit var summaryProgress: LoadingIndicator
     private lateinit var layout: LinearLayout
     private lateinit var preview: MaterialButton
     private lateinit var submit: MaterialButton
@@ -71,6 +73,7 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
         if (executor != null) {
             colorPanel.removeAllViews()
             summary.text="正在计算分页…"
+            summaryProgress.visibility = View.VISIBLE
             submit.isEnabled=false
             preview.isEnabled=false
             executor.execute {
@@ -84,6 +87,7 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
                     }
                     summary.post {
                         if (!dismissed && request == refreshGeneration) {
+                            summaryProgress.visibility = View.GONE
                             result.onSuccess { (metadata, resolved, description) ->
                                 options=resolved
                                 updateColorPanel(metadata)
@@ -100,6 +104,7 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
                 }
             }
         } else {
+            summaryProgress.visibility = View.GONE
             runCatching {
                 updateColorPanel(if(printing) images(options) else false to emptyList())
                 describe(options)
@@ -130,16 +135,16 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
         val root=column().apply { setPadding(dp(20),dp(12),dp(20),dp(20)); setBackgroundColor(palette.high) }
         val body=LinearLayout(context).apply { orientation=if(context.resources.configuration.screenWidthDp>=600) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
         val left=column(); val right=column()
-        heading(left,"1. 选择范围")
+        heading(left,"范围")
         choices(left,ExportScope.entries.map { it.label },{ options.scope.ordinal },{ options=options.copy(scope=ExportScope.entries[it]) })
         body.addView(left,LinearLayout.LayoutParams(if(body.orientation==LinearLayout.HORIZONTAL) dp(190) else -1,-2))
         body.addView(right,if(body.orientation==LinearLayout.HORIZONTAL) LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,-2))
         if(!printing) {
-            heading(right,"2. 选择格式")
+            heading(right,"格式")
             choices(right,ExportFormat.entries.map { it.label },{ options.format.ordinal },{ options=options.copy(format=ExportFormat.entries[it]) })
         }
         layout=column(); right.addView(layout)
-        heading(layout,if(printing) "2. 分页设置" else "3. 分页设置")
+        heading(layout,"分页设置")
         choices(layout,ExportPaper.entries.map { it.label },{ options.paper.ordinal },{ options=options.copy(paper=ExportPaper.entries[it]) })
         layout.addView(text("方向"))
         choices(layout,listOf("纵向","横向"),{ if(options.landscape) 1 else 0 },{ options=options.copy(landscape=it==1) },true)
@@ -157,7 +162,17 @@ internal class ExportOptionsDialog(private val context: Context, private val pal
             override fun afterTextChanged(s:android.text.Editable?) {}
         }) })
         colorPanel=column(); right.addView(colorPanel)
-        summary=text("").apply { setTextColor(palette.muted) }; right.addView(summary)
+        summaryProgress = LoadingIndicator(context).apply {
+            setIndicatorColor(palette.primary)
+            containerColor = Color.TRANSPARENT
+            visibility = View.GONE
+        }
+        summary = text("").apply { setTextColor(palette.muted) }
+        right.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(summaryProgress, LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(summary, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        })
         root.addView(body)
         val dialog = Dialog(context).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)

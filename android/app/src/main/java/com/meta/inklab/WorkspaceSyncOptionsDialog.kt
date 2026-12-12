@@ -3,11 +3,15 @@ package com.meta.inklab
 import android.content.DialogInterface
 import android.content.Context
 import android.text.InputType
-import android.widget.CheckBox
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.File
 
 internal class WorkspaceSyncOptionsDialog(
@@ -20,33 +24,61 @@ internal class WorkspaceSyncOptionsDialog(
     fun show() {
         val dedicated = File(root, ".mojian-native-workspace").isFile
         val configuration = if (dedicated) NativeSyncConfiguration.load(context, root) else NativeSyncConfiguration()
-        val padding = (16 * context.resources.displayMetrics.density).toInt()
-        val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(padding, padding, padding, padding) }
-        body.addView(TextView(context).apply {
-            setUiTextSize(R.dimen.ui_text_body); setTextColor(palette.muted)
-            text = "$status\n本地先保存，打开或回到前台后通过 HTTPS 同步；关闭后允许暂停。冲突会保留双方副本，不自动覆盖。\n" +
-                if (dedicated) "当前使用独立同步副本，原始笔记库不受影响。" else "启用时创建独立副本，原始笔记库及 Syncthing 保持不变。请先让一台设备完成上传，再接入其他设备。"
+        fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        if (status.isNotBlank()) body.addView(TextView(context).apply {
+            text = status
+            setUiTextSize(R.dimen.ui_text_body)
+            setTextColor(palette.muted)
         })
-        fun field(label: String, value: String, password: Boolean = false): EditText {
-            body.addView(TextView(context).apply { text = label; setUiTextSize(R.dimen.ui_text_body); setTextColor(palette.text) })
-            return EditText(context).apply {
+        fun field(label: String, value: String, placeholder: String, multiline: Boolean = false, password: Boolean = false): EditText {
+            val field = EditText(context).apply {
+                id = View.generateViewId()
+                hint = placeholder
+                setHintTextColor(palette.muted)
                 styleDialogField(palette)
+                setSingleLine(!multiline)
+                inputType = InputType.TYPE_CLASS_TEXT or when {
+                    password -> InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    multiline -> InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_VARIATION_URI
+                    else -> InputType.TYPE_TEXT_VARIATION_URI
+                }
+                if (multiline) {
+                    minLines = 2
+                    maxLines = 5
+                    gravity = Gravity.TOP or Gravity.START
+                }
                 setText(value)
-                setSingleLine()
-                inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                body.addView(this)
             }
+            body.addView(TextView(context).apply {
+                text = label
+                labelFor = field.id
+                setUiTextSize(R.dimen.ui_text_body)
+                setTextColor(palette.text)
+                setPadding(0, dp(12), 0, dp(2))
+            })
+            body.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            return field
         }
-        val endpoint = field("服务器地址（每行一个，严格按顺序尝试）", configuration.serverAddresses.joinToString("\n")).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setSingleLine(false); minLines = 3; maxLines = 6
+        val endpoint = field("服务器地址", configuration.serverAddresses.joinToString("\n"), "每行一个，按顺序尝试", multiline = true)
+        val token = field("访问令牌", configuration.token, "输入访问令牌", password = true)
+        val target = if (dedicated) null else field("独立副本目录", File(root.parentFile, "${root.name}-native").path, "输入尚不存在的本机目录")
+        val enabled = MaterialSwitch(context).apply {
+            text = "启用原生同步"
+            minHeight = dp(48)
+            isChecked = configuration.enabled || !dedicated
+            styleChromeSwitch(palette)
         }
-        val token = field("访问令牌（只保存在本机应用私有目录）", configuration.token, true)
-        val target = if (dedicated) null else field("独立副本目录（必须不存在且位于 Syncthing 目录之外）", File(root.parentFile, "${root.name}-native").path)
-        val enabled = CheckBox(context).apply { styleDialogCheck(palette); text = "启用原生同步"; isChecked = configuration.enabled || !dedicated }
-        body.addView(enabled)
-        val error = TextView(context).apply { setUiTextSize(R.dimen.ui_text_caption); setTextColor(palette.error) }
+        body.addView(enabled, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (!dedicated) body.addView(TextView(context).apply {
+            text = "首次接入时，请先让一台设备上传完毕。"
+            setUiTextSize(R.dimen.ui_text_body)
+            setTextColor(palette.muted)
+        })
+        val error = TextView(context).apply { setUiTextSize(R.dimen.ui_text_body); setTextColor(palette.error) }
         body.addView(error)
         val dialog = palette.dialog(context).setTitle("原生 HTTPS 同步")
             .setView(ScrollView(context).apply { addView(body) }).setNegativeButton("取消", null)
