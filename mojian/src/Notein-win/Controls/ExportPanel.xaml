@@ -14,8 +14,7 @@
     <TextBlock Text="1. 选择范围" Foreground="#DCD0E8" FontSize="19" Margin="0,0,0,10" />
     <ListBox x:Name="ScopeList" SelectedIndex="0" SelectionChanged="OnChanged" Background="Transparent" BorderThickness="0">
      <ListBoxItem><StackPanel Orientation="Horizontal"><Path Data="{StaticResource Fluent_document_page}" Fill="#CBB7DF" Width="25" Height="25" Stretch="Uniform" Margin="0,0,14,0" /><TextBlock Text="页面" VerticalAlignment="Center" /></StackPanel></ListBoxItem>
-     <ListBoxItem><StackPanel Orientation="Horizontal"><Path Data="{StaticResource Fluent_document_page}" Fill="#CBB7DF" Width="25" Height="25" Stretch="Uniform" Margin="0,0,14,0" /><TextBlock Text="分区" VerticalAlignment="Center" /></StackPanel></ListBoxItem>
-     <ListBoxItem><StackPanel Orientation="Horizontal"><Path Data="{StaticResource Fluent_notebook}" Fill="#CBB7DF" Width="25" Height="25" Stretch="Uniform" Margin="0,0,14,0" /><TextBlock Text="笔记本" VerticalAlignment="Center" /></StackPanel></ListBoxItem>
+     <ListBoxItem><StackPanel Orientation="Horizontal"><Path Data="{StaticResource Fluent_folder}" Fill="#CBB7DF" Width="25" Height="25" Stretch="Uniform" Margin="0,0,14,0" /><TextBlock Text="所选文件夹" VerticalAlignment="Center" /></StackPanel></ListBoxItem>
     </ListBox>
     <TextBlock x:Name="TargetText" Foreground="#AAA5AF" TextWrapping="Wrap" Margin="12,18,0,0" />
    </StackPanel>

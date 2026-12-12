@@ -146,7 +146,7 @@ public sealed class NativeSyncClient : IDisposable
         var epoch = mutations.Capture() ?? throw new IOException("源笔记库正在修改，请稍后重试");
         var items = NativeSyncStorage.EnumerateItems(source).Where(item => item.Failure == null).ToArray();
         if (!items.Any(item => item.Directory && !item.Path.Contains('/') && !item.Path.StartsWith('.')))
-            throw new IOException("源目录没有笔记本文件夹");
+            throw new IOException("源目录没有墨笺文件夹");
         var files = items.Where(item => !item.Directory).ToDictionary(item => item.Path, item => NativeSyncStorage.Hash(Path.Combine(source, item.Path)), StringComparer.Ordinal);
         Directory.CreateDirectory(target);
         foreach (var folder in items.Where(item => item.Directory)) Directory.CreateDirectory(Path.Combine(target, folder.Path));
@@ -263,9 +263,9 @@ public sealed class NativeSyncClient : IDisposable
             cancellation.ThrowIfCancellationRequested();
             var local = ScanCore();
             // A missing or unmounted library must never publish the deletion of every notebook.
-            if (!local.Any(pair => pair.Value.Hash == NativeSyncIdentity.Directory && !pair.Key.Contains('/') && !pair.Key.StartsWith('.')) &&
-                _state.Files.Any(pair => pair.Value.Hash == NativeSyncIdentity.Directory && !pair.Key.Contains('/') && !pair.Key.StartsWith('.')))
-                throw new IOException("本地笔记库缺失，已阻止同步删除");
+            var hasScannedFolders = local.Any(pair => pair.Value.Hash == NativeSyncIdentity.Directory && !pair.Key.Contains('/') && !pair.Key.StartsWith('.'));
+            var hasDiskFolders = NativeSyncStorage.HasVisibleFolders(_root);
+            var hadScannedFolders = _state.Files.Any(pair => pair.Value.Hash == NativeSyncIdentity.Directory && !pair.Key.Contains('/') && !pair.Key.StartsWith('.'));
             var changes = local.Keys.Union(_state.Files.Keys).Where(path => !NativeSyncStorage.IsLegacy(path) && local.GetValueOrDefault(path)?.Hash != Hash(_state.Files, path))
                 .Select(path => new SyncChange(path, _state.Files.GetValueOrDefault(path)?.Version ?? 0, local.GetValueOrDefault(path)?.Hash)).ToList();
             foreach (var change in changes.Where(change => NativeSyncIdentity.IsBlob(change.Hash)))
@@ -278,6 +278,10 @@ public sealed class NativeSyncClient : IDisposable
             var published = _localMutations.PublishIfUnchanged(epoch.Value, () =>
             {
                 cancellation.ThrowIfCancellationRequested();
+                var hasFoldersNow = NativeSyncStorage.HasVisibleFolders(_root);
+                if (hasDiskFolders || hasScannedFolders || hasFoldersNow) NativeSyncStorage.ClearEmptyMarker(_root);
+                if (!hasScannedFolders && hadScannedFolders && (hasFoldersNow || !NativeSyncStorage.WasEmptiedLocally(_root)))
+                    throw new IOException("本地笔记库缺失，已阻止同步删除");
                 if (changes.Count > 0) NativeSyncStorage.Save(OutboxPath, outbox);
                 else File.Delete(OutboxPath);
             });
@@ -803,6 +807,9 @@ public sealed class NativeSyncClient : IDisposable
                             throw new IOException("接收发布前本地文件发生变化，接收未完成，请先恢复笔记库");
                     }
                     Publish(publish.Where(item => item.Changed).ToList());
+                    if (NativeSyncStorage.WasEmptiedLocally(_root) &&
+                        NativeSyncStorage.HasVisibleFolders(_root))
+                        NativeSyncStorage.ClearEmptyMarker(_root);
                     File.Move(stagedState, StatePath, true);
                     foreach (var pair in runnable) _state.Files[pair.Key] = pair.Value.Target;
                     _state.Revision = nextRevision;

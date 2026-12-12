@@ -59,15 +59,17 @@ public class MainViewModelTests
         var viewModel = new MainViewModel(workspace, preferences);
 
         var notebookRow = Assert.Single(viewModel.NotebookTreeRows.OfType<NotebookPaneRow>());
-        Assert.True(notebookRow.IsActive);
+        Assert.False(notebookRow.IsActive);
         Assert.Equal("#7719AA", notebookRow.AccentHex);
         Assert.NotEmpty(viewModel.NotebookTreeRows.OfType<SectionRow>());
 
         viewModel.ToggleNotebookExpandCommand.Execute(notebookRow.Id);
         Assert.Empty(viewModel.NotebookTreeRows.OfType<SectionRow>());
+        var document = viewModel.FocusedDocument;
         viewModel.SelectNotebookCommand.Execute(notebookRow.Id);
 
-        Assert.Null(viewModel.ActiveWorkspace.FocusedSectionId);
+        Assert.Equal(notebookRow.Id, viewModel.SelectedFolderId);
+        Assert.Same(document, viewModel.FocusedDocument);
         Assert.Empty(viewModel.PagePaneRows);
     }
 
@@ -80,17 +82,18 @@ public class MainViewModelTests
         var viewModel = new MainViewModel(workspace, preferences);
 
         viewModel.AddNotebook("Middle");
-        var middleId = viewModel.ActiveWorkspace.Id;
-        var middleSectionId = Assert.Single(viewModel.ActiveWorkspace.Sections).Id;
+        var middleId = viewModel.SelectedFolderId;
+        viewModel.AddPage("Middle page", viewModel.LastPageAppearance);
         viewModel.AddNotebook("Last");
-        var lastId = viewModel.ActiveWorkspace.Id;
+        var lastId = viewModel.SelectedFolderId;
+        viewModel.AddPage("Last page", viewModel.LastPageAppearance);
 
         viewModel.SelectNotebookCommand.Execute(middleId);
 
         var rows = viewModel.NotebookTreeRows.ToList();
         var middleIndex = rows.FindIndex(row => row is NotebookPaneRow notebook && notebook.Id == middleId);
         Assert.True(middleIndex >= 0);
-        Assert.Equal(middleSectionId, Assert.IsType<PagePaneRow>(rows[middleIndex + 1]).SectionId);
+        Assert.Equal(middleId, Assert.IsType<PagePaneRow>(rows[middleIndex + 1]).SectionId);
         Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 2]).Id);
         Assert.IsType<PagePaneRow>(rows[middleIndex + 3]);
         Assert.Single(rows.OfType<NotebookPaneRow>(), row => row.IsActive);
@@ -105,10 +108,12 @@ public class MainViewModelTests
         var viewModel = new MainViewModel(Path.Combine(temp.Path, "workspace"), preferences);
         var inactive = viewModel.ActiveWorkspace;
         var section = inactive.Sections[0];
-        var child = inactive.AddSection("Nested", section.Id);
-        viewModel.AddChildSection(child.Id, "Grandchild");
+        viewModel.AddChildSection(section.Id, "Nested");
+        var childId = viewModel.SelectedFolderId!;
+        viewModel.AddChildSection(childId, "Grandchild");
         viewModel.SelectSectionCommand.Execute(section.Id);
         viewModel.AddNotebook("Focused");
+        viewModel.AddPage("Focused page", viewModel.LastPageAppearance);
         var activeId = viewModel.ActiveWorkspace.Id;
         var document = viewModel.FocusedDocument;
         var pageRows = viewModel.PagePaneRows.ToArray();
@@ -118,9 +123,9 @@ public class MainViewModelTests
         viewModel.ToggleNotebookExpandCommand.Execute(inactive.Id);
         Assert.Contains(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == section.Id);
         viewModel.ToggleSectionExpandCommand.Execute(section.Id);
-        Assert.DoesNotContain(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == child.Id);
+        Assert.DoesNotContain(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == childId);
         viewModel.ToggleSectionExpandCommand.Execute(section.Id);
-        Assert.Contains(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == child.Id);
+        Assert.Contains(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == childId);
 
         Assert.Equal(activeId, viewModel.ActiveWorkspace.Id);
         Assert.Same(document, viewModel.FocusedDocument);
@@ -131,67 +136,27 @@ public class MainViewModelTests
     }
 
     [Fact]
-    public void SelectingInactiveSectionActivatesItsNotebookAndLoadsItsPage()
+    public void SelectingInactiveFolderChangesManagementTargetAndKeepsFocusedCanvas()
     {
         using var temp = new TemporaryDirectory();
         var preferences = new PreferencesStore(Path.Combine(temp.Path, "preferences.json"));
         var viewModel = new MainViewModel(Path.Combine(temp.Path, "workspace"), preferences);
         var inactive = viewModel.ActiveWorkspace;
         var section = inactive.Sections[0];
-        var pageId = section.Pages[0].Id;
         viewModel.AddNotebook("Focused");
-        var changedProperties = new List<string?>();
-        viewModel.PropertyChanged += (_, change) => changedProperties.Add(change.PropertyName);
+        viewModel.AddPage("Focused page", viewModel.LastPageAppearance);
+        var document = viewModel.FocusedDocument!;
+        var editorRoot = viewModel.ActiveWorkspace.Id;
 
         viewModel.SelectSectionCommand.Execute(section.Id);
 
-        Assert.Equal(inactive.Id, viewModel.ActiveWorkspace.Id);
-        Assert.Equal(section.Id, viewModel.ActiveWorkspace.FocusedSectionId);
-        Assert.Equal(pageId, viewModel.FocusedDocument!.PageId);
-        Assert.Equal(inactive.Id, viewModel.FocusedDocument.NotebookId);
-        Assert.Equal(section.Id, Assert.Single(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.IsSelected).Section.Id);
-        Assert.Contains(nameof(MainViewModel.ActiveNotebookTitle), changedProperties);
-    }
-
-    [Fact]
-    public void InactiveSectionMutationsUseOwningNotebookWithoutChangingFocus()
-    {
-        using var temp = new TemporaryDirectory();
-        var workspace = Path.Combine(temp.Path, "workspace");
-        var preferences = new PreferencesStore(Path.Combine(temp.Path, "preferences.json"));
-        var viewModel = new MainViewModel(workspace, preferences);
-        var inactive = viewModel.ActiveWorkspace;
-        var source = inactive.Sections[0];
-        var sourcePage = source.Pages[0];
-        var asset = viewModel.Store.WriteAsset(inactive.Id, sourcePage.Id, ".txt", "section asset"u8);
-        viewModel.AddNotebook("Focused");
-        var activeId = viewModel.ActiveWorkspace.Id;
-        var document = viewModel.FocusedDocument;
-
-        var foreignSectionId = viewModel.ActiveWorkspace.Sections[0].Id;
-        Assert.False(viewModel.MoveSection(source.Id, foreignSectionId));
-        Assert.False(viewModel.CopySection(source.Id, foreignSectionId));
-        Assert.False(viewModel.MergeSection(source.Id, foreignSectionId));
-        Assert.True(viewModel.RenameSection(source.Id, "Renamed"));
-        viewModel.AddChildSection(source.Id, "Child");
-        var child = Assert.Single(source.Children);
-        Assert.True(viewModel.MoveSection(child.Id, null));
-        Assert.True(viewModel.CopySection(source.Id, child.Id));
-        var copy = Assert.Single(child.Children);
-        var copiedPage = Assert.Single(copy.Pages);
-        Assert.Equal("section asset", File.ReadAllText(viewModel.Store.ResolveAsset(inactive.Id, copiedPage.Id, asset)));
-        Assert.True(viewModel.MergeSection(copy.Id, child.Id));
-        Assert.True(viewModel.DeleteSection(child.Id));
-
-        Assert.Equal(activeId, viewModel.ActiveWorkspace.Id);
+        Assert.Equal(section.Id, viewModel.SelectedFolderId);
+        Assert.Equal(editorRoot, viewModel.ActiveWorkspace.Id);
         Assert.Same(document, viewModel.FocusedDocument);
-        Assert.Equal("Renamed", inactive.FindSection(source.Id)!.Title);
-        var saved = new WorkspaceStore(workspace).LoadLibrary();
-        var savedInactive = saved.Notebooks.Single(notebook => notebook.Id == inactive.Id);
-        Assert.Null(savedInactive.FindSection(child.Id));
-        Assert.Equal("Renamed", savedInactive.FindSection(source.Id)!.Title);
-        Assert.True(File.Exists(viewModel.Store.GetPageDocumentPath(inactive.Id, sourcePage.Id)));
-        Assert.False(File.Exists(viewModel.Store.GetPageDocumentPath(inactive.Id, copiedPage.Id)));
+        Assert.Equal(section.Id, Assert.Single(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.IsSelected).Section.Id);
+        var reloaded = new MainViewModel(viewModel.WorkspaceRoot, preferences);
+        Assert.Equal(section.Id, reloaded.SelectedFolderId);
+        Assert.Equal(document.PageId, reloaded.FocusedDocument!.PageId);
     }
 
     [Fact]
@@ -387,13 +352,14 @@ public class MainViewModelTests
         var keptId = vm.ActiveWorkspace.Id;
         var keptDocument = vm.PrimaryDocument!;
         vm.AddNotebook("Delete me");
-        var deletedId = vm.ActiveWorkspace.Id;
+        var deletedId = vm.SelectedFolderId!;
+        vm.AddPage("Direct page", vm.LastPageAppearance);
         var deletedDocument = vm.PrimaryDocument!;
+        var directory = Path.Combine(root, vm.ActiveWorkspace.Title);
         vm.Store.WriteAsset(deletedId, deletedDocument.PageId, ".bin", new byte[] { 1, 2, 3 });
         vm.AddChildSection(vm.ActiveWorkspace.Sections[0].Id, "Nested");
         vm.AddPage("Nested page", new PageAppearance());
         vm.ToggleSplitViewCommand.Execute(null);
-        var directory = Path.Combine(root, vm.ActiveWorkspace.Title);
 
         Assert.True(vm.DeleteNotebook(deletedId));
         vm.SaveDocument(deletedDocument); // A late canvas notification cannot resurrect deleted data.
@@ -419,6 +385,7 @@ public class MainViewModelTests
         vm.ToggleSplitViewCommand.Execute(null);
         vm.FocusCanvas(CanvasSlot.Right);
         vm.AddNotebook("Keep me");
+        vm.AddPage("Keep page", vm.LastPageAppearance);
         var keptDocument = vm.SecondaryDocument;
 
         Assert.True(vm.DeleteNotebook(deletedId));
@@ -432,7 +399,7 @@ public class MainViewModelTests
     }
 
     [Fact]
-    public void DeleteLastNotebook_CreatesAnEmptyReplacementWithoutRestoringSampleContent()
+    public void DeleteLastFolderLeavesEmptyLibraryAcrossRestart()
     {
         using var temp = new TemporaryDirectory();
         var root = Path.Combine(temp.Path, "workspace");
@@ -443,12 +410,17 @@ public class MainViewModelTests
         Assert.True(vm.DeleteNotebook(deletedId));
         vm.SaveAll();
 
-        var replacement = Assert.Single(vm.Library.Notebooks);
-        Assert.NotEqual(deletedId, replacement.Id);
-        Assert.Empty(replacement.Sections);
+        Assert.Empty(vm.Library.Notebooks);
         Assert.Null(vm.FocusedDocument);
+        Assert.False(vm.CanAddPage);
         Assert.False(vm.DeleteNotebook("missing"));
-        Assert.Empty(Assert.Single(new MainViewModel(root, preferences).Library.Notebooks).Sections);
+        var reopened = new MainViewModel(root, preferences);
+        Assert.Empty(reopened.Library.Notebooks);
+        reopened.AddNotebook("New folder");
+        Assert.Empty(Assert.Single(reopened.Library.Notebooks).Sections);
+        Assert.False(File.Exists(NativeSyncStorage.EmptyLibraryMarker(root)));
+        reopened.AddPage("First page", reopened.LastPageAppearance);
+        Assert.NotNull(reopened.FocusedDocument);
     }
 
     [Fact]
@@ -460,6 +432,7 @@ public class MainViewModelTests
         var vm = new MainViewModel(root, preferences);
         var renamedId = vm.ActiveWorkspace.Id;
         vm.AddNotebook("Focused");
+        vm.AddPage("Focused page", vm.LastPageAppearance);
         var focusedId = vm.ActiveWorkspace.Id;
 
         Assert.True(vm.RenameNotebook(renamedId, "  Renamed  "));
@@ -480,7 +453,10 @@ public class MainViewModelTests
         vm.SetBackgroundFormat(CanvasBackgroundFormat.Blank);
         Assert.Equal(CanvasBackgroundFormat.Blank, page.Appearance.Background);
         Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.LastPageAppearance.Background);
+        var previous = vm.FocusedDocument;
         vm.AddNotebook("another");
+        Assert.Same(previous, vm.FocusedDocument);
+        vm.AddPage("Next page", vm.LastPageAppearance);
         Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.ActivePageAppearance.Background);
         vm.SwitchWorkspace(Path.Combine(temp.Path, "other"));
         Assert.Equal(CanvasBackgroundFormat.DotsWide, vm.LastPageAppearance.Background);
@@ -534,21 +510,21 @@ public class MainViewModelTests
         var pageId = book.SelectedPageId;
         var oldSectionId = book.SelectedPageSectionId;
         vm.AddSection("Destination");
-        var destinationId = book.SelectedSectionId;
+        var destinationId = vm.SelectedFolderId!;
         vm.AddSection("Empty");
-        var emptyId = book.SelectedSectionId;
+        var emptyId = vm.SelectedFolderId!;
         Assert.True(vm.MovePage(oldSectionId, pageId, destinationId));
 
         var historicalLink = MojianLink.Parse($"mojian://notebook/{book.Id}/section/{oldSectionId}/page/{pageId}")!;
         Assert.True(vm.NavigateToLink(historicalLink));
-        Assert.Equal(destinationId, book.SelectedPageSectionId);
+        Assert.Equal(destinationId, vm.ActiveWorkspace.SelectedPageSectionId);
         Assert.Equal(pageId, vm.FocusedDocument!.PageId);
 
         Assert.False(vm.NavigateToLink(new MojianLink(book.Id, emptyId, "missing")));
         Assert.Equal(pageId, vm.FocusedDocument!.PageId);
         Assert.True(vm.NavigateToLink(new MojianLink(book.Id, emptyId)));
-        Assert.Equal(emptyId, book.SelectedSectionId);
-        Assert.Null(vm.FocusedDocument);
+        Assert.Equal(emptyId, vm.SelectedFolderId);
+        Assert.Equal(pageId, vm.FocusedDocument!.PageId);
     }
 
     [Fact]

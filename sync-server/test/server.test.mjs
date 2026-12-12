@@ -213,12 +213,20 @@ test('restart after actual process termination retains commit and removes stale 
   }
 });
 
-test('Windows client isolated integration against the real protocol', { skip: !process.env.MOJIAN_NATIVE_SYNC_TEST_DLL }, async () => fixture(async service => {
-  const child = spawn('dotnet', [process.env.MOJIAN_NATIVE_SYNC_TEST_DLL], { env: { ...process.env, MOJIAN_TEST_SYNC_URL: service.url, MOJIAN_TEST_SYNC_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
-  const [code] = await once(child, 'exit');
-  assert.equal(code, 0, output);
-  console.log(output.trim());
-}));
+for (const [name, args] of [
+  ['Windows client isolated integration against the real protocol', []],
+  ['Windows client replicates an intentionally empty library and rejects accidental removal', ['--explicit-empty']],
+]) {
+  test(name, { skip: !process.env.MOJIAN_NATIVE_SYNC_TEST_DLL }, async () => fixture(async service => {
+    const child = spawn('dotnet', [process.env.MOJIAN_NATIVE_SYNC_TEST_DLL, ...args], {
+      env: { ...process.env, MOJIAN_TEST_SYNC_URL: service.url, MOJIAN_TEST_SYNC_TOKEN: token },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    const [code] = await once(child, 'exit');
+    assert.equal(code, 0, output);
+    console.log(output.trim());
+  }));
+}

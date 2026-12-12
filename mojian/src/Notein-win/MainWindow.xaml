@@ -37,11 +37,19 @@
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="FolderTreeRow" TargetType="Border">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Margin" Value="5,1" />
-            <Setter Property="MinHeight" Value="36" />
+        <Style x:Key="FolderTreeRow" TargetType="Border" BasedOn="{StaticResource PaneRow}" />
+
+        <Style x:Key="FolderTreeTitle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource AccentPurple}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="NotebookPaneRow" TargetType="Border">
@@ -349,49 +357,33 @@
                                         </Border>
                                     </DataTemplate>
                                     <DataTemplate DataType="{x:Type models:NotebookPaneRow}">
-                                    <Border Style="{StaticResource NotebookPaneRow}" Padding="5,0,7,0" PreviewMouseRightButtonUp="OnNotebookRowRightClick">
-                                        <Grid Background="Transparent">
-                                            <Grid.InputBindings><MouseBinding MouseAction="LeftClick" Command="{Binding DataContext.SelectNotebookCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Id}" /></Grid.InputBindings>
-                                            <DockPanel>
-                                                <Button DockPanel.Dock="Left" Style="{StaticResource NavigationChevronButton}" Command="{Binding DataContext.ToggleNotebookExpandCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Id}">
-                                                    <Viewbox Style="{StaticResource NavigationChevronGlyph}"><Canvas Width="24" Height="24"><Path Data="{StaticResource Fluent_chevron_right}" Fill="{DynamicResource TextPrimary}" Stretch="None" /></Canvas></Viewbox>
-                                                </Button>
-                                                <Viewbox DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center">
-                                                    <Canvas Width="24" Height="24"><Path Data="{StaticResource Fluent_folder}" Fill="{DynamicResource TextSecondary}" /></Canvas>
-                                                </Viewbox>
-                                                <TextBlock Text="{Binding Title}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimary}" /><Setter Property="FontWeight" Value="SemiBold" /></DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </DockPanel>
-                                        </Grid>
-                                    </Border>
+                                        <Border Style="{StaticResource NotebookPaneRow}" Padding="5,0,7,0" PreviewMouseRightButtonUp="OnFolderRowRightClick">
+                                            <Grid Background="Transparent">
+                                                <DockPanel>
+                                                    <Button DockPanel.Dock="Left" Style="{StaticResource NavigationChevronButton}" Command="{Binding DataContext.ToggleNotebookExpandCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Id}" IsHitTestVisible="{Binding HasChildren}" Focusable="{Binding HasChildren}">
+                                                        <Viewbox Style="{StaticResource NavigationChevronGlyph}" Visibility="{Binding HasChildren, Converter={StaticResource BoolToVisibility}}"><Canvas Width="24" Height="24"><Path Data="{StaticResource Fluent_chevron_right}" Fill="{DynamicResource TextSecondary}" Stretch="None" /></Canvas></Viewbox>
+                                                    </Button>
+                                                    <DockPanel Background="Transparent">
+                                                        <DockPanel.InputBindings><MouseBinding MouseAction="LeftClick" Command="{Binding DataContext.SelectNotebookCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Id}" /></DockPanel.InputBindings>
+                                                        <Path DockPanel.Dock="Left" Data="{StaticResource Fluent_folder}" Fill="{DynamicResource TextSecondary}" Width="17" Height="17" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource FolderTreeTitle}" />
+                                                    </DockPanel>
+                                                </DockPanel>
+                                            </Grid>
+                                        </Border>
                                     </DataTemplate>
                                     <DataTemplate DataType="{x:Type models:SectionRow}">
-                                        <Border Style="{StaticResource FolderTreeRow}" Padding="{Binding Indent}" PreviewMouseRightButtonUp="OnSectionRowRightClick">
+                                        <Border Style="{StaticResource FolderTreeRow}" Padding="{Binding Indent}" PreviewMouseRightButtonUp="OnFolderRowRightClick">
                                             <Grid Background="Transparent">
-                                                <Grid.InputBindings><MouseBinding MouseAction="LeftClick" Command="{Binding DataContext.SelectSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Section.Id}" /></Grid.InputBindings>
                                                 <DockPanel>
                                                     <Button DockPanel.Dock="Left" Style="{StaticResource NavigationChevronButton}" Command="{Binding DataContext.ToggleSectionExpandCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Section.Id}" IsHitTestVisible="{Binding HasChildren}" Focusable="{Binding HasChildren}">
                                                         <Viewbox Style="{StaticResource NavigationChevronGlyph}" Visibility="{Binding HasChildren, Converter={StaticResource BoolToVisibility}}"><Canvas Width="24" Height="24"><Path Data="{StaticResource Fluent_chevron_right}" Fill="{DynamicResource TextSecondary}" Stretch="None" /></Canvas></Viewbox>
                                                     </Button>
-                                                    <Path DockPanel.Dock="Left" Data="{StaticResource Fluent_folder}" Fill="{DynamicResource TextSecondary}" Width="17" Height="17" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                    <TextBlock Text="{Binding Section.Title}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True"><Setter Property="Foreground" Value="{DynamicResource AccentPurple}" /><Setter Property="FontWeight" Value="SemiBold" /></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
+                                                    <DockPanel Background="Transparent">
+                                                        <DockPanel.InputBindings><MouseBinding MouseAction="LeftClick" Command="{Binding DataContext.SelectSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Section.Id}" /></DockPanel.InputBindings>
+                                                        <Path DockPanel.Dock="Left" Data="{StaticResource Fluent_folder}" Fill="{DynamicResource TextSecondary}" Width="17" Height="17" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Section.Title}" Style="{StaticResource FolderTreeTitle}" />
+                                                    </DockPanel>
                                                 </DockPanel>
                                             </Grid>
                                         </Border>

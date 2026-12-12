@@ -232,7 +232,7 @@ internal sealed class WorkspaceFolderMutation(string root)
         var path = Resolve(root, relative);
         var parts = relative.Split('/');
         var allowed = parts[0] == FolderNames.HiddenRoot
-            ? parts.Length > 1 && (parts[1] is "assets" or "pending" or "previous" or "structure-recovery" ||
+            ? parts.Length > 1 && (parts[1] is "assets" or "pending" or "previous" or "structure-recovery" or NativeSyncStorage.EmptyLibraryMarkerName or "empty-library.previous" ||
                 (parts.Length > 3 && parts[1] == "structure-transaction" && parts[2] == "pending" && parts[3].StartsWith("item-", StringComparison.Ordinal)))
             : !parts[0].StartsWith('.') && !NativeSyncStorage.IsLegacy(relative);
         if (!allowed) throw new IOException("无效的笔记目录恢复路径");

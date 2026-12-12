@@ -119,7 +119,7 @@ public sealed class SectionNode
         return copy;
     }
     public string Id { get; set; } = IdFactory.New("section");
-    public string Title { get; set; } = "新分区";
+    public string Title { get; set; } = "新文件夹";
     public List<NotePage> Pages { get; set; } = new();
     public List<SectionNode> Children { get; set; } = new();
     public bool Expanded { get; set; } = true;
@@ -147,7 +147,7 @@ public sealed class NotebookWorkspace
         return copy;
     }
     public string Id { get; set; } = IdFactory.New("notebook");
-    public string Title { get; set; } = "新笔记本";
+    public string Title { get; set; } = "新文件夹";
     public List<SectionNode> Sections { get; set; } = new();
     public bool Expanded { get; set; } = true;
     public string? FocusedSectionId { get; set; }
@@ -282,26 +282,29 @@ public sealed class NotebookWorkspace
     }
 
     public List<PagePaneRow> GetPagePaneRows(PagePaneMode mode)
+        => GetPagePaneRows(mode, FocusedSectionId, SelectedPageId);
+
+    internal List<PagePaneRow> GetPagePaneRows(PagePaneMode mode, string? folderId, string? selectedPageId)
     {
         var result = new List<PagePaneRow>();
-        if (FocusedSectionId == null)
+        if (folderId == null)
         {
-            if (RootPagesSection() is { } root) result.AddRange(root.Pages.Select(page => PageRow(page, Id, 0)));
+            if (RootPagesSection() is { } root) result.AddRange(root.Pages.Select(page => PageRow(page, Id, 0, selectedPageId)));
             if (mode == PagePaneMode.CurrentSection) return result;
-            foreach (var child in Sections.Where(section => section.Id != Id)) AppendSection(result, child, 0, true);
+            foreach (var child in Sections.Where(section => section.Id != Id)) AppendSection(result, child, 0, true, selectedPageId);
             return result;
         }
 
-        var focused = FindSection(FocusedSectionId);
+        var focused = FindSection(folderId);
         if (focused == null) return result;
         if (mode == PagePaneMode.CurrentSection)
         {
-            result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0)));
+            result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0, selectedPageId)));
             return result;
         }
 
-        result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0)));
-        foreach (var child in focused.Children) AppendSection(result, child, 0, true);
+        result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0, selectedPageId)));
+        foreach (var child in focused.Children) AppendSection(result, child, 0, true, selectedPageId);
         return result;
     }
 
@@ -315,11 +318,11 @@ public sealed class NotebookWorkspace
 
     public SectionNode AddSection(string title, string? parentId = null)
     {
-        var section = new SectionNode(IdFactory.New("section"), string.IsNullOrWhiteSpace(title) ? "新分区" : title.Trim());
+        var section = new SectionNode(IdFactory.New("section"), string.IsNullOrWhiteSpace(title) ? "新文件夹" : title.Trim());
         if (string.IsNullOrWhiteSpace(parentId) || parentId == Id) Sections.Add(section);
         else
         {
-            var parent = FindSection(parentId) ?? throw new InvalidOperationException("找不到父分区。");
+            var parent = FindSection(parentId) ?? throw new InvalidOperationException("找不到父文件夹。");
             parent.Children.Add(section);
             parent.Expanded = true;
         }
@@ -329,7 +332,7 @@ public sealed class NotebookWorkspace
         return section;
     }
 
-    public SectionNode AddSectionAtFocus(string title = "新分区") => AddSection(title, FocusedSectionId);
+    public SectionNode AddSectionAtFocus(string title = "新文件夹") => AddSection(title, FocusedSectionId);
 
     public NotePage AddPage(string title = "无标题页", PageAppearance? appearance = null)
     {
@@ -532,24 +535,24 @@ public sealed class NotebookWorkspace
         return Visit(Sections);
     }
 
-    private static SectionNode CloneSection(SectionNode source, Dictionary<string, string> pageIds)
+    internal static SectionNode CloneSection(SectionNode source, Dictionary<string, string> pageIds, bool keepTitles = false)
     {
-        var copy = new SectionNode(IdFactory.New("section"), $"{source.Title} - 副本") { Expanded = source.Expanded, AdditionalData = source.AdditionalData };
+        var copy = new SectionNode(IdFactory.New("section"), keepTitles ? source.Title : $"{source.Title} - 副本") { Expanded = source.Expanded, AdditionalData = source.AdditionalData };
         foreach (var page in source.Pages)
         {
-            var pageCopy = ClonePage(page);
+            var pageCopy = ClonePage(page, keepTitles);
             copy.Pages.Add(pageCopy);
             pageIds[page.Id] = pageCopy.Id;
         }
-        foreach (var child in source.Children) copy.Children.Add(CloneSection(child, pageIds));
+        foreach (var child in source.Children) copy.Children.Add(CloneSection(child, pageIds, keepTitles));
         return copy;
     }
 
-    private static NotePage ClonePage(NotePage source)
+    internal static NotePage ClonePage(NotePage source, bool keepTitle = false)
     {
         var copy = source.CopyForSave();
         copy.Id = IdFactory.New("page");
-        copy.Title = $"{source.Title} - 副本";
+        if (!keepTitle) copy.Title = $"{source.Title} - 副本";
         copy.CreatedAt = copy.UpdatedAt = DateTime.UtcNow;
         return copy;
     }
@@ -564,32 +567,32 @@ public sealed class NotebookWorkspace
         return null;
     }
 
-    private PagePaneRow PageRow(NotePage page, string sectionId, int depth) => new()
+    private PagePaneRow PageRow(NotePage page, string sectionId, int depth, string? selectedPageId) => new()
     {
         Page = page,
         SectionId = sectionId,
         Title = page.Title,
         Subtitle = page.Subtitle,
         Depth = depth,
-        IsSelected = page.Id == SelectedPageId,
+        IsSelected = page.Id == selectedPageId,
     };
 
-    private void AppendSection(List<PagePaneRow> rows, SectionNode section, int depth, bool includeHeader)
+    private void AppendSection(List<PagePaneRow> rows, SectionNode section, int depth, bool includeHeader, string? selectedPageId)
     {
         if (includeHeader) rows.Add(new PagePaneRow { IsHeader = true, Title = section.Title, SectionId = section.Id, Depth = depth });
-        rows.AddRange(section.Pages.Select(page => PageRow(page, section.Id, depth + 1)));
-        foreach (var child in section.Children) AppendSection(rows, child, depth + 1, true);
+        rows.AddRange(section.Pages.Select(page => PageRow(page, section.Id, depth + 1, selectedPageId)));
+        foreach (var child in section.Children) AppendSection(rows, child, depth + 1, true, selectedPageId);
     }
 
     public static NotebookWorkspace Sample()
     {
         var page = new NotePage("page-welcome", "欢迎使用");
         var section = new SectionNode("section-inbox", "未归档", new[] { page });
-        return new NotebookWorkspace("notebook-personal", "我的笔记本", new[] { section });
+        return new NotebookWorkspace("notebook-personal", "我的文件夹", new[] { section });
     }
 }
 
-public sealed class NotebookLibrary
+public sealed partial class NotebookLibrary
 {
     [JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? AdditionalData { get; set; }
@@ -611,8 +614,11 @@ public sealed class NotebookLibrary
         ActiveNotebookId = Notebooks[0].Id;
     }
 
+    private readonly NotebookWorkspace _emptyWorkspace = new() { Id = string.Empty, Title = "工作区" };
+
     [JsonIgnore]
-    public NotebookWorkspace ActiveNotebook => Notebooks.FirstOrDefault(notebook => notebook.Id == ActiveNotebookId) ?? Notebooks[0];
+    public NotebookWorkspace ActiveNotebook => Notebooks.FirstOrDefault(notebook => notebook.Id == ActiveNotebookId)
+        ?? Notebooks.FirstOrDefault() ?? _emptyWorkspace;
 
     public NotebookWorkspace? FindNotebookForSection(string? sectionId) =>
         Notebooks.FirstOrDefault(notebook => notebook.FindSection(sectionId) != null);
@@ -624,9 +630,9 @@ public sealed class NotebookLibrary
         return true;
     }
 
-    public NotebookWorkspace AddNotebook(string title = "新笔记本")
+    public NotebookWorkspace AddNotebook(string title = "新文件夹")
     {
-        var notebook = new NotebookWorkspace(IdFactory.New("notebook"), string.IsNullOrWhiteSpace(title) ? "新笔记本" : title.Trim());
+        var notebook = new NotebookWorkspace(IdFactory.New("notebook"), string.IsNullOrWhiteSpace(title) ? "新文件夹" : title.Trim());
         Notebooks.Add(notebook);
         ActiveNotebookId = notebook.Id;
         return notebook;
@@ -645,7 +651,7 @@ public sealed class NotebookLibrary
         var index = Notebooks.FindIndex(item => item.Id == id);
         if (index < 0) return false;
         Notebooks.RemoveAt(index);
-        if (Notebooks.Count == 0) AddNotebook();
+        if (Notebooks.Count == 0) ActiveNotebookId = string.Empty;
         else if (ActiveNotebookId == id) ActiveNotebookId = Notebooks[Math.Min(index, Notebooks.Count - 1)].Id;
         return true;
     }

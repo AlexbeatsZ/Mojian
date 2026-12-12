@@ -251,9 +251,9 @@ public class UiRenderTests
                 Assert.True(rightClick.Handled);
                 var notebookMenu = Assert.IsType<ContextMenu>(notebookBorder.ContextMenu);
                 Assert.True(notebookMenu.IsOpen);
-                Assert.Equal(new[] { "重命名", "删除", "新建子文件夹" }, notebookMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
+                Assert.Equal(new[] { "重命名", "导出…", "删除", "剪切", "复制", "粘贴", "复制指向文件夹的链接", "移动或复制…", "与其他文件夹合并…", "新建子文件夹", "新建页面" }, notebookMenu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
                 Assert.Equal(activeId, vm.ActiveWorkspace.Id);
-                CaptureVisual(notebookMenu, 244, 114, "win_11_notebook_menu.png");
+                CaptureVisual(notebookMenu, 244, (int)Math.Ceiling(notebookMenu.ActualHeight), "win_11_notebook_menu.png");
                 notebookMenu.IsOpen = false;
 
                 // Reuse this WPF window: a second Application/window lifetime can shut down

@@ -32,8 +32,10 @@ public sealed class NotebookPaneRow : INotebookTreeRow
     public NotebookWorkspace Notebook { get; }
     public string Id => Notebook.Id;
     public string Title => Notebook.Title;
-    public bool IsExpanded => Notebook.Expanded;
+    public bool HasChildren => Notebook.Sections.Any(section => section.Id != Id || section.Pages.Count > 0);
+    public bool IsExpanded => HasChildren && Notebook.Expanded;
     public bool IsActive { get; }
+    public bool IsSelected => IsActive;
     public bool IsFocused { get; }
     public string AccentHex { get; }
     public System.Windows.Media.Brush AccentBrush { get; }
@@ -42,7 +44,7 @@ public sealed class NotebookPaneRow : INotebookTreeRow
     {
         Notebook = notebook;
         IsActive = isActive;
-        IsFocused = isActive && (notebook.FocusedSectionId == null || notebook.FocusedSectionId == notebook.Id);
+        IsFocused = isActive;
         AccentHex = SectionColors[Math.Abs(index) % SectionColors.Length];
         AccentBrush = new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(AccentHex));

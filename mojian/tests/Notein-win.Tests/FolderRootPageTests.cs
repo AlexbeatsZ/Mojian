@@ -53,8 +53,10 @@ public sealed class FolderRootPageTests
         using var temp = new Scratch();
         var model = new MainViewModel(System.IO.Path.Combine(temp.Path, "library"), new PreferencesStore(System.IO.Path.Combine(temp.Path, "prefs.json")));
         model.AddNotebook("最外层");
+        var root = model.SelectedFolder!;
+        Assert.Empty(root.Pages);
+        var page = model.AddPage("无标题页", model.LastPageAppearance)!;
         var book = model.ActiveWorkspace;
-        var page = Assert.Single(book.RootPagesSection()!.Pages);
         Assert.True(File.Exists(System.IO.Path.Combine(model.Store.RootDirectory, "最外层", page.Title + ".mojian")));
         Assert.DoesNotContain(model.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == book.Id);
         Assert.Contains(model.NotebookTreeRows.OfType<PagePaneRow>(), row => row.Page?.Id == page.Id && row.SectionId == book.Id);

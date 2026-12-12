@@ -44,7 +44,7 @@ public partial class ExportPanel : UserControl
         _refreshing = true;
         try
         {
-            ScopeList.SelectedIndex = (int)options.Scope;
+            ScopeList.SelectedIndex = options.Scope == ExportScope.Page ? 0 : 1;
             PaperList.SelectedIndex = (int)options.Paper;
             OrientationList.SelectedIndex = options.Landscape ? 1 : 0;
             MarginList.SelectedIndex = Array.IndexOf(new[] { 0d, 6, 12, 20 }, options.MarginMm);

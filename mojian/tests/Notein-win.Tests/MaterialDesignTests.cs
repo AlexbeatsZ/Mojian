@@ -102,6 +102,7 @@ public class MaterialDesignTests
         var first = model.NotebookTreeRows.OfType<PagePaneRow>().First();
         var firstBook = first.NotebookId;
         model.AddNotebook("Other");
+        model.AddPage("Other page", model.LastPageAppearance);
         Assert.NotEqual(firstBook, model.ActiveWorkspace.Id);
         model.SelectPageCommand.Execute(first);
         Assert.Equal(firstBook, model.ActiveWorkspace.Id);

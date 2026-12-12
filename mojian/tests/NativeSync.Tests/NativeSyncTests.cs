@@ -24,6 +24,11 @@ if (args is ["--expired-ancestor"])
     Console.WriteLine("Expired merge ancestor regression passed");
     return;
 }
+if (args is ["--explicit-empty"])
+{
+    await Run("explicit empty library replicates, reopens and cannot authorize a later missing root", ExplicitEmptyLibrary);
+    return;
+}
 await Run("offline outbox survives restart and uploads without touching local content", OfflineOutbox);
 await Run("lost commit response replays stable operation without a second revision", LostReceipt);
 await Run("newer local edits survive lost-response retry", NewerEdit);
@@ -126,6 +131,58 @@ NativeSyncIncoming StageIncoming(TestWorkspace root, Dictionary<string, string?>
 }
 void AssertIncomingTemporariesRemoved(TestWorkspace root) => Check(
     !Directory.EnumerateFiles(root.Root, "*.tmp", SearchOption.AllDirectories).Any(), "Incoming preparation left temporary files behind");
+
+async Task ExplicitEmptyLibrary()
+{
+    using var source = new TestWorkspace();
+    using var destination = new TestWorkspace();
+    using var writer = new NativeSyncClient(source.Root, endpoint, token);
+    await writer.SyncAsync(Idle);
+    AssertSynced(writer);
+    using (var reader = new NativeSyncClient(destination.Root, endpoint, token))
+    {
+        await reader.SyncAsync(Idle);
+        AssertSynced(reader);
+        Directory.Delete(source.PathFor("测试本"), recursive: true);
+        await writer.SyncAsync(Idle);
+        Check(writer.Snapshot.Phase == NativeSyncPhase.Error, "An accidental disappearance could delete the entire remote library");
+        source.Write(Index, "{}");
+        var mutation = new WorkspaceFolderMutation(source.Root);
+        mutation.Run(() =>
+        {
+            mutation.Remove(source.PathFor("测试本"));
+            var marker = NativeSyncStorage.EmptyLibraryMarker(source.Root);
+            mutation.Replace(marker, marker + ".previous", Encoding.UTF8.GetBytes(NativeSyncStorage.EmptyLibraryMarkerContent));
+            return true;
+        });
+        await writer.SyncAsync(Idle);
+        await reader.SyncAsync(Idle);
+        AssertSynced(writer);
+        AssertSynced(reader);
+        Check(!NativeSyncStorage.HasVisibleFolders(destination.Root) && NativeSyncStorage.HasEmptyCheckpoint(destination.Root),
+            "The receiver did not verify the empty checkpoint");
+    }
+    using (var reopened = new NativeSyncClient(destination.Root, endpoint, token))
+    {
+        await reopened.SyncAsync(Idle);
+        AssertSynced(reopened);
+        Check(NativeSyncStorage.HasEmptyCheckpoint(destination.Root), "An empty acknowledged checkpoint was lost across restart");
+    }
+    Check(!(await Remote()).Files.ContainsKey(".mojian/empty-library"), "The local marker reached the server");
+    source.Write(Index, "{}");
+    await writer.SyncAsync(Idle);
+    AssertSynced(writer);
+    Check(!NativeSyncStorage.WasEmptiedLocally(source.Root), "An external recreation retained stale permission to empty the library");
+    using var rebuilt = new NativeSyncClient(destination.Root, endpoint, token);
+    await rebuilt.SyncAsync(Idle);
+    AssertSynced(rebuilt);
+    Check(Directory.Exists(destination.PathFor("测试本")) && !NativeSyncStorage.HasEmptyCheckpoint(destination.Root),
+        "The receiver did not reopen with the rebuilt folder");
+    Directory.Delete(source.PathFor("测试本"), recursive: true);
+    await writer.SyncAsync(Idle);
+    Check(writer.Snapshot.Phase == NativeSyncPhase.Error && (await Remote()).Files["测试本"].Hash == NativeSyncIdentity.Directory,
+        "The previous deletion unexpectedly authorized another empty upload");
+}
 
 async Task OfflineOutbox()
 {

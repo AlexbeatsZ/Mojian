@@ -35,31 +35,30 @@ public partial class MainWindow
 
     private IReadOnlyList<NotePage> ExportPages(ExportScope scope)
     {
-        var notebook = ViewModel.ActiveWorkspace;
-        IEnumerable<NotePage> Visit(IEnumerable<SectionNode> roots) => roots.SelectMany(s => s.Pages.Concat(Visit(s.Children)));
-        return scope switch
-        {
-            ExportScope.Page => notebook.FindPage(ViewModel.FocusedDocument?.PageId, out _) is { } page ? [page] : [],
-            ExportScope.Section => notebook.SelectedSection() is { } section ? Visit([section]).ToArray() : [],
-            _ => Visit(notebook.Sections).ToArray(),
-        };
+        if (scope != ExportScope.Page) return ViewModel.SelectedFolder?.AllPages().ToArray() ?? [];
+        return ViewModel.Library.FindPageLocation(ViewModel.FocusedDocument?.PageId) is { } entry ? [entry.Page] : [];
     }
 
     private PageDocument ExportDocument(NotePage page)
     {
         foreach (var live in new[] { ViewModel.PrimaryDocument, ViewModel.SecondaryDocument })
-            if (live?.NotebookId == ViewModel.ActiveWorkspace.Id && live.PageId == page.Id) return live;
+            if (live?.PageId == page.Id) return live;
         if (!_exportDocuments.TryGetValue(page.Id, out var document))
-            _exportDocuments[page.Id] = document = ViewModel.Store.LoadPage(ViewModel.ActiveWorkspace.Id, page.Id);
+            _exportDocuments[page.Id] = document = ViewModel.Store.LoadPage(
+                ViewModel.Library.FindPageLocation(page.Id)!.Value.Notebook.Id, page.Id);
         return document;
     }
 
     private (string Target, string Summary) DescribeExport(ExportOptions options)
     {
         var pages = ExportPages(options.Scope);
-        if (pages.Count == 0) throw new InvalidOperationException(options.Scope == ExportScope.Section ? "请先选择一个分区。" : "当前范围没有页面。");
-        var title = options.Scope switch { ExportScope.Page => pages[0].Title, ExportScope.Section => ViewModel.ActiveSectionTitle, _ => ViewModel.ActiveNotebookTitle };
+        if (options.Scope == ExportScope.Page && pages.Count == 0)
+            throw new InvalidOperationException("请先打开一个页面。");
+        if (options.Scope != ExportScope.Page && ViewModel.SelectedFolder == null)
+            throw new InvalidOperationException("请先选择一个文件夹。");
+        var title = options.Scope == ExportScope.Page ? pages[0].Title : ViewModel.ActiveSectionTitle;
         if (options.Format == ExportFormat.Package) return (title, $"{pages.Count} 个笔记页面，包含可编辑内容和原始附件");
+        if (pages.Count == 0) throw new InvalidOperationException("当前范围没有页面。");
         var count = pages.Sum(page => ExportLayout.Plan(page, ExportDocument(page), options).Count);
         var selected = ExportLayout.SelectPages(options.PageRange, count);
         return (title, $"{pages.Count} 个笔记页面 → {count} 张纸，本次输出 {selected.Count} 页");
@@ -126,12 +125,17 @@ public partial class MainWindow
             {
                 if (options.Format == ExportFormat.Package)
                 {
-                    var notebook = ViewModel.ActiveWorkspace;
                     if (options.Scope == ExportScope.Page)
-                        NotebookPackageService.ExportPage(temporary, notebook, ExportPages(options.Scope)[0], ViewModel.Store);
-                    else if (options.Scope == ExportScope.Section)
-                        NotebookPackageService.ExportSection(temporary, notebook, notebook.SelectedSection()!, ViewModel.Store);
-                    else NotebookPackageService.Export(temporary, notebook, ViewModel.Store, ViewModel.FocusedDocument?.PageId);
+                    {
+                        var entry = ViewModel.Library.FindPageLocation(ViewModel.FocusedDocument?.PageId)!.Value;
+                        NotebookPackageService.ExportPage(temporary, entry.Notebook, entry.Page, ViewModel.Store);
+                    }
+                    else
+                    {
+                        var folder = ViewModel.SelectedFolder!;
+                        var focused = ViewModel.FocusedDocument?.PageId;
+                        ExportFolderPackage(temporary, folder, folder.AllPages().Any(page => page.Id == focused) ? focused : null);
+                    }
                 }
                 else
                 {

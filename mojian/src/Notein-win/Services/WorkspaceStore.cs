@@ -182,7 +182,7 @@ public sealed class WorkspaceStore
         ResolveDuplicates(index, _index);
         SaveDeferredDuplicates(index);
         var notebooks = folders.Select(folder => ToNotebook(folder, index)).ToList();
-        if (notebooks.Count == 0)
+        if (notebooks.Count == 0 && !NativeSyncStorage.WasEmptiedLocally(RootDirectory) && !NativeSyncStorage.HasEmptyCheckpoint(RootDirectory))
         {
             // An empty root beside existing sync state or pages is an accident, not a new library: a sample would be
             // published over the shared library by sync.
@@ -194,9 +194,11 @@ public sealed class WorkspaceStore
             SaveWelcomePage(created.ActiveNotebook);
             return created;
         }
+        if (notebooks.Count > 0) NativeSyncStorage.ClearEmptyMarker(RootDirectory);
         var library = new NotebookLibrary { Version = 3, Notebooks = notebooks };
         ApplyNavigation(library, ReadNavigation());
-        if (library.Notebooks.All(notebook => notebook.Id != library.ActiveNotebookId)) library.ActiveNotebookId = library.Notebooks[0].Id;
+        if (library.Notebooks.All(notebook => notebook.Id != library.ActiveNotebookId))
+            library.ActiveNotebookId = library.Notebooks.FirstOrDefault()?.Id ?? string.Empty;
         NormalizeSelections(library);
         _index = index;
         _indexed = true;
@@ -386,6 +388,25 @@ public sealed class WorkspaceStore
 
     private string? MissingDuplicateAsset(string id, JsonObject metadata, ReadOnlyMemory<byte> content, out string? sharedSource)
     {
+        using var document = JsonDocument.Parse(content);
+        return MissingPageAsset(id, metadata, References(), out sharedSource);
+
+        IEnumerable<(string? Name, bool IsSource)> References()
+        {
+            if (!document.RootElement.TryGetProperty("objects", out var objects) || objects.ValueKind != JsonValueKind.Array) yield break;
+            foreach (var item in objects.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    if (item.TryGetProperty("assetName", out var asset) && asset.ValueKind == JsonValueKind.String)
+                        yield return (asset.GetString(), false);
+                    if (item.TryGetProperty("sourceAssetName", out var source) && source.ValueKind == JsonValueKind.String)
+                        yield return (source.GetString(), true);
+                }
+        }
+    }
+
+    private string? MissingPageAsset(string id, JsonObject metadata, IEnumerable<(string? Name, bool IsSource)> references, out string? sharedSource)
+    {
         sharedSource = null;
         static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         var pdf = metadata["pdfPage"] as JsonObject;
@@ -399,19 +420,13 @@ public sealed class WorkspaceStore
                 ? null : Path.GetRelativePath(RootDirectory, asset).Replace('\\', '/');
         }
 
-        using var document = JsonDocument.Parse(content);
-        if (document.RootElement.TryGetProperty("objects", out var objects) && objects.ValueKind == JsonValueKind.Array)
-            foreach (var item in objects.EnumerateArray())
-                if (item.ValueKind == JsonValueKind.Object)
-                    foreach (var field in new[] { "assetName", "sourceAssetName" })
-                    {
-                        if (!item.TryGetProperty(field, out var name) || name.ValueKind != JsonValueKind.String) continue;
-                        var assetName = name.GetString();
-                        var assetOwner = field == "sourceAssetName" && assetName == source ? owner : id;
-                        if (Missing(assetOwner, assetName) is { } missing) return missing;
-                        if (assetOwner != id && assetName is { Length: > 0 })
-                            sharedSource = Path.Combine(AssetDirectory(assetOwner), SafeAssetName(assetName));
-                    }
+        foreach (var (assetName, isSource) in references)
+        {
+            var assetOwner = isSource && assetName == source ? owner : id;
+            if (Missing(assetOwner, assetName) is { } missing) return missing;
+            if (assetOwner != id && assetName is { Length: > 0 })
+                sharedSource = Path.Combine(AssetDirectory(assetOwner), SafeAssetName(assetName));
+        }
         return string.IsNullOrWhiteSpace(source) ? Missing(id, Text(metadata["pdfSourceAssetName"])) : Missing(owner, source);
     }
 
@@ -650,7 +665,7 @@ public sealed class WorkspaceStore
             throw new IOException("笔记库已在另一台设备更新，已阻止覆盖。请等待同步完成并重新加载笔记库。");
         if (snapshot == _snapshot) { WriteNavigation(library); return false; }
         _structure = Apply(library);
-        _snapshot = snapshot;
+        _snapshot = Snapshot(library);
         try { WriteNavigation(library); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { System.Diagnostics.Trace.TraceWarning($"笔记目录已保存，本机导航未保存：{error.Message}"); }
@@ -784,8 +799,22 @@ public sealed class WorkspaceStore
         _index = before.CopyForMutation();
         try
         {
-            return transaction.Run(() =>
+            var signature = transaction.Run(() =>
             {
+                // Recovery versions are named by the old canonical path. Stage them first so
+                // a case-only rename or an occupied path cannot attach another page's backup.
+                var previousFiles = new Dictionary<string, string>();
+                var previousPathsUnchanged = new HashSet<string>();
+                foreach (var item in placements)
+                {
+                    var current = CurrentRelative(item);
+                    if (current == null) continue;
+                    if (current == FinalRelative(item)) { previousPathsUnchanged.Add(item.Id); continue; }
+                    var canonical = item.IsPage ? Absolute(current) : Path.Combine(Absolute(current), FolderNames.Descriptor);
+                    var previous = PreviousPath(canonical);
+                    if (File.Exists(previous)) previousFiles[item.Id] = transaction.Stage(previous);
+                }
+
                 var assetOwners = placements.Select(item => (item.Item as NotePage)?.AdditionalData?.GetValueOrDefault("pdfPage"))
                     .Where(value => value?.ValueKind == JsonValueKind.Object && value.Value.TryGetProperty("sourceOwnerPageId", out var owner) && owner.ValueKind == JsonValueKind.String)
                     .Select(value => value!.Value.GetProperty("sourceOwnerPageId").GetString()).ToHashSet();
@@ -793,6 +822,7 @@ public sealed class WorkspaceStore
                 {
                     var path = Absolute(relative);
                     if (File.Exists(path)) { if (PreserveExternalChange(path)) _conflictPending = true; transaction.ArchiveDeleted(path); }
+                    transaction.ArchiveDeleted(PreviousPath(path));
                     ForgetPath(path);
                     var assets = AssetDirectory(id);
                     if (!assetOwners.Contains(id)) transaction.ArchiveDeleted(assets);
@@ -805,6 +835,7 @@ public sealed class WorkspaceStore
                 {
                     _index.Folders.Remove(id); _index.FolderMeta.Remove(id); _index.Keys.Remove(id);
                     var path = Absolute(relative);
+                    transaction.ArchiveDeleted(PreviousPath(Path.Combine(path, FolderNames.Descriptor)));
                     if (!Directory.Exists(path)) continue;
                     var aside = transaction.Stage(path);
                     MoveIndexPrefix(relative, Path.GetRelativePath(RootDirectory, aside).Replace('\\', '/'), false);
@@ -826,6 +857,16 @@ public sealed class WorkspaceStore
                 foreach (var item in placements)
                 {
                     var target = Absolute(FinalRelative(item));
+                    var canonical = item.IsPage ? target : Path.Combine(target, FolderNames.Descriptor);
+                    if (previousFiles.TryGetValue(item.Id, out var previous))
+                    {
+                        var destination = PreviousPath(canonical);
+                        transaction.ArchiveDeleted(destination);
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                        transaction.Move(previous, destination);
+                    }
+                    else if (!previousPathsUnchanged.Contains(item.Id))
+                        transaction.ArchiveDeleted(PreviousPath(canonical));
                     if (!item.IsPage)
                     {
                         if (staged.Contains(item.Id)) transaction.Move(CurrentAbsolute(item)!, target);
@@ -855,9 +896,28 @@ public sealed class WorkspaceStore
                     }
                     _index.Keys[item.Id] = keys[item.Id];
                 }
+                var emptyMarker = NativeSyncStorage.EmptyLibraryMarker(RootDirectory);
+                if (placements.Count == 0 && before.Folders.Count > 0)
+                    transaction.Replace(emptyMarker, emptyMarker + ".previous", Encoding.UTF8.GetBytes(NativeSyncStorage.EmptyLibraryMarkerContent));
+                else if (placements.Count > 0)
+                    transaction.Remove(emptyMarker);
                 transaction.ArchiveUnmanagedContents(removedFolders);
                 return StructureSignature();
             });
+            foreach (var item in placements)
+            {
+                var title = finalPaths[item.Id];
+                switch (item.Item)
+                {
+                    case NotePage page: page.Title = title[..^FolderNames.PageExtension.Length]; break;
+                    case SectionNode section: section.Title = title; break;
+                    case NotebookWorkspace notebook:
+                        notebook.Title = title;
+                        notebook.RootPagesSection();
+                        break;
+                }
+            }
+            return signature;
         }
         catch
         {
@@ -920,6 +980,13 @@ public sealed class WorkspaceStore
             if (File.Exists(path) || Directory.Exists(path)) throw new IOException($"页面位置已被其他文件占用：{path}");
             var pending = PendingPath(page.Id);
             var pendingStamp = PageStamp(pending);
+            var copiedAssets = PendingCopyAssets(page.Id);
+            if (Directory.Exists(copiedAssets))
+            {
+                var assets = AssetDirectory(page.Id);
+                Directory.CreateDirectory(Path.GetDirectoryName(assets)!);
+                transaction.Move(copiedAssets, assets);
+            }
             var content = File.Exists(pending) ? File.ReadAllBytes(pending)
                 : JsonSerializer.SerializeToUtf8Bytes(new PageDocument(notebookId, page.Id), PageJsonOptions);
             transaction.Replace(path, PreviousPath(path), PageFileFormat.Compose(page.Id, key, meta, content));
@@ -1040,6 +1107,7 @@ public sealed class WorkspaceStore
         _indexed = true;
     }
     private string PendingPath(string pageId) => Path.Combine(PendingDirectory, SafeId(pageId) + ".json");
+    private string PendingCopyAssets(string pageId) => Path.Combine(PendingDirectory, "copy-assets-" + SafeId(pageId));
 
     public PageDocument LoadPage(string notebookId, string pageId)
     {
@@ -1229,19 +1297,37 @@ public sealed class WorkspaceStore
     }
 
     public void CopyPageData(string sourceNotebookId, string sourcePageId, string targetNotebookId, string targetPageId)
+        => CopyPageDataCore(sourceNotebookId, sourcePageId, targetNotebookId, targetPageId, null);
+
+    internal void CopyPageData(string sourceNotebookId, string sourcePageId, string targetNotebookId, NotePage target)
+        => CopyPageDataCore(sourceNotebookId, sourcePageId, targetNotebookId, target.Id, target);
+
+    private void CopyPageDataCore(string sourceNotebookId, string sourcePageId, string targetNotebookId, string targetPageId, NotePage? target)
     {
         using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
         lock (_sync)
         {
-            var targetAssets = AssetDirectory(targetPageId);
-            if (_index.Pages.ContainsKey(targetPageId) || File.Exists(PendingPath(targetPageId)) || Directory.Exists(targetAssets))
+            var targetAssets = target != null ? PendingCopyAssets(targetPageId) : AssetDirectory(targetPageId);
+            if (_index.Pages.ContainsKey(targetPageId) || File.Exists(PendingPath(targetPageId)) ||
+                Directory.Exists(targetAssets) || Directory.Exists(AssetDirectory(targetPageId)))
                 throw new IOException("目标页面已存在，已停止复制。");
             var sourceDocument = LoadPageCore(sourceNotebookId, sourcePageId);
-            foreach (var name in sourceDocument.Objects.SelectMany(item => new[] { item.AssetName, item.SourceAssetName })
-                .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct())
+            string? sharedSource = null;
+            var metadata = _index.PageRaw.GetValueOrDefault(sourcePageId);
+            var head = metadata == null ? new JsonObject() : JsonNode.Parse(metadata)!.AsObject();
+            var references = sourceDocument.Objects.SelectMany(item => new[] { (item.AssetName, false), (item.SourceAssetName, true) });
+            if (MissingPageAsset(sourcePageId, head, references, out sharedSource) is { } missing)
+                throw new FileNotFoundException("源页面附件尚未同步，已停止复制。", Absolute(missing));
+            if (target != null && head["pdfPage"] is JsonObject pdf &&
+                pdf["sourceAssetName"] is JsonValue name && name.TryGetValue<string>(out var sourceName) &&
+                !string.IsNullOrWhiteSpace(sourceName))
             {
-                var asset = ResolveAsset(sourceNotebookId, sourcePageId, name!);
-                if (!File.Exists(asset)) throw new FileNotFoundException("源页面附件尚未同步，已停止复制。", asset);
+                if (pdf["sourceOwnerPageId"] is JsonValue owner && owner.TryGetValue<string>(out var ownerId) &&
+                    !string.IsNullOrWhiteSpace(ownerId) && ownerId != sourcePageId)
+                    sharedSource = ResolveAsset(sourceNotebookId, ownerId, sourceName);
+                pdf["sourceOwnerPageId"] = targetPageId;
+                target.AdditionalData = new(target.AdditionalData ?? []);
+                target.AdditionalData["pdfPage"] = JsonSerializer.SerializeToElement(pdf);
             }
             sourceDocument.NotebookId = targetNotebookId;
             sourceDocument.PageId = targetPageId;
@@ -1257,6 +1343,11 @@ public sealed class WorkspaceStore
                         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                         File.Copy(source, destination, overwrite: false);
                     }
+                if (sharedSource != null)
+                {
+                    Directory.CreateDirectory(targetAssets);
+                    File.Copy(sharedSource, Path.Combine(targetAssets, Path.GetFileName(sharedSource)), overwrite: true);
+                }
                 SavePage(sourceDocument);
             }
             catch
@@ -1278,6 +1369,7 @@ public sealed class WorkspaceStore
     {
         WorkspaceFolderMutation.RequireReady(RootDirectory);
         if (File.Exists(PendingPath(pageId))) File.Delete(PendingPath(pageId));
+        if (Directory.Exists(PendingCopyAssets(pageId))) Directory.Delete(PendingCopyAssets(pageId), recursive: true);
         if (!_index.Pages.ContainsKey(pageId) && Directory.Exists(AssetDirectory(pageId))) Directory.Delete(AssetDirectory(pageId), recursive: true);
     }
 
@@ -1398,7 +1490,7 @@ public sealed class WorkspaceStore
             Height = 160,
             FontSize = 22,
             Bold = true,
-            Text = "这是你的本地工作区\n\n用鼠标或手写笔直接书写。笔记本和分区就是你选择的文件夹里的真实文件夹。",
+            Text = "这是你的本地工作区\n\n用鼠标或手写笔直接书写。左侧的目录对应工作区里的真实文件夹。",
         });
         SavePage(doc);
     }
@@ -1427,7 +1519,9 @@ public sealed class WorkspaceStore
     /// </summary>
     public static bool IsNewWorkspace(string root) =>
         !File.Exists(Path.Combine(root, ".mojian-native-workspace")) && !Directory.Exists(Path.Combine(root, ".mojian-sync")) &&
-        !Directory.Exists(Path.Combine(root, FolderNames.HiddenRoot, "assets")) &&
+        !new[] { "assets", "previous", "pending", "structure-recovery", "legacy-v2", FolderNames.DuplicateAdoption }
+            .Any(name => Directory.Exists(Path.Combine(root, FolderNames.HiddenRoot, name))) &&
+        !Path.Exists(NativeSyncStorage.EmptyLibraryMarker(root)) &&
         !Directory.EnumerateFileSystemEntries(root).Any(entry => !Path.GetFileName(entry).StartsWith('.'));
 
     internal static T ReadRecoverable<T>(string path, JsonSerializerOptions options, Func<T, bool>? valid = null, string? recoveryRoot = null) where T : class

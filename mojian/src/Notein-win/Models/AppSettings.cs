@@ -29,6 +29,7 @@ public sealed class WorkspaceSettings
     public Dictionary<string, string> ShortcutBindings { get; set; } = ShortcutActionCatalog.DefaultBindings();
     public Dictionary<string, PageViewport> PageViewports { get; set; } = new();
     public WorkspaceNavigation? Navigation { get; set; }
+    public string? SelectedFolderId { get; set; }
 }
 
 public sealed class WorkspaceNavigation
@@ -59,7 +60,11 @@ public sealed class WorkspaceNavigation
             foreach (var section in notebook.FlattenAllSections())
                 if (local.ExpandedSections.TryGetValue(section.Id, out var expanded)) section.Expanded = expanded;
             notebook.SelectFirstPage(mode);
-            notebook.SelectPage(local.SelectedPageSectionId, local.SelectedPageId, mode);
+            if (notebook.FindPage(local.SelectedPageId, out var folder) is { } page && folder != null)
+            {
+                notebook.SelectedPageSectionId = folder.Id;
+                notebook.SelectedPageId = page.Id;
+            }
         }
     }
 }

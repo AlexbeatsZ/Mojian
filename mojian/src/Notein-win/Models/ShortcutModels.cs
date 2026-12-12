@@ -78,7 +78,7 @@ public static class ShortcutActionCatalog
             new("file:backstage", "打开文件页", ShortcutCategory.File),
             new("file:save", "保存", ShortcutCategory.File),
             new("file:export-page-pdf", "导出当前页面 PDF", ShortcutCategory.File),
-            new("file:export-notebook", "导出当前笔记本 .mjn", ShortcutCategory.File),
+            new("file:export-notebook", "导出所选文件夹 .mjn", ShortcutCategory.File),
 
             new("home:paste", "粘贴", ShortcutCategory.Home),
             new("home:cut", "剪切", ShortcutCategory.Home),

@@ -369,7 +369,10 @@
                                Placement="Right" HorizontalOffset="-2" AllowsTransparency="True" Focusable="False">
                             <Border Background="{DynamicResource PagePaneBackground}"
                                     BorderBrush="{DynamicResource BorderStrong}" BorderThickness="1" Padding="2">
-                                <StackPanel IsItemsHost="True" />
+                                <ScrollViewer x:Name="SubmenuScrollViewer" MaxHeight="360"
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                </ScrollViewer>
                             </Border>
                         </Popup>
                     </Grid>

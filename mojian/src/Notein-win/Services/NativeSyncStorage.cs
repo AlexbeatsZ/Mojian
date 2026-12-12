@@ -105,6 +105,56 @@ internal static class NativeSyncStorage
         for (var directory = new DirectoryInfo(root); directory != null; directory = directory.Parent)
             if (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("同步目录不能经过链接或目录联接");
     }
+    internal const string EmptyLibraryMarkerName = "empty-library";
+    internal const string EmptyLibraryMarkerContent = "empty-v3\n";
+    internal static string EmptyLibraryMarker(string root) => Path.Combine(root, FolderNames.HiddenRoot, EmptyLibraryMarkerName);
+
+    internal static bool HasVisibleFolders(string root) =>
+        Directory.EnumerateDirectories(root).Any(path => !Path.GetFileName(path).StartsWith('.'));
+
+    internal static void ClearEmptyMarker(string root)
+    {
+        var marker = EmptyLibraryMarker(root);
+        if (File.Exists(marker))
+        {
+            NoLinks(Path.GetDirectoryName(marker)!);
+            File.Delete(marker);
+        }
+    }
+
+    internal static bool WasEmptiedLocally(string root)
+    {
+        var marker = EmptyLibraryMarker(root);
+        NoLinks(Path.GetDirectoryName(marker)!);
+        return File.Exists(marker) && !File.GetAttributes(marker).HasFlag(FileAttributes.ReparsePoint) &&
+            new FileInfo(marker).Length == EmptyLibraryMarkerContent.Length && File.ReadAllText(marker) == EmptyLibraryMarkerContent;
+    }
+
+    internal static bool HasEmptyCheckpoint(string root)
+    {
+        var directory = Path.Combine(root, ".mojian-sync");
+        var checkpoint = Path.Combine(directory, "state.json");
+        if (!File.Exists(Path.Combine(root, ".mojian-native-workspace")) || !File.Exists(checkpoint) ||
+            File.Exists(Path.Combine(directory, "incoming.json")) || File.Exists(Path.Combine(directory, "deferred-incoming.json"))) return false;
+        try
+        {
+            NoLinks(directory);
+            if (File.GetAttributes(checkpoint).HasFlag(FileAttributes.ReparsePoint) ||
+                File.GetAttributes(Path.Combine(root, ".mojian-native-workspace")).HasFlag(FileAttributes.ReparsePoint)) return false;
+            var state = Read<NativeSyncState>(checkpoint);
+            if (state.Format != 1 || !ValidId(state.DeviceId) || string.IsNullOrEmpty(state.WorkspaceId) ||
+                state.Files == null || state.ConflictDirectory != null) return false;
+            ValidateEntries(state.Files, state.Revision);
+            var paths = state.Files.Where(pair => !IsLegacy(pair.Key) && !pair.Key.StartsWith('.'));
+            return paths.Any(pair => !pair.Key.Contains('/') && pair.Value.Hash == null) &&
+                paths.All(pair => pair.Value.Hash == null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     internal static string DeferredDuplicatePath(string root) =>
         Path.Combine(root, FolderNames.HiddenRoot, "deferred-duplicates.json");
 

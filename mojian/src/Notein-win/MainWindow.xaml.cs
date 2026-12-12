@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private TextBox? _lastTextBox;
     private TextBox? _clipboardTextBox;
     private TextStyleSnapshot? _formatPainter;
-    private PageNavigationClipboard? _pageNavigationClipboard;
+    private NavigationClipboard? _navigationClipboard;
     private bool _toolFlyoutWasOpenAtPointerDown;
     private string? _toolFlyoutPointerToolId;
     private bool _toolFlyoutAnchorInFullPageToolbar;
@@ -398,9 +398,8 @@ public partial class MainWindow : Window
     private void CopyOwningPageLink(NoteCanvas canvas)
     {
         if (canvas.Document == null) return;
-        var notebook = ViewModel.ActiveWorkspace;
-        var page = notebook.FindPage(canvas.Document.PageId, out var owner);
-        if (page != null && owner != null) Clipboard.SetText(new MojianLink(notebook.Id, owner.Id, page.Id).Encode());
+        if (ViewModel.Library.FindPageLocation(canvas.Document.PageId, canvas.Document.NotebookId) is { } entry)
+            Clipboard.SetText(new MojianLink(entry.Notebook.Id, entry.Folder.Id, entry.Page.Id).Encode());
     }
 
     private void OnAddSectionMenuClick(object sender, RoutedEventArgs e)
@@ -408,112 +407,86 @@ public partial class MainWindow : Window
         if (sender is not Button button) return;
         var menu = new ContextMenu();
         AddMenuItem(menu, "新建根文件夹", NewNotebook);
-        AddMenuItem(menu, "新建子文件夹", () =>
-        {
-            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
-            if (title != null) ViewModel.AddSection(title);
-        });
+        AddMenuItem(menu, "新建子文件夹", () => NewChildFolder(ViewModel.SelectedFolderId))
+            .IsEnabled = ViewModel.SelectedFolderId != null;
+        AddMenuItem(menu, "粘贴", () => PasteNavigation(ViewModel.SelectedFolderId))
+            .IsEnabled = CanPasteNavigation(ViewModel.SelectedFolderId);
         menu.PlacementTarget = button;
         menu.IsOpen = true;
     }
 
-    private void OnNotebookRowRightClick(object sender, MouseButtonEventArgs e)
+    private void OnFolderRowRightClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement anchor || anchor.DataContext is not NotebookPaneRow row) return;
-        var notebook = ViewModel.Library.Notebooks.FirstOrDefault(item => item.Id == row.Id);
-        if (notebook == null) return;
-        var menu = new ContextMenu();
+        if (sender is not FrameworkElement anchor) return;
+        var id = anchor.DataContext switch
+        {
+            NotebookPaneRow root => root.Id,
+            SectionRow child => child.Section.Id,
+            _ => null,
+        };
+        if (ViewModel.Library.FindFolder(id) is not { } folder) return;
+        var menu = new ContextMenu { MinWidth = 236 };
         AddMenuItem(menu, "重命名", () =>
         {
-            var title = Prompt("重命名文件夹", "文件夹名称", notebook.Title);
-            if (title != null) ViewModel.RenameNotebook(notebook.Id, title);
+            var title = Prompt("重命名文件夹", "文件夹名称", folder.Title);
+            if (title != null) ViewModel.RenameFolder(folder.Id, title);
         });
+        AddMenuItem(menu, "导出…", () => ExportFolder(folder));
         AddMenuItem(menu, "删除", () =>
         {
-            var sections = notebook.FlattenAllSections().Count();
-            var pages = notebook.FlattenAllSections().Sum(section => section.Pages.Count);
-            if (MessageBox.Show(this, $"将删除“{notebook.Title}”以及其中 {sections} 个文件夹、{pages} 个页面和本地附件。此操作无法撤销。", "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
-            if (ViewModel.DeleteNotebook(notebook.Id) && _pageNavigationClipboard?.NotebookId == notebook.Id)
-                _pageNavigationClipboard = null;
+            if (MessageBox.Show(this, $"将删除“{folder.Title}”及其子文件夹、页面和本地附件。此操作无法撤销。",
+                "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK)
+                ViewModel.DeleteFolder(folder.Id);
         });
         menu.Items.Add(new Separator());
-        AddMenuItem(menu, "新建子文件夹", () =>
+        AddMenuItem(menu, "剪切", () => SaveNavigationClipboard(folder.Id, folder: true, cut: true));
+        AddMenuItem(menu, "复制", () => SaveNavigationClipboard(folder.Id, folder: true, cut: false));
+        AddMenuItem(menu, "粘贴", () => PasteNavigation(folder.Id)).IsEnabled = CanPasteNavigation(folder.Id);
+        AddMenuItem(menu, "复制指向文件夹的链接", () => Clipboard.SetText(new MojianLink(folder.Root.Id, folder.Id).Encode()));
+
+        var targets = ViewModel.Library.Folders().Where(target => !folder.Contains(target.Id)).ToArray();
+        var moveMenu = new MenuItem { Header = "移动到" };
+        var copyMenu = new MenuItem { Header = "复制到" };
+        if (folder.Section != null)
+            AddMenuItem(moveMenu, "工作区根目录", () => ViewModel.MoveFolder(folder.Id, null));
+        AddMenuItem(copyMenu, "工作区根目录", () => ViewModel.CopyFolder(folder.Id, null));
+        var mergeMenu = new MenuItem { Header = "与其他文件夹合并…" };
+        foreach (var target in targets)
         {
-            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
-            if (title == null) return;
-            ViewModel.SelectNotebookCommand.Execute(notebook.Id);
-            ViewModel.AddSection(title);
+            AddMenuItem(moveMenu, target.Path, () => ViewModel.MoveFolder(folder.Id, target.Id));
+            AddMenuItem(copyMenu, target.Path, () => ViewModel.CopyFolder(folder.Id, target.Id));
+            AddMenuItem(mergeMenu, target.Path, () =>
+            {
+                if (MessageBox.Show(this, $"“{folder.Title}”中的页面和子文件夹将移入“{target.Title}”，原文件夹会被删除。",
+                    "合并文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+                    ViewModel.MergeFolder(folder.Id, target.Id);
+            });
+        }
+        AddMoveCopyMenu(menu, moveMenu, copyMenu);
+        mergeMenu.IsEnabled = mergeMenu.Items.Count > 0;
+        menu.Items.Add(mergeMenu);
+        menu.Items.Add(new Separator());
+        AddMenuItem(menu, "新建子文件夹", () => NewChildFolder(folder.Id));
+        AddMenuItem(menu, "新建页面", () =>
+        {
+            if (ViewModel.SelectFolder(folder.Id)) OnAddPageClick(anchor, e);
         });
         anchor.ContextMenu = menu;
         OpenContextMenu(anchor, menu);
         e.Handled = true;
     }
 
-    private void OnSectionRowRightClick(object sender, MouseButtonEventArgs e)
+    private void NewChildFolder(string? parentId)
     {
-        if (sender is not FrameworkElement anchor || anchor.DataContext is not SectionRow row) return;
-        var section = row.Section;
-        var notebook = ViewModel.Library.FindNotebookForSection(section.Id);
-        if (notebook == null) return;
-        var menu = new ContextMenu();
-
-        AddMenuItem(menu, "重命名", () =>
-        {
-            var title = Prompt("重命名文件夹", "文件夹名称", section.Title);
-            if (title != null) ViewModel.RenameSection(section.Id, title);
-        });
-        AddMenuItem(menu, "导出…", () => ExportSection(notebook, section));
-        AddMenuItem(menu, "删除", () =>
-        {
-            var pages = PagesInSectionTree(section).Count();
-            var children = FlattenSections(section.Children).Count();
-            var detail = pages + children > 0 ? $"以及其中 {children} 个子文件夹、{pages} 个页面" : string.Empty;
-            if (MessageBox.Show(this, $"将删除“{section.Title}”{detail}。此操作无法撤销。", "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
-                ViewModel.DeleteSection(section.Id);
-        });
-
-        var moveOrCopy = new MenuItem { Header = "移动或复制…" };
-        var moveMenu = new MenuItem { Header = "移动到" };
-        var copyMenu = new MenuItem { Header = "复制到" };
-        foreach (var (label, parentId) in SectionParentTargets(notebook, section))
-        {
-            var capturedParentId = parentId;
-            AddMenuItem(moveMenu, label, () => ViewModel.MoveSection(section.Id, capturedParentId));
-            AddMenuItem(copyMenu, label, () => ViewModel.CopySection(section.Id, capturedParentId));
-        }
-        moveOrCopy.Items.Add(moveMenu);
-        moveOrCopy.Items.Add(copyMenu);
-        menu.Items.Add(moveOrCopy);
-
-        var mergeMenu = new MenuItem { Header = "与其他文件夹合并…" };
-        foreach (var target in notebook.FlattenAllSections().Where(candidate => candidate.Id != section.Id && !SectionContains(section, candidate.Id)))
-        {
-            var captured = target;
-            AddMenuItem(mergeMenu, SectionPath(notebook, target), () =>
-            {
-                if (MessageBox.Show(this, $"“{section.Title}”中的页面和子文件夹将移入“{captured.Title}”，原文件夹会被删除。", "合并文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
-                    ViewModel.MergeSection(section.Id, captured.Id);
-            });
-        }
-        mergeMenu.IsEnabled = mergeMenu.Items.Count > 0;
-        menu.Items.Add(mergeMenu);
-        AddMenuItem(menu, "复制指向文件夹的链接", () => Clipboard.SetText(new MojianLink(notebook.Id, section.Id).Encode()));
-        menu.Items.Add(new Separator());
-        AddMenuItem(menu, "新建子文件夹", () =>
-        {
-            var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
-            if (title != null) ViewModel.AddChildSection(section.Id, title);
-        });
-        OpenContextMenu(anchor, menu);
-        e.Handled = true;
+        if (parentId == null) return;
+        var title = Prompt("新建子文件夹", "文件夹名称", "新文件夹");
+        if (title != null) ViewModel.AddFolder(title, parentId);
     }
 
     private void OnPageRowRightClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement anchor || anchor.DataContext is not PagePaneRow row || row.Page == null || row.IsHeader) return;
-        var notebook = ViewModel.NotebookForSection(row.SectionId);
-        if (notebook == null) return;
-        var page = row.Page;
+        if (sender is not FrameworkElement anchor || anchor.DataContext is not PagePaneRow { Page: { } page, IsHeader: false } row ||
+            ViewModel.Library.FindPageLocation(page.Id, row.NotebookId) is not { } entry) return;
         var menu = new ContextMenu();
         AddMenuItem(menu, "重命名", () =>
         {
@@ -522,64 +495,86 @@ public partial class MainWindow : Window
         });
         AddMenuItem(menu, "删除", () =>
         {
-            if (MessageBox.Show(this, $"将删除“{page.Title}”及其本地内容。此操作无法撤销。", "删除页面？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
-            {
-                if (ViewModel.DeletePage(row.SectionId, page.Id) && _pageNavigationClipboard?.PageId == page.Id) _pageNavigationClipboard = null;
-            }
+            if (MessageBox.Show(this, $"将删除“{page.Title}”及其本地内容。此操作无法撤销。", "删除页面？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK)
+                ViewModel.DeletePage(row.SectionId, page.Id);
         });
-        AddMenuItem(menu, "剪切", () => _pageNavigationClipboard = new PageNavigationClipboard(notebook.Id, row.SectionId, page.Id, true));
-        AddMenuItem(menu, "复制", () => _pageNavigationClipboard = new PageNavigationClipboard(notebook.Id, row.SectionId, page.Id, false));
-        var paste = AddMenuItem(menu, "粘贴", () => PastePageAfter(row.SectionId, page.Id));
-        paste.IsEnabled = _pageNavigationClipboard?.NotebookId == notebook.Id;
-        AddMenuItem(menu, "复制指向页面的链接", () => Clipboard.SetText(new MojianLink(notebook.Id, row.SectionId, page.Id).Encode()));
+        AddMenuItem(menu, "剪切", () => SaveNavigationClipboard(page.Id, folder: false, cut: true));
+        AddMenuItem(menu, "复制", () => SaveNavigationClipboard(page.Id, folder: false, cut: false));
+        AddMenuItem(menu, "粘贴", () => PasteNavigation(row.SectionId, page.Id)).IsEnabled = CanPasteNavigation(row.SectionId);
+        AddMenuItem(menu, "复制指向页面的链接", () => Clipboard.SetText(new MojianLink(entry.Notebook.Id, row.SectionId, page.Id).Encode()));
 
-        var moveOrCopy = new MenuItem { Header = "移动或复制…" };
         var moveMenu = new MenuItem { Header = "移动到" };
         var copyMenu = new MenuItem { Header = "复制到" };
-        foreach (var target in new[] { new SectionNode(notebook.Id, notebook.Title) }.Concat(notebook.FlattenAllSections().Where(section => section.Id != notebook.Id)))
+        foreach (var target in ViewModel.Library.Folders())
         {
-            var captured = target;
-            var label = SectionPath(notebook, target);
-            AddMenuItem(moveMenu, label, () => ViewModel.MovePage(row.SectionId, page.Id, captured.Id));
-            AddMenuItem(copyMenu, label, () => ViewModel.CopyPage(row.SectionId, page.Id, captured.Id));
+            AddMenuItem(moveMenu, target.Path, () => ViewModel.MovePage(row.SectionId, page.Id, target.Id));
+            AddMenuItem(copyMenu, target.Path, () => ViewModel.CopyPage(row.SectionId, page.Id, target.Id));
         }
-        moveOrCopy.Items.Add(moveMenu);
-        moveOrCopy.Items.Add(copyMenu);
-        menu.Items.Add(moveOrCopy);
+        AddMoveCopyMenu(menu, moveMenu, copyMenu);
         OpenContextMenu(anchor, menu);
         e.Handled = true;
     }
 
-    private void PastePageAfter(string targetSectionId, string targetPageId)
+    private static void AddMoveCopyMenu(ContextMenu menu, MenuItem move, MenuItem copy)
     {
-        var clip = _pageNavigationClipboard;
-        var notebook = ViewModel.NotebookForSection(targetSectionId);
-        if (clip == null || notebook == null || clip.NotebookId != notebook.Id) return;
-        if (notebook.FindPage(clip.PageId, out var sourceOwner) == null || sourceOwner == null) { _pageNavigationClipboard = null; return; }
-        if (clip.IsCut)
-        {
-            if (ViewModel.MovePageAdjacent(sourceOwner.Id, clip.PageId, targetSectionId, targetPageId, after: true)) _pageNavigationClipboard = null;
-            return;
-        }
-        var target = notebook.FindSection(targetSectionId);
-        var targetIndex = target?.Pages.FindIndex(item => item.Id == targetPageId) ?? -1;
-        if (targetIndex >= 0) ViewModel.CopyPage(sourceOwner.Id, clip.PageId, targetSectionId, targetIndex + 1);
+        var actions = new MenuItem { Header = "移动或复制…" };
+        move.IsEnabled = move.Items.Count > 0;
+        actions.Items.Add(move);
+        actions.Items.Add(copy);
+        menu.Items.Add(actions);
     }
 
-    private void ExportSection(NotebookWorkspace notebook, SectionNode section)
+    private void SaveNavigationClipboard(string id, bool folder, bool cut)
+        => _navigationClipboard = new NavigationClipboard(ViewModel.WorkspaceRoot, id, folder, cut);
+
+    private bool CanPasteNavigation(string? targetId)
     {
-        var dialog = new SaveFileDialog { Title = "导出墨笺文件夹", Filter = "墨笺文件夹 (*.mjn)|*.mjn", FileName = $"{section.Title}.mjn", AddExtension = true, DefaultExt = ".mjn" };
+        if (_navigationClipboard is not { } clip || clip.Root != ViewModel.WorkspaceRoot) return false;
+        if (targetId != null && ViewModel.Library.FindFolder(targetId) == null) return false;
+        if (!clip.IsFolder) return targetId != null && ViewModel.Library.FindPageLocation(clip.Id) != null;
+        if (ViewModel.Library.FindFolder(clip.Id) is not { } source) return false;
+        return targetId == null ? !clip.IsCut || source.Section != null : !source.Contains(targetId);
+    }
+
+    private void PasteNavigation(string? targetId, string? afterPageId = null)
+    {
+        if (!CanPasteNavigation(targetId) || _navigationClipboard is not { } clip) return;
+        var changed = false;
+        if (clip.IsFolder)
+            changed = clip.IsCut ? ViewModel.MoveFolder(clip.Id, targetId) : ViewModel.CopyFolder(clip.Id, targetId);
+        else if (targetId != null && ViewModel.Library.FindPageLocation(clip.Id) is { } source)
+        {
+            var target = ViewModel.Library.FindFolder(targetId)!;
+            var index = afterPageId == null ? target.Pages.Count : target.Pages.ToList().FindIndex(page => page.Id == afterPageId) + 1;
+            if (clip.IsCut)
+                changed = afterPageId == null ? ViewModel.MovePage(source.Folder.Id, clip.Id, targetId)
+                    : ViewModel.MovePageAdjacent(source.Folder.Id, clip.Id, targetId, afterPageId, after: true);
+            else changed = ViewModel.CopyPage(source.Folder.Id, clip.Id, targetId, index) != null;
+        }
+        if (changed && clip.IsCut) _navigationClipboard = null;
+    }
+
+    private void ExportFolder(WorkspaceFolder folder)
+    {
+        var dialog = new SaveFileDialog { Title = "导出墨笺文件夹", Filter = "墨笺文件夹 (*.mjn)|*.mjn", FileName = $"{folder.Title}.mjn", AddExtension = true, DefaultExt = ".mjn" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
             ViewModel.SaveAll();
             var currentPageId = ViewModel.FocusedDocument?.PageId;
-            if (currentPageId != null && PagesInSectionTree(section).All(page => page.Id != currentPageId)) currentPageId = null;
+            if (currentPageId != null && folder.AllPages().All(page => page.Id != currentPageId)) currentPageId = null;
             var layers = currentPageId == null ? null : CaptureCurrentLayers();
-            NotebookPackageService.ExportSection(dialog.FileName, notebook, section, ViewModel.Store, currentPageId, layers);
+            ExportFolderPackage(dialog.FileName, folder, currentPageId, layers);
             MessageBox.Show(this, "文件夹包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, $"文件夹导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void ExportFolderPackage(string path, WorkspaceFolder folder, string? currentPageId, IReadOnlyDictionary<string, byte[]>? layers = null)
+    {
+        if (folder.Section is { } section)
+            NotebookPackageService.ExportSection(path, folder.Root, section, ViewModel.Store, currentPageId, layers);
+        else NotebookPackageService.Export(path, folder.Root, ViewModel.Store, currentPageId, layers);
     }
 
     private Dictionary<string, byte[]> CaptureCurrentLayers() => new()
@@ -588,35 +583,6 @@ public partial class MainWindow : Window
         ["插入内容"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.Inserts)),
         ["墨迹与文字"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.InkAndText)),
     };
-
-    private static IEnumerable<(string Label, string? ParentId)> SectionParentTargets(NotebookWorkspace notebook, SectionNode source)
-    {
-        yield return (notebook.Title, null);
-        foreach (var candidate in notebook.FlattenAllSections().Where(candidate => candidate.Id != notebook.Id && candidate.Id != source.Id && !SectionContains(source, candidate.Id)))
-            yield return (SectionPath(notebook, candidate), candidate.Id);
-    }
-
-    private static string SectionPath(NotebookWorkspace notebook, SectionNode section) =>
-        section.Id == notebook.Id ? notebook.Title : string.Join(" / ", notebook.Breadcrumb(section.Id).Select(node => node.Title));
-
-    private static bool SectionContains(SectionNode section, string id) => section.Id == id || section.Children.Any(child => SectionContains(child, id));
-
-    private static IEnumerable<SectionNode> FlattenSections(IEnumerable<SectionNode> roots)
-    {
-        foreach (var section in roots)
-        {
-            yield return section;
-            foreach (var child in FlattenSections(section.Children)) yield return child;
-        }
-    }
-
-    private static IEnumerable<NotePage> PagesInSectionTree(SectionNode section)
-    {
-        foreach (var page in section.Pages) yield return page;
-        foreach (var child in section.Children)
-            foreach (var page in PagesInSectionTree(child))
-                yield return page;
-    }
 
     private static void OpenContextMenu(FrameworkElement anchor, ContextMenu menu)
     {
@@ -822,10 +788,10 @@ public partial class MainWindow : Window
         try
         {
             Mouse.OverrideCursor = Cursors.Wait;
-            var notebook = ViewModel.ActiveWorkspace.Id;
-            var section = ViewModel.ActiveWorkspace.FocusedSectionId;
+            var root = ViewModel.WorkspaceRoot;
+            var folder = ViewModel.SelectedFolderId;
             using var prepared = await PdfImportService.PrepareAsync(dialog.PdfPath);
-            if (notebook != ViewModel.ActiveWorkspace.Id || section != ViewModel.ActiveWorkspace.FocusedSectionId)
+            if (root != ViewModel.WorkspaceRoot || folder != ViewModel.SelectedFolderId)
                 throw new IOException("导入目标已切换，请重新选择 PDF。");
             var pages = prepared.Pages;
             var baseTitle = Path.GetFileNameWithoutExtension(dialog.PdfPath);
@@ -1609,21 +1575,7 @@ public partial class MainWindow : Window
 
     private void ExportNotebookPackage()
     {
-        var dialog = new SaveFileDialog { Title = "导出墨笺文件夹", Filter = "墨笺文件夹 (*.mjn)|*.mjn", FileName = $"{ViewModel.ActiveNotebookTitle}.mjn", AddExtension = true, DefaultExt = ".mjn" };
-        if (dialog.ShowDialog(this) != true) return;
-        try
-        {
-            ViewModel.SaveAll();
-            var layers = ViewModel.FocusedDocument == null ? null : new Dictionary<string, byte[]>
-            {
-                ["页面背景"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.Background)),
-                ["插入内容"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.Inserts)),
-                ["墨迹与文字"] = BitmapToPng(FocusedCanvas.RenderLayerBitmap(CanvasRenderLayer.InkAndText)),
-            };
-            NotebookPackageService.Export(dialog.FileName, ViewModel.ActiveWorkspace, ViewModel.Store, ViewModel.FocusedDocument?.PageId, layers);
-            MessageBox.Show(this, "文件夹包已导出。", "墨笺", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception ex) { MessageBox.Show(this, $"文件夹包导出失败：{ex.Message}", "墨笺", MessageBoxButton.OK, MessageBoxImage.Error); }
+        if (ViewModel.SelectedFolder is { } folder) ExportFolder(folder);
     }
 
     private static byte[] BitmapToPng(BitmapSource bitmap)
@@ -1776,5 +1728,5 @@ public partial class MainWindow : Window
         }
     }
 
-    private sealed record PageNavigationClipboard(string NotebookId, string SectionId, string PageId, bool IsCut);
+    private sealed record NavigationClipboard(string Root, string Id, bool IsFolder, bool IsCut);
 }
