@@ -33,7 +33,6 @@ public sealed partial class MainViewModel : ObservableObject
     private RibbonTab _activeRibbonTab = RibbonTab.Draw;
     private bool _isFullPageMode;
     private bool _isFullPageSectionPaneOpen;
-    private bool _isFullPagePagePaneOpen;
     private bool _isSplitView;
     private bool _isFloatingToolbarVisible = true;
     private bool _isToolFlyoutOpen;
@@ -51,7 +50,6 @@ public sealed partial class MainViewModel : ObservableObject
     private string _saveStateText = "已保存";
 
     public ObservableCollection<INotebookTreeRow> NotebookTreeRows { get; } = new();
-    public ObservableCollection<PagePaneRow> PagePaneRows { get; } = new();
     public ObservableCollection<ToolPreset> Tools { get; } = new();
     public ObservableCollection<ToolPreset> LassoTools { get; } = new();
     public ObservableCollection<ToolPreset> EraserTools { get; } = new();
@@ -181,7 +179,6 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsLeftCanvasFocused => FocusedSlot == CanvasSlot.Left;
     public bool IsRightCanvasFocused => FocusedSlot == CanvasSlot.Right;
 
-    public string ActiveNotebookTitle => ActiveWorkspace.Title;
     public string ActiveSectionTitle => SelectedFolder?.Title ?? "未选择文件夹";
     public string ActivePageTitle
     {
@@ -307,34 +304,6 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public bool IsPagePaneVisible
-    {
-        get => _settings.PagePaneVisible;
-        set
-        {
-            if (_settings.PagePaneVisible == value) return;
-            _settings.PagePaneVisible = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(IsPagePaneOpen));
-            SaveSettings();
-        }
-    }
-
-    public bool IsPagePaneOpen
-    {
-        get => IsFullPageMode ? _isFullPagePagePaneOpen : IsPagePaneVisible;
-        set
-        {
-            if (!IsFullPageMode)
-            {
-                IsPagePaneVisible = value;
-                return;
-            }
-
-            SetField(ref _isFullPagePagePaneOpen, value);
-        }
-    }
-
     public bool ZoomLocked
     {
         get => _settings.ZoomLocked;
@@ -425,24 +394,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public PagePaneMode PagePaneMode
-    {
-        get => _settings.PagePaneMode;
-        set
-        {
-            if (_settings.PagePaneMode == value) return;
-            _settings.PagePaneMode = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(PagePaneModeButtonText));
-            SaveSettings();
-            RefreshNavigation();
-        }
-    }
-
     public string PredictionButtonText => PredictionEnabled ? "开启" : "关闭";
     public string UndoDoubleTapRedoButtonText => UndoDoubleTapRedoEnabled ? "开启" : "关闭";
     public string TwoFingerPanDirectionButtonText => TwoFingerPanFollowsCamera ? "操作镜头" : "操作页面";
-    public string PagePaneModeButtonText => PagePaneMode == PagePaneMode.CurrentSection ? "本层" : "递归";
     public string ImageDisplayModeButtonText => ImageDisplayMode switch
     {
         ImageImportDisplayMode.Invert => "自动反色",
@@ -464,12 +418,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ICommand ToggleUndoDoubleTapRedoCommand => new RelayCommand(() => UndoDoubleTapRedoEnabled = !UndoDoubleTapRedoEnabled);
     public ICommand ToggleTwoFingerPanDirectionCommand => new RelayCommand(() => TwoFingerPanFollowsCamera = !TwoFingerPanFollowsCamera);
-
-    public ICommand TogglePagePaneModeCommand => new RelayCommand(() =>
-    {
-        PagePaneMode = PagePaneMode == PagePaneMode.CurrentSection ? PagePaneMode.Recursive : PagePaneMode.CurrentSection;
-        OnPropertyChanged(nameof(PagePaneModeButtonText));
-    });
 
     public ICommand CycleImageDisplayModeCommand => new RelayCommand(() =>
     {
@@ -512,11 +460,9 @@ public sealed partial class MainViewModel : ObservableObject
             if (value)
             {
                 _isFullPageSectionPaneOpen = false;
-                _isFullPagePagePaneOpen = false;
             }
             OnPropertyChanged(nameof(IsNormalChromeVisible));
             OnPropertyChanged(nameof(IsSectionPaneOpen));
-            OnPropertyChanged(nameof(IsPagePaneOpen));
         }
     }
 
@@ -669,20 +615,13 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<Action, Action>? RequestRecordDocumentEdit;
 
     public ICommand ToggleSectionPaneCommand { get; }
-    public ICommand TogglePagePaneCommand { get; }
     public ICommand ToggleFullPageCommand { get; }
     public ICommand ToggleFloatingToolbarCommand { get; }
     public ICommand ToggleSplitViewCommand { get; }
-    public ICommand SelectNotebookCommand { get; }
-    public ICommand ToggleNotebookExpandCommand { get; }
-    public ICommand AddNotebookCommand { get; }
-    public ICommand SelectSectionCommand { get; }
-    public ICommand FocusNotebookRootCommand { get; }
-    public ICommand AddSectionCommand { get; }
-    public ICommand ToggleSectionExpandCommand { get; }
+    public ICommand SelectFolderCommand { get; }
+    public ICommand ToggleFolderExpandCommand { get; }
     public ICommand SelectPageCommand { get; }
     public ICommand AddPageCommand { get; }
-    public ICommand SetPagePaneModeCommand { get; }
     public ICommand SelectRibbonTabCommand { get; }
     public ICommand SelectToolCommand { get; }
     public ICommand AddToolCommand { get; }
@@ -726,7 +665,7 @@ public sealed partial class MainViewModel : ObservableObject
             throw new FirstReceiveRequiredException(_store.RootDirectory);
         }
         _settings = _store.LoadSettings();
-        _settings.Navigation?.Restore(_library, _settings.PagePaneMode);
+        _settings.Navigation?.Restore(_library);
         _selectedFolderId = _settings.SelectedFolderId;
         if (_preferences.PageTheme is not { } theme || !Enum.IsDefined(theme))
             _preferences.PageTheme = _library.ActiveNotebook.SelectedPage()?.Appearance.Theme ?? PageTheme.Dark;
@@ -742,20 +681,13 @@ public sealed partial class MainViewModel : ObservableObject
         _preferencesStore.Save(_preferences);
 
         ToggleSectionPaneCommand = new RelayCommand(() => IsSectionPaneOpen = !IsSectionPaneOpen);
-        TogglePagePaneCommand = new RelayCommand(() => IsPagePaneOpen = !IsPagePaneOpen);
         ToggleFullPageCommand = new RelayCommand(() => IsFullPageMode = !IsFullPageMode);
         ToggleFloatingToolbarCommand = new RelayCommand(() => IsFloatingToolbarVisible = !IsFloatingToolbarVisible);
         ToggleSplitViewCommand = new RelayCommand(ToggleSplitView);
-        SelectNotebookCommand = new RelayCommand<string>(SelectNotebook);
-        ToggleNotebookExpandCommand = new RelayCommand<string>(ToggleNotebookExpanded);
-        AddNotebookCommand = new RelayCommand(() => AddNotebook("新文件夹"));
-        SelectSectionCommand = new RelayCommand<string>(SelectSection);
-        FocusNotebookRootCommand = new RelayCommand(FocusNotebookRoot);
-        AddSectionCommand = new RelayCommand(() => AddSection("新文件夹"));
-        ToggleSectionExpandCommand = new RelayCommand<string>(ToggleSectionExpanded);
-        SelectPageCommand = new RelayCommand<PagePaneRow>(SelectPage);
+        SelectFolderCommand = new RelayCommand<string>(id => SelectFolder(id));
+        ToggleFolderExpandCommand = new RelayCommand<string>(ToggleFolderExpanded);
+        SelectPageCommand = new RelayCommand<PageTreeRow>(SelectPage);
         AddPageCommand = new RelayCommand(() => AddPage("无标题页", LastPageAppearance), () => CanAddPage);
-        SetPagePaneModeCommand = new RelayCommand<PagePaneMode>(mode => PagePaneMode = mode);
         SelectRibbonTabCommand = new RelayCommand<RibbonTab>(SelectRibbonTab);
         SelectToolCommand = new RelayCommand<string>(SelectTool);
         AddToolCommand = new RelayCommand<DrawingToolKind>(AddTool);
@@ -790,11 +722,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool RenameNotebook(string notebookId, string title) => RenameFolder(notebookId, title);
     public bool DeleteNotebook(string notebookId) => DeleteFolder(notebookId);
-
-    public void AddSection(string title)
-    {
-        if (SelectedFolderId is { } id) AddFolder(title, id);
-    }
 
     public NotePage? AddPage(string title, PageAppearance appearance)
     {
@@ -1028,7 +955,6 @@ public sealed partial class MainViewModel : ObservableObject
         SaveStateText = "已保存";
         document.HasPendingContentChanges = false;
         LocalSaveCompleted?.Invoke();
-        RefreshPagePaneRows();
     }
 
     public void QueueSaveDocument(PageDocument? document)
@@ -1136,7 +1062,7 @@ public sealed partial class MainViewModel : ObservableObject
         _store = nextStore;
         _library = nextLibrary;
         _settings = nextSettings;
-        _settings.Navigation?.Restore(_library, _settings.PagePaneMode);
+        _settings.Navigation?.Restore(_library);
         _selectedFolderId = _settings.SelectedFolderId;
         _settings.ShortcutBindings ??= ShortcutActionCatalog.DefaultBindings();
         _toolShelf = ToolShelf.FromJson(_settings.ToolShelfJson) ?? new ToolShelf();
@@ -1192,7 +1118,7 @@ public sealed partial class MainViewModel : ObservableObject
         NotebookLibrary fresh;
         try { fresh = _store.LoadLibrary(); }
         catch { LockIfStructureRecoveryRequired(); throw; }
-        localNavigation.Restore(fresh, PagePaneMode);
+        localNavigation.Restore(fresh);
         _library = fresh;
         if (fresh.Notebooks.Any(item => item.Id == notebookId)) fresh.ActiveNotebookId = notebookId;
         PrimaryDocument = fresh.FindPageLocation(primaryId) is { } primary
@@ -1299,15 +1225,9 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveRibbonTab = tab;
     }
 
-    private void SelectNotebook(string? id) => SelectFolder(id);
-    private void SelectSection(string? id) => SelectFolder(id);
-    private void FocusNotebookRoot() => SelectFolder(ActiveWorkspace.Id);
-    private void ToggleSectionExpanded(string? id) => ToggleFolderExpanded(id);
-    private void ToggleNotebookExpanded(string? id) => ToggleFolderExpanded(id);
-
-    private void SelectPage(PagePaneRow? row)
+    private void SelectPage(PageTreeRow? row)
     {
-        if (row?.Page != null && !row.IsHeader) NavigateToPage(row.NotebookId, row.Page.Id);
+        if (row != null) NavigateToPage(row.NotebookId, row.Page.Id);
     }
 
     private void SelectTool(string? id)
@@ -1374,13 +1294,14 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool CyclePage(int direction)
     {
-        var pages = ActiveWorkspace.GetPagePaneRows(PagePaneMode)
-            .Where(row => !row.IsHeader && row.Page != null)
-            .ToList();
-        if (pages.Count == 0) return false;
-        var current = pages.FindIndex(row => row.Page!.Id == ActiveWorkspace.SelectedPageId);
-        var next = (Math.Max(0, current) + Math.Sign(direction) + pages.Count) % pages.Count;
-        return NavigateToPage(ActiveWorkspace.Id, pages[next].Page!.Id);
+        var notebook = ActiveWorkspace;
+        var currentPageId = FocusedDocument?.PageId;
+        notebook.FindPage(currentPageId, out var owner);
+        if (owner == null || owner.Pages.Count == 0) return false;
+        var pages = owner.Pages;
+        var current = pages.FindIndex(page => page.Id == currentPageId);
+        var next = (current + Math.Sign(direction) + pages.Count) % pages.Count;
+        return NavigateToPage(notebook.Id, pages[next].Id);
     }
 
     public string? FindShortcutAction(ShortcutGesture gesture)
@@ -1599,11 +1520,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!_library.SelectNotebook(notebookId)) return;
         var notebook = _library.ActiveNotebook;
-        var page = notebook.FindPage(pageId, out var owner);
-        if (page == null || owner == null) return;
-        notebook.FocusedSectionId = owner.Id;
-        notebook.SelectedPageSectionId = owner.Id;
-        notebook.SelectedPageId = page.Id;
+        if (notebook.FindPage(pageId, out var owner) != null && owner != null)
+            notebook.SelectPage(owner.Id, pageId);
     }
 
     private void RefreshPageAppearance()
@@ -1624,14 +1542,11 @@ public sealed partial class MainViewModel : ObservableObject
     public void RefreshNavigation()
     {
         RefreshSectionRows();
-        RefreshPagePaneRows();
         RefreshPageAppearance();
         OnPropertyChanged(nameof(ActiveWorkspace));
-        OnPropertyChanged(nameof(ActiveNotebookTitle));
         OnPropertyChanged(nameof(CanAddPage));
         OnPropertyChanged(nameof(SelectedFolderId));
         CommandManager.InvalidateRequerySuggested();
-        OnPropertyChanged(nameof(PagePaneMode));
     }
 
     private void RefreshSectionRows()
@@ -1648,37 +1563,27 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 NotebookTreeRows.Add(new SectionRow(section, depth, selectedFolder == section.Id));
                 if (!section.Expanded) return;
-                var pages = section.Pages.Select(page => new PagePaneRow
+                var pages = section.Pages.Select(page => new PageTreeRow
                 {
                     NotebookId = notebook.Id, SectionId = section.Id, Page = page, Title = page.Title,
                     Depth = depth + 2, IsSelected = isActive && notebook.SelectedPageId == page.Id && notebook.SelectedPageSectionId == section.Id,
-                }).ToList();
-                MarkPageConflicts(pages);
+                });
                 foreach (var page in pages) NotebookTreeRows.Add(page);
                 foreach (var child in section.Children) Visit(child, depth + 1);
             }
             foreach (var section in notebook.Sections)
             {
                 if (section.Id != notebook.Id) { Visit(section, 0); continue; }
-                var directPages = section.Pages.Select(page => new PagePaneRow
+                var directPages = section.Pages.Select(page => new PageTreeRow
                 {
                     NotebookId = notebook.Id, SectionId = notebook.Id, Page = page, Title = page.Title,
                     Depth = 1, IsSelected = isActive && notebook.SelectedPageId == page.Id,
-                }).ToList();
-                MarkPageConflicts(directPages);
+                });
                 foreach (var page in directPages) NotebookTreeRows.Add(page);
             }
         }
         RebuildSyncConflictRows();
-    }
-
-    private void RefreshPagePaneRows()
-    {
-        PagePaneRows.Clear();
-        var rows = SelectedFolder is { } target
-            ? target.Root.GetPagePaneRows(PagePaneMode, target.Section?.Id, FocusedDocument?.PageId) : [];
-        MarkPageConflicts(rows);
-        foreach (var row in rows) PagePaneRows.Add(row);
+        if (SyncConflictRows.Count > 0) UpdatePageConflictMarkers();
     }
 
     private void RefreshTools()
@@ -1847,15 +1752,11 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(Library));
         OnPropertyChanged(nameof(WorkspaceRoot));
         OnPropertyChanged(nameof(ActiveWorkspace));
-        OnPropertyChanged(nameof(ActiveNotebookTitle));
         OnPropertyChanged(nameof(ActiveSectionTitle));
         OnPropertyChanged(nameof(ActivePageTitle));
         OnPropertyChanged(nameof(BreadcrumbText));
-        OnPropertyChanged(nameof(PagePaneMode));
         OnPropertyChanged(nameof(IsSectionPaneVisible));
-        OnPropertyChanged(nameof(IsPagePaneVisible));
         OnPropertyChanged(nameof(IsSectionPaneOpen));
-        OnPropertyChanged(nameof(IsPagePaneOpen));
         OnPropertyChanged(nameof(ZoomLocked));
         OnPropertyChanged(nameof(PredictionEnabled));
         OnPropertyChanged(nameof(UndoDoubleTapRedoEnabled));

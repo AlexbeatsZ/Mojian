@@ -9,7 +9,7 @@ namespace Notein_win.Tests;
 public class MainViewModelTests
 {
     [Fact]
-    public void FullPageMode_UsesTransientPaneStateAndPreservesNormalPanePreferences()
+    public void FullPageMode_UsesTransientTreeAndPreservesNormalTreePreference()
     {
         using var temp = new TemporaryDirectory();
         var workspace = Path.Combine(temp.Path, "workspace");
@@ -17,23 +17,20 @@ public class MainViewModelTests
         var viewModel = new MainViewModel(workspace, preferences)
         {
             IsSectionPaneVisible = true,
-            IsPagePaneVisible = true,
         };
 
+        var document = viewModel.FocusedDocument;
         viewModel.IsFullPageMode = true;
 
         Assert.False(viewModel.IsSectionPaneOpen);
-        Assert.False(viewModel.IsPagePaneOpen);
         viewModel.ToggleSectionPaneCommand.Execute(null);
         Assert.True(viewModel.IsSectionPaneOpen);
-        Assert.False(viewModel.IsPagePaneOpen);
 
         viewModel.IsFullPageMode = false;
 
+        Assert.Same(document, viewModel.FocusedDocument);
         Assert.True(viewModel.IsSectionPaneVisible);
-        Assert.True(viewModel.IsPagePaneVisible);
         Assert.True(viewModel.IsSectionPaneOpen);
-        Assert.True(viewModel.IsPagePaneOpen);
     }
 
     [Fact]
@@ -63,14 +60,14 @@ public class MainViewModelTests
         Assert.Equal("#7719AA", notebookRow.AccentHex);
         Assert.NotEmpty(viewModel.NotebookTreeRows.OfType<SectionRow>());
 
-        viewModel.ToggleNotebookExpandCommand.Execute(notebookRow.Id);
+        viewModel.ToggleFolderExpandCommand.Execute(notebookRow.Id);
         Assert.Empty(viewModel.NotebookTreeRows.OfType<SectionRow>());
         var document = viewModel.FocusedDocument;
-        viewModel.SelectNotebookCommand.Execute(notebookRow.Id);
+        viewModel.SelectFolderCommand.Execute(notebookRow.Id);
 
         Assert.Equal(notebookRow.Id, viewModel.SelectedFolderId);
         Assert.Same(document, viewModel.FocusedDocument);
-        Assert.Empty(viewModel.PagePaneRows);
+        Assert.Empty(viewModel.NotebookTreeRows.OfType<PageTreeRow>());
     }
 
     [Fact]
@@ -88,14 +85,14 @@ public class MainViewModelTests
         var lastId = viewModel.SelectedFolderId;
         viewModel.AddPage("Last page", viewModel.LastPageAppearance);
 
-        viewModel.SelectNotebookCommand.Execute(middleId);
+        viewModel.SelectFolderCommand.Execute(middleId);
 
         var rows = viewModel.NotebookTreeRows.ToList();
         var middleIndex = rows.FindIndex(row => row is NotebookPaneRow notebook && notebook.Id == middleId);
         Assert.True(middleIndex >= 0);
-        Assert.Equal(middleId, Assert.IsType<PagePaneRow>(rows[middleIndex + 1]).SectionId);
+        Assert.Equal(middleId, Assert.IsType<PageTreeRow>(rows[middleIndex + 1]).SectionId);
         Assert.Equal(lastId, Assert.IsType<NotebookPaneRow>(rows[middleIndex + 2]).Id);
-        Assert.IsType<PagePaneRow>(rows[middleIndex + 3]);
+        Assert.IsType<PageTreeRow>(rows[middleIndex + 3]);
         Assert.Single(rows.OfType<NotebookPaneRow>(), row => row.IsActive);
         Assert.All(rows.OfType<SectionRow>(), row => Assert.False(row.IsSelected));
     }
@@ -111,28 +108,28 @@ public class MainViewModelTests
         viewModel.AddChildSection(section.Id, "Nested");
         var childId = viewModel.SelectedFolderId!;
         viewModel.AddChildSection(childId, "Grandchild");
-        viewModel.SelectSectionCommand.Execute(section.Id);
+        viewModel.SelectFolderCommand.Execute(section.Id);
         viewModel.AddNotebook("Focused");
         viewModel.AddPage("Focused page", viewModel.LastPageAppearance);
         var activeId = viewModel.ActiveWorkspace.Id;
         var document = viewModel.FocusedDocument;
-        var pageRows = viewModel.PagePaneRows.ToArray();
+        var pageRows = viewModel.NotebookTreeRows.OfType<PageTreeRow>().Select(row => (row.NotebookId, row.SectionId, row.Page.Id)).ToArray();
 
-        viewModel.ToggleNotebookExpandCommand.Execute(inactive.Id);
+        viewModel.ToggleFolderExpandCommand.Execute(inactive.Id);
         Assert.DoesNotContain(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == section.Id);
-        viewModel.ToggleNotebookExpandCommand.Execute(inactive.Id);
+        viewModel.ToggleFolderExpandCommand.Execute(inactive.Id);
         Assert.Contains(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == section.Id);
-        viewModel.ToggleSectionExpandCommand.Execute(section.Id);
+        viewModel.ToggleFolderExpandCommand.Execute(section.Id);
         Assert.DoesNotContain(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == childId);
-        viewModel.ToggleSectionExpandCommand.Execute(section.Id);
+        viewModel.ToggleFolderExpandCommand.Execute(section.Id);
         Assert.Contains(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == childId);
 
         Assert.Equal(activeId, viewModel.ActiveWorkspace.Id);
         Assert.Same(document, viewModel.FocusedDocument);
-        Assert.Equal(pageRows, viewModel.PagePaneRows.ToArray());
+        Assert.Equal(pageRows, viewModel.NotebookTreeRows.OfType<PageTreeRow>().Select(row => (row.NotebookId, row.SectionId, row.Page.Id)).ToArray());
         Assert.True(Assert.Single(viewModel.NotebookTreeRows.OfType<NotebookPaneRow>(), row => row.Id == activeId).IsFocused);
-        Assert.Empty(viewModel.NotebookTreeRows.OfType<SectionRow>().Where(row => row.IsSelected));
-        Assert.Equal(document!.PageId, Assert.Single(viewModel.NotebookTreeRows.OfType<PagePaneRow>(), row => row.IsSelected).Page!.Id);
+        Assert.DoesNotContain(viewModel.NotebookTreeRows.OfType<SectionRow>(), row => row.IsSelected);
+        Assert.Equal(document!.PageId, Assert.Single(viewModel.NotebookTreeRows.OfType<PageTreeRow>(), row => row.IsSelected).Page!.Id);
     }
 
     [Fact]
@@ -148,7 +145,7 @@ public class MainViewModelTests
         var document = viewModel.FocusedDocument!;
         var editorRoot = viewModel.ActiveWorkspace.Id;
 
-        viewModel.SelectSectionCommand.Execute(section.Id);
+        viewModel.SelectFolderCommand.Execute(section.Id);
 
         Assert.Equal(section.Id, viewModel.SelectedFolderId);
         Assert.Equal(editorRoot, viewModel.ActiveWorkspace.Id);
@@ -509,9 +506,9 @@ public class MainViewModelTests
         var book = vm.ActiveWorkspace;
         var pageId = book.SelectedPageId;
         var oldSectionId = book.SelectedPageSectionId;
-        vm.AddSection("Destination");
+        vm.AddFolder("Destination", book.Id);
         var destinationId = vm.SelectedFolderId!;
-        vm.AddSection("Empty");
+        vm.AddFolder("Empty", book.Id);
         var emptyId = vm.SelectedFolderId!;
         Assert.True(vm.MovePage(oldSectionId, pageId, destinationId));
 

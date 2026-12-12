@@ -43,6 +43,14 @@
     "appBar": 34,
     "toolbar": 50
   },
+  "typography": {
+    "caption": 11,
+    "compact": 12,
+    "body": 14,
+    "section": 16,
+    "dialogTitle": 20,
+    "pageTitle": 22
+  },
   "shape": {
     "small": 8,
     "medium": 12,

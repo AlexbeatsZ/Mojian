@@ -34,7 +34,7 @@ public partial class MainWindow
 
     private void InitializeSyncConflictReview()
     {
-        ConfirmSyncChoice = message => MessageBox.Show(this, message, "Mojian", MessageBoxButton.OKCancel, MessageBoxImage.None, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        ConfirmSyncChoice = message => ConfirmAction("解决同步冲突", message, "确定");
         ViewModel.SyncConflictsChanged += RefreshConflictPreviews;
         ViewModel.PropertyChanged += (_, args) =>
         {
@@ -161,24 +161,37 @@ public partial class MainWindow
 
     internal Window BuildSyncConflictDialog(SyncConflictRow row)
     {
-        var secondary = (Brush)FindResource("TextSecondary");
-        var primary = (Brush)FindResource("TextPrimary");
         var panel = new StackPanel();
-        var title = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = primary, Margin = new Thickness(0, 0, 0, 6) };
-        title.Inlines.Add(new System.Windows.Documents.Run(row.Letter + "  ") { Foreground = row.MarkBrush });
+        var title = new TextBlock { FontSize = UiTypography.DialogTitle, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        var mark = new System.Windows.Documents.Run(row.Letter + "  ");
+        mark.SetResourceReference(System.Windows.Documents.Run.ForegroundProperty, row.Mark switch
+        {
+            ConflictMark.Add => "ConflictAddText",
+            ConflictMark.Delete => "ConflictDeleteText",
+            _ => "ConflictModifyText",
+        });
+        title.Inlines.Add(mark);
         title.Inlines.Add(new System.Windows.Documents.Run(row.Label));
         panel.Children.Add(title);
-        if (row.Summary.Length > 0) panel.Children.Add(new TextBlock { Text = row.Summary, Foreground = secondary, FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
+        if (row.Summary.Length > 0)
+        {
+            var summary = new TextBlock { Text = row.Summary, FontSize = UiTypography.Body, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            summary.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            panel.Children.Add(summary);
+        }
         var dialog = new Window
         {
             Title = "同步冲突", Width = 460, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
-            Background = (Brush)FindResource("WindowBackground"),
         };
+        dialog.Resources.MergedDictionaries.Add(_chromeColors);
+        dialog.SetResourceReference(BackgroundProperty, "ToolbarBackground");
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         void Add(string text, NativeSyncChoice choice)
         {
-            var button = new Button { Content = text, Style = (Style)FindResource("ConflictReviewButtonStyle"), Tag = choice };
+            var button = new Button { Content = text, Margin = new Thickness(4, 0, 0, 0), Tag = choice };
+            button.SetResourceReference(StyleProperty, "MaterialSupportingAction");
             button.Click += (_, _) => { dialog.Close(); ViewModel.RequestSyncConflictResolution(row, choice); };
             buttons.Children.Add(button);
         }
@@ -186,7 +199,7 @@ public partial class MainWindow
         Add("采用服务器", NativeSyncChoice.Remote);
         if (row.CanKeepBoth) Add("两边都要", NativeSyncChoice.Both);
         panel.Children.Add(buttons);
-        dialog.Content = new Border { Padding = new Thickness(20, 16, 20, 14), Background = dialog.Background, Child = panel };
+        dialog.Content = new Border { Padding = new Thickness(20, 16, 20, 14), Child = panel };
         return dialog;
     }
 }

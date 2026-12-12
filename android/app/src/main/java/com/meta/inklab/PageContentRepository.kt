@@ -381,14 +381,6 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
 
     fun notebookDirectory(notebookId: String): File = folder.index.folders[notebookId]?.let { File(root, it) } ?: File(root, ".mojian/missing/$notebookId")
 
-    /** Folder deletions happen when the library is saved; this removes content of pages that never joined it. */
-    @Synchronized
-    fun deleteNotebookData(notebookId: String) {
-        localMutations.begin().use {
-            check(!isShared || !libraryChanged()) { "笔记库已更新，删除清理待重新加载后重试" }
-        }
-    }
-
     @Synchronized
     fun deletePageData(notebookId: String, pageId: String) {
         localMutations.begin().use {

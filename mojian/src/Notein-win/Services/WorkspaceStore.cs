@@ -1503,7 +1503,7 @@ public sealed class WorkspaceStore
                 notebook.FocusedSectionId = notebook.FlattenAllSections().FirstOrDefault()?.Id;
             if (notebook.FocusedSectionId != null && notebook.FindSection(notebook.FocusedSectionId) == null)
                 notebook.FocusedSectionId = notebook.FlattenAllSections().FirstOrDefault()?.Id;
-            if (notebook.SelectedPage() == null) notebook.SelectFirstPage(PagePaneMode.CurrentSection);
+            if (notebook.SelectedPage() == null) notebook.SelectFirstPage();
         }
     }
 

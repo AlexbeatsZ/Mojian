@@ -28,7 +28,7 @@ public sealed class ArchitectureRepairTests
         var model = temp.Model();
         var before = FolderLibraryFixture.State(model.Store.RootDirectory);
         model.ActiveWorkspace.FindSection("section.dot")!.Expanded = false;
-        model.ToggleNotebookExpandCommand.Execute("book.dot");
+        model.ToggleFolderExpandCommand.Execute("book.dot");
         model.FocusedDocument!.TextItems.Add(new TextItem { Text = "local edit" });
         model.QueueSaveDocument(model.FocusedDocument);
         model.SaveAll();

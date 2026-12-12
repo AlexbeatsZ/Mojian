@@ -10,8 +10,6 @@ namespace Notein_win.ViewModels;
 public sealed partial class MainViewModel
 {
     private IReadOnlyList<NativeSyncConflictItem> _syncConflictItems = [];
-    /// <summary>Titles seen while a conflicted page was still listed, so it keeps its name after the library drops it.</summary>
-    private readonly Dictionary<string, string> _conflictPageTitles = new(StringComparer.Ordinal);
     private SyncConflictRow? _activeSyncConflict;
     private bool _isResolvingSyncConflict;
     private RelayCommand<SyncConflictRow>? _openSyncConflictCommand;
@@ -59,7 +57,7 @@ public sealed partial class MainViewModel
         _syncConflictItems = items;
         if (!changed) return;
         RebuildSyncConflictRows();
-        RefreshPagePaneRows();
+        UpdatePageConflictMarkers();
         UpdateActiveSyncConflict();
         OnPropertyChanged(nameof(SyncConflictCount));
         OnPropertyChanged(nameof(HasSyncConflicts));
@@ -86,14 +84,6 @@ public sealed partial class MainViewModel
             .OrderBy(row => row.Label, StringComparer.Ordinal).ThenBy(row => row.Path, StringComparer.Ordinal);
     }
 
-    private string? ConflictPageTitle(string notebookId, string pageId)
-    {
-        var key = notebookId + "/" + pageId;
-        var title = _library.Notebooks.FirstOrDefault(item => item.Id == notebookId)?.FindPage(pageId, out _)?.Title;
-        if (title != null) _conflictPageTitles[key] = title;
-        return title ?? _conflictPageTitles.GetValueOrDefault(key);
-    }
-
     private void RebuildSyncConflictRows()
     {
         if (SyncConflictRows.Count == 0 && _syncConflictItems.Count == 0) return;
@@ -101,15 +91,14 @@ public sealed partial class MainViewModel
         foreach (var row in ConflictRows()) SyncConflictRows.Add(row);
     }
 
-    private void MarkPageConflicts(IEnumerable<PagePaneRow> rows)
+    private void UpdatePageConflictMarkers()
     {
-        if (_syncConflictItems.Count == 0) return;
-        var related = ConflictRows().ToList();
-        foreach (var row in rows.Where(row => !row.IsHeader && row.Page != null))
+        var conflictsByPage = SyncConflictRows.ToLookup(row => (row.NotebookId, row.PageId));
+        foreach (var row in NotebookTreeRows.OfType<PageTreeRow>())
         {
-            var notebookId = row.NotebookId.Length > 0 ? row.NotebookId : ActiveWorkspace.Id;
-            var matches = related.Where(conflict => conflict.NotebookId == notebookId && conflict.PageId == row.Page!.Id).ToList();
-            row.Conflict = matches.FirstOrDefault(conflict => conflict.IsPage)?.Mark ?? (matches.Count > 0 ? ConflictMark.Modify : null);
+            var matches = conflictsByPage[(row.NotebookId, row.Page.Id)];
+            row.Conflict = matches.FirstOrDefault(conflict => conflict.IsPage)?.Mark
+                ?? (matches.Any() ? ConflictMark.Modify : null);
         }
     }
 
@@ -125,19 +114,8 @@ public sealed partial class MainViewModel
     private void OpenSyncConflict(SyncConflictRow? row)
     {
         if (row == null) return;
-        var notebook = _library.Notebooks.FirstOrDefault(item => item.Id == row.NotebookId);
-        SectionNode? owner = null;
-        if (row.IsPage && row.Item.LocalFile != null && notebook?.FindPage(row.PageId, out owner) != null && owner != null)
-        {
-            SaveFocusedDocument();
-            if (!_library.SelectNotebook(notebook.Id)) return;
-            notebook.FocusedSectionId = owner.Id;
-            if (!notebook.SelectPage(owner.Id, row.PageId!, PagePaneMode)) return;
-            LoadSelectedIntoFocusedSlot();
-            SaveLibrary();
-            RefreshNavigation();
-            NotifyAllWorkspaceProperties();
-        }
-        else SyncConflictDialogRequested?.Invoke(row);
+        if (row.IsPage && row.Item.LocalFile != null && row.PageId is { } pageId &&
+            NavigateToPage(row.NotebookId ?? string.Empty, pageId)) return;
+        SyncConflictDialogRequested?.Invoke(row);
     }
 }

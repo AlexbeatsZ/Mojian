@@ -47,8 +47,7 @@ changing these; Android display density must never change their position relativ
 
 ## Product intent
 
-墨笺 uses one recursively nestable directory hierarchy shared by Windows, Android and receive-only
-macOS. Folder and page names come from their on-disk names. See `folder-library.md` for structure,
+墨笺 uses one recursively nestable directory hierarchy shared by Windows, Android and macOS. Folder and page names come from their on-disk names. See `folder-library.md` for structure,
 manual ordering and identity. Native input, clipboard and system pickers retain their platform roles.
 
 ## Visual evidence and asset boundary
@@ -101,8 +100,9 @@ the OneNote logo, brand illustrations, application screenshots, or proprietary O
 
 macOS retains its separate AppKit folder and page panes. Clicking a folder selects the page-pane
 root. `本层` shows direct pages and `递归` shows direct pages followed by descendant groups. Clicking
-a page shown recursively retains the browsed folder. The read-only panes show browsing and export
-actions. See `macos-client.md` and `macos-readonly-sync.md`.
+a page shown recursively retains the browsed folder. Browsing, export and print are available
+in either workspace mode. A writable v3 workspace also offers folder and page management
+commands. See `macos-client.md` and `macos-sync.md`.
 
 ## Drawing-tool contract
 
@@ -233,16 +233,15 @@ paper-size menu names are visible. Accessibility descriptions and hover tooltips
   or inserted objects outside the new edge; those objects stay visible and movable over the
   `#0A0A0A` workspace until the user moves them back onto paper.
 
-The page pane's `+` opens a compact creation dialog with unbounded/A4 template cards, the shared
-baseline selector, and page-color swatches. It contains no explanatory paragraph. A successful
-creation remembers paper type and color; the baseline always starts from the independent default
-in options. Cancelling leaves the remembered template unchanged. See `settings-memory.md`.
+On Windows and Android, the new-page command in the file tree header or folder menu opens a
+compact template dialog for the selected or explicit destination folder. It offers unbounded/A4
+paper, the shared baseline selector and page colors. Only successful creation updates the last
+template. See `settings-memory.md` for the complete settings contract.
 
-The same dialog has a quiet two-item tab strip at its top: `页` keeps the normal-page template
-controls, while `PDF` exposes the system PDF picker. PDF import creates one real notebook page for
-every source PDF page, in source order and at that page's original aspect and physical point size.
-PDF pages show a small muted `PDF` suffix at the far right of their gray-pane row; the canvas itself
-does not add a PDF badge over the document.
+The creation dialog's `页` tab shows the template controls. The `PDF` tab opens the system file
+picker and imports one note per source PDF. Its source sheets keep their physical dimensions,
+order and original asset. See `insert-and-export.md` for the import and rendering contract.
+PDF-derived notes display their `PDF` marker on the file row.
 
 ## Split view
 

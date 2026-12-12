@@ -1,13 +1,18 @@
 package com.meta.inklab
 
+import androidx.core.graphics.ColorUtils
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** VS Code source-control letters: what taking the server's version does here (native-sync.md "Conflict review"). */
-internal enum class ConflictMark(val letter: String, val color: Int) {
-    MODIFY("M", 0xFFE2C08D.toInt()),
-    ADD("A", 0xFF73C991.toInt()),
-    DELETE("D", 0xFFF14C4C.toInt());
+internal enum class ConflictMark(val letter: String, val color: Int, private val darkText: Int, private val lightText: Int) {
+    MODIFY("M", 0xFFE2C08D.toInt(), 0xFF654207.toInt(), 0xFFF0CA88.toInt()),
+    ADD("A", 0xFF73C991.toInt(), 0xFF1A572E.toInt(), 0xFF8ED8A5.toInt()),
+    DELETE("D", 0xFFF14C4C.toInt(), 0xFF862423.toInt(), 0xFFFFB4AB.toInt());
+
+    fun colorForBackground(background: Int): Int =
+        if (ColorUtils.calculateContrast(darkText, background) >= ColorUtils.calculateContrast(lightText, background)) darkText
+        else lightText
 
     companion object {
         fun of(action: String) = when (action) { "add" -> ADD; "delete" -> DELETE; else -> MODIFY }

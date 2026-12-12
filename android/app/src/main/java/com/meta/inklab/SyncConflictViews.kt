@@ -8,13 +8,13 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.google.android.material.button.MaterialButton
 
 internal object ConflictColors {
     val REMOTE = ConflictMark.ADD.color
@@ -22,7 +22,6 @@ internal object ConflictColors {
     val CHANGED = ConflictMark.MODIFY.color
     const val BAR = 0xF0262626.toInt()
     const val TEXT = 0xFFE8E8E8.toInt()
-    const val BUTTON = 0xFF3A3A3A.toInt()
 }
 
 /**
@@ -78,43 +77,52 @@ internal class ConflictPreviewLayer(context: Context) : View(context) {
 }
 
 /** Top-of-canvas review bar: letter, counts, and the per-file choices. */
-internal class ConflictReviewBar(context: Context) : LinearLayout(context) {
+internal class ConflictReviewBar(context: Context, private var palette: ChromePalette) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val letter = TextView(context)
     private val summary = TextView(context)
-    private val keepLocal = button("保留本机")
-    private val takeRemote = button("采用服务器")
-    private val keepBoth = button("两边都要")
+    private val keepLocal = MaterialButton(context).apply { text = "保留本机" }
+    private val takeRemote = MaterialButton(context).apply { text = "采用服务器" }
+    private val keepBoth = MaterialButton(context).apply { text = "两边都要" }
+    private var current: ConflictEntry? = null
     var onChoice: ((NativeSyncChoice) -> Unit)? = null
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = VERTICAL
         isClickable = true // the bar sits on the canvas: touches on it must not draw
         setPadding(dp(10), dp(5), dp(6), dp(5))
         background = GradientDrawable().apply { setColor(ConflictColors.BAR); cornerRadius = dp(6).toFloat() }
         elevation = dp(3).toFloat()
         letter.apply {
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setUiTextSize(R.dimen.ui_text_caption)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         summary.apply {
             setTextColor(ConflictColors.TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 1
+            setUiTextSize(R.dimen.ui_text_body)
+            gravity = Gravity.CENTER_VERTICAL
         }
-        addView(letter, LayoutParams(dp(18), dp(24)).apply { marginEnd = dp(6) })
-        addView(summary, LayoutParams(LayoutParams.WRAP_CONTENT, dp(24)).apply { marginEnd = dp(10) })
-        listOf(keepLocal to NativeSyncChoice.LOCAL, takeRemote to NativeSyncChoice.REMOTE, keepBoth to NativeSyncChoice.BOTH).forEach { (view, choice) ->
-            view.setOnClickListener { onChoice?.invoke(choice) }
-            addView(view, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)).apply { marginStart = dp(4) })
-        }
-        summary.gravity = Gravity.CENTER_VERTICAL
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(letter, LayoutParams(dp(18), LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            addView(summary, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(DialogActionBar(context).apply {
+            listOf(keepLocal to NativeSyncChoice.LOCAL, takeRemote to NativeSyncChoice.REMOTE, keepBoth to NativeSyncChoice.BOTH)
+                .forEach { (view, choice) ->
+                    view.setOnClickListener { onChoice?.invoke(choice) }
+                    addAction(view)
+                }
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     fun bind(entry: ConflictEntry) {
+        if (current != entry) {
+            current = entry
+            styleActions(entry)
+        }
         letter.text = entry.mark.letter
         letter.setTextColor(entry.mark.color)
         summary.text = SyncConflictReview.summaryText(entry.item.summary).ifEmpty { entry.label }
@@ -123,27 +131,27 @@ internal class ConflictReviewBar(context: Context) : LinearLayout(context) {
     }
 
     fun setBusy(busy: Boolean) {
-        listOf(keepLocal, takeRemote, keepBoth).forEach { it.isEnabled = !busy; it.alpha = if (busy) 0.4f else 1f }
+        listOf(keepLocal, takeRemote, keepBoth).forEach { it.isEnabled = !busy }
     }
 
-    private fun button(label: String) = TextView(context).apply {
-        text = label
-        gravity = Gravity.CENTER
-        setTextColor(ConflictColors.TEXT)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setPadding(dp(10), 0, dp(10), 0)
-        background = GradientDrawable().apply { setColor(ConflictColors.BUTTON); cornerRadius = dp(4).toFloat() }
-        isClickable = true
-        isFocusable = true
+    fun applyPalette(palette: ChromePalette) {
+        this.palette = palette
+        current?.let(::styleActions)
+    }
+
+    private fun styleActions(entry: ConflictEntry) {
+        keepLocal.styleDialogAction(palette, if (entry.canKeepBoth) DialogAction.SUPPORTING else DialogAction.PRIMARY)
+        takeRemote.styleDialogAction(palette, if (entry.mark == ConflictMark.DELETE) DialogAction.DESTRUCTIVE else DialogAction.SUPPORTING)
+        keepBoth.styleDialogAction(palette, DialogAction.PRIMARY)
     }
 }
 
 /** Colored M/A/D letter at the right of a navigation row. */
-internal fun conflictLetter(context: Context, mark: ConflictMark): TextView = TextView(context).apply {
+internal fun conflictLetter(context: Context, mark: ConflictMark, backgroundColor: Int): TextView = TextView(context).apply {
     text = mark.letter
     gravity = Gravity.CENTER
-    setTextColor(mark.color)
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+    setTextColor(mark.colorForBackground(backgroundColor))
+    setUiTextSize(R.dimen.ui_text_caption)
     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     contentDescription = when (mark) { ConflictMark.MODIFY -> "冲突：两边都改过"; ConflictMark.ADD -> "冲突：服务器新增"; ConflictMark.DELETE -> "冲突：服务器已删除" }
 }

@@ -1,6 +1,7 @@
 # 墨笺 Windows
 
-这是 Android 墨笺（`com.meta.inklab`）的 Windows 桌面版，不是 Notein 客户端。界面沿用墨笺 0.5.x 的笔记本 / 分区 / 页面结构、四个功能区、全页工具栏和深色视觉；Windows 侧主要增加鼠标、触摸与 Windows Ink 数位笔输入。
+墨笺的 Windows 桌面版用 WPF 和 Windows Ink 支持鼠标、触摸与数位笔。编辑器有四个工具
+标签、一个悬浮文件树，以及常驻的笔记和设置入口。各层文件夹均可直接包含页面和下级文件夹。
 
 顶部最小化、最大化/还原、关闭由 Windows DWM 原生绘制和命中，直接嵌入应用的 34 px 顶栏；应用不再用字符或自绘图标模拟系统按钮。Android 图标由源 vector drawable 自动转换，包含原始多色子路径。
 
@@ -17,20 +18,16 @@
 - `Backspace` / `Delete`：非文本编辑状态下删除当前框选的混合内容。工具详情中不提供删除工具或删除所选按钮。
 - `Ctrl+Z` / `Ctrl+Y`：撤销 / 重做；`Ctrl+S`：立即保存；`F11`：全页模式。
 
-页面窗格的 `+` 同时提供普通页和 PDF：普通页记住纸张、基线与颜色，PDF 按原始页尺寸拆成可批注页面。套索可在自由圈选和矩形之间切换，笔迹、标签、文本框与非背景插入对象共用带八个控制点的选择框。
+文件树的「新建页面」同时提供普通页和 PDF。普通页记住纸张、基线与颜色。一个 PDF 文件导入为一篇可批注笔记，保留原始各页的尺寸。套索可在自由圈选和矩形之间切换，笔迹、标签、文本框与非背景插入对象共用带八个控制点的选择框。
 
 ## 本地数据与同步
 
-默认工作区位于 `%LOCALAPPDATA%\Mojian\Workspace`。可从“文件 → 信息 → 切换工作区”改到任意普通文件夹，再由 Syncthing 同步。页面和附件采用稳定的普通文件布局：
+从设置打开本地墨笺笔记库。文件夹使用 v3 描述文件，页面使用按标题命名的 `.mojian` 文件，
+附件按页面 ID 保存在 `.mojian/assets/`。保存使用同目录临时文件和原子替换。
 
-```text
-library.json
-settings.json
-notebooks/<notebook-id>/pages/<page-id>.json
-notebooks/<notebook-id>/assets/<page-id>/...
-```
-
-保存使用同目录临时文件加原子替换，避免同步端读到半写入 JSON。`.mjn` 导出包含 Android 兼容的 `manifest.json` / `pages` / `assets`，同时在 `windows/pages` 保留 Windows 可编辑的完整笔迹、文字和视图状态。
+原生 HTTPS 同步在明确创建的独立副本内启用。应用保留操作回执、同步冲突和恢复记录。
+`.mjn` 文件夹导出保留可交换的页面与附件。详见 [v3 数据布局](../docs/design/folder-library.md)
+与 [同步设计](../docs/design/native-sync.md)。
 
 ## 构建与测试
 

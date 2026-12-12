@@ -24,7 +24,7 @@ jobs:
           node-version: '24'
       - run: >-
           dotnet test mojian/Notein-win.slnx -c Release
-          --filter "FullyQualifiedName~ArchitectureRepairTests|FullyQualifiedName~SharedWorkspaceTests|FullyQualifiedName~PageSaveQueueTests|FullyQualifiedName~WorkspaceStoreTests|FullyQualifiedName~FountainV2Tests|FullyQualifiedName~NavigationRenameTests|FullyQualifiedName~WorkspaceFolderMutationTests|FullyQualifiedName~MojianLinkTests|FullyQualifiedName~FolderLibraryTests"
+          --filter "FullyQualifiedName~ArchitectureRepairTests|FullyQualifiedName~SharedWorkspaceTests|FullyQualifiedName~PageSaveQueueTests|FullyQualifiedName~WorkspaceStoreTests|FullyQualifiedName~FountainV2Tests|FullyQualifiedName~NavigationRenameTests|FullyQualifiedName~WorkspaceFolderMutationTests|FullyQualifiedName~MojianLinkTests|FullyQualifiedName~FolderLibraryTests|FullyQualifiedName~SyncConflictReviewTests|FullyQualifiedName~NotebookNavigationUiTests|FullyQualifiedName~MaterialDesignTests"
       - run: npm ci
         working-directory: sync-server
       - run: npm run test:integration

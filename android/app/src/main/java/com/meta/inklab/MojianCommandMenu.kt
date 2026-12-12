@@ -61,7 +61,7 @@ class MojianCommandMenu private constructor(
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
         val metrics = context.resources.displayMetrics
-        val expectedHeight = menuHeight(items)
+        val expectedHeight = popup.height
         val x = location[0].coerceIn(dp(8), (metrics.widthPixels - width - dp(8)).coerceAtLeast(dp(8)))
         val below = location[1] + anchor.height + dp(2)
         val y = if (below + expectedHeight <= metrics.heightPixels - dp(8)) below else (location[1] - expectedHeight - dp(2)).coerceAtLeast(dp(8))
@@ -75,7 +75,7 @@ class MojianCommandMenu private constructor(
         hostAnchor = anchor
         activeMenu = WeakReference(this)
         val metrics = context.resources.displayMetrics
-        val expectedHeight = menuHeight(items)
+        val expectedHeight = popup.height
         val x = screenX.coerceIn(dp(8), (metrics.widthPixels - width - dp(8)).coerceAtLeast(dp(8)))
         val y = screenY.coerceIn(dp(8), (metrics.heightPixels - expectedHeight - dp(8)).coerceAtLeast(dp(8)))
         popup.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, y)
@@ -92,7 +92,11 @@ class MojianCommandMenu private constructor(
 
     private fun createPopup(menuItems: List<Item>, isRoot: Boolean): PopupWindow {
         val rows = buildContent(menuItems)
-        val height = menuHeight(menuItems)
+        rows.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val height = rows.measuredHeight
         val available = (context.resources.displayMetrics.heightPixels - dp(64)).coerceAtLeast(dp(80))
         val content = if (height <= available) rows else android.widget.ScrollView(context).apply {
             addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -135,7 +139,7 @@ class MojianCommandMenu private constructor(
                         },
                     )
                 }
-                addView(commandRow(item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+                addView(commandRow(item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
 
@@ -157,7 +161,8 @@ class MojianCommandMenu private constructor(
         LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, dp(8), 0)
+            minimumHeight = dp(40)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             isEnabled = item.enabled
             alpha = if (item.enabled) 1f else 0.38f
             background = selectableBackground()
@@ -177,10 +182,9 @@ class MojianCommandMenu private constructor(
                     text = item.label
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(if (item.checked) ACCENT else TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    maxLines = 1
+                    setUiTextSize(R.dimen.ui_text_body)
                 },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             if (item.submenu.isNotEmpty()) {
                 addView(
@@ -193,7 +197,7 @@ class MojianCommandMenu private constructor(
                             FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER),
                         )
                     },
-                    LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.MATCH_PARENT),
+                    LinearLayout.LayoutParams(dp(24), dp(20)),
                 )
             } else if (item.trailingText != null) {
                 addView(
@@ -201,9 +205,9 @@ class MojianCommandMenu private constructor(
                         text = item.trailingText
                         gravity = Gravity.CENTER
                         setTextColor(TEXT_SECONDARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                        setUiTextSize(R.dimen.ui_text_caption)
                     },
-                    LinearLayout.LayoutParams(dp(82), ViewGroup.LayoutParams.MATCH_PARENT),
+                    LinearLayout.LayoutParams(dp(82), ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
             setOnClickListener {
@@ -235,7 +239,7 @@ class MojianCommandMenu private constructor(
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
         val metrics = context.resources.displayMetrics
-        val expectedHeight = menuHeight(submenu)
+        val expectedHeight = popup.height
         val openRight = location[0] + anchor.width + width <= metrics.widthPixels - dp(8)
         val x = if (openRight) location[0] + anchor.width - dp(3) else location[0] - width + dp(3)
         val y = location[1].coerceIn(dp(8), (metrics.heightPixels - expectedHeight - dp(8)).coerceAtLeast(dp(8)))
@@ -294,9 +298,6 @@ class MojianCommandMenu private constructor(
             cornerRadius = radius
             setStroke(dp(1), stroke)
         }
-
-    private fun menuHeight(menuItems: List<Item>): Int =
-        dp(12 + menuItems.size * 40 + menuItems.count(Item::dividerBefore) * 7)
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), context.resources.displayMetrics).toInt()

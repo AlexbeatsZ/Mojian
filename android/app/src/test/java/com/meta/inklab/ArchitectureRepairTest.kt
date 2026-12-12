@@ -22,8 +22,8 @@ class ArchitectureRepairTest {
         assertEquals("黄金页面", notebook.allSections().single().pages.single().title)
         notebook.expanded = false
         notebook.allSections().first().expanded = false
-        notebook.selectSection(notebook.allSections().first().id)
-        assertTrue(notebook.selectPage(notebook.allSections().first().id, "page.dot"))
+        assertTrue(library.selectManagementFolder(notebook.allSections().first().id))
+        assertTrue(library.openPage("page.dot"))
         assertFalse(repository.saveLibrary(library))
         assertEquals(before, FolderLibraryFixture.files(root))
         val navigation = WorkspaceNavigationPreferences.encode(library)

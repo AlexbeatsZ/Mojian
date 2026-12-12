@@ -31,6 +31,8 @@ public partial class MainWindow : Window
     private string? _toolFlyoutPointerToolId;
     private bool _toolFlyoutAnchorInFullPageToolbar;
     private UndoTapGesture? _undoTap;
+    // Owned dialogs have a separate visual tree. Share only the live palette, not editor resources.
+    private readonly ResourceDictionary _chromeColors = new();
     private MaterialThemeWatcher? _materialThemeWatcher;
     private MainViewModel ViewModel => (MainViewModel)DataContext;
     private NoteCanvas FocusedCanvas => ViewModel.FocusedSlot == CanvasSlot.Right ? RightCanvas : LeftCanvas;
@@ -41,7 +43,8 @@ public partial class MainWindow : Window
     {
         DataContext = viewModel;
         InitializeComponent();
-        void ApplyMaterialTheme() => MaterialTheme.Apply(Resources, viewModel.ChromeAppearance);
+        Resources.MergedDictionaries.Add(_chromeColors);
+        void ApplyMaterialTheme() => MaterialTheme.Apply(_chromeColors, viewModel.ChromeAppearance);
         ApplyMaterialTheme();
         viewModel.ChromeAppearanceChanged += ApplyMaterialTheme;
         _materialThemeWatcher = new MaterialThemeWatcher(this, () => viewModel.ChromeAppearance, ApplyMaterialTheme);
@@ -285,7 +288,7 @@ public partial class MainWindow : Window
             var source = string.Join(Environment.NewLine, Enumerable.Range(0, Math.Max(1, e.Value.Rows))
                 .Select(row => string.Join('\t', Enumerable.Range(0, Math.Max(1, e.Value.Columns))
                     .Select(column => e.Value.Cells.ElementAtOrDefault(row * Math.Max(1, e.Value.Columns) + column) ?? string.Empty))));
-            var edited = PromptMultiline("编辑表格", "每行是一行，单元格用 Tab 分隔", source);
+            var edited = Prompt("编辑表格", "每行是一行，单元格用 Tab 分隔", source, multiline: true);
             if (edited == null) return;
             var rows = edited.ReplaceLineEndings("\n").Split('\n');
             var cells = rows.Select(row => row.Split('\t')).ToList();
@@ -318,14 +321,14 @@ public partial class MainWindow : Window
         var menu = new ContextMenu();
 
         AddMenuItem(menu, item.Kind == PageObjectKind.Table ? "编辑" : "打开", () => OnObjectActivated(canvas, e));
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
 
         AddMenuItem(menu, "剪切", () => canvas.CopySelection(cut: true));
         AddMenuItem(menu, "复制", () => canvas.CopySelection());
         AddMenuItem(menu, "复制为 SVG", () => canvas.CopySelectionImage(true));
         AddMenuItem(menu, "复制为 PNG", () => canvas.CopySelectionImage(false));
         AddMenuItem(menu, "粘贴", PasteHomeContent);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
 
         var saveAs = AddMenuItem(menu, "另存为…", () => SaveEmbeddedObject(canvas, item));
         saveAs.IsEnabled = !string.IsNullOrWhiteSpace(item.AssetName);
@@ -366,7 +369,7 @@ public partial class MainWindow : Window
         crop.IsEnabled = item.IsImageLike && !item.IsPageBackground;
         var move = new MenuItem { Header = "移动到其他页面", IsEnabled = false };
         menu.Items.Add(move);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddMenuItem(menu, "删除", () => canvas.RemoveObject(item));
         canvas.AttachRightButtonLassoDismissal(menu);
         OpenContextMenu(canvas, menu);
@@ -434,11 +437,10 @@ public partial class MainWindow : Window
         AddMenuItem(menu, "导出…", () => ExportFolder(folder));
         AddMenuItem(menu, "删除", () =>
         {
-            if (MessageBox.Show(this, $"将删除“{folder.Title}”及其子文件夹、页面和本地附件。此操作无法撤销。",
-                "删除文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK)
+            if (ConfirmAction("删除文件夹？", $"将删除“{folder.Title}”及其子文件夹、页面和本地附件。此操作无法撤销。", "删除", destructive: true))
                 ViewModel.DeleteFolder(folder.Id);
         });
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddMenuItem(menu, "剪切", () => SaveNavigationClipboard(folder.Id, folder: true, cut: true));
         AddMenuItem(menu, "复制", () => SaveNavigationClipboard(folder.Id, folder: true, cut: false));
         AddMenuItem(menu, "粘贴", () => PasteNavigation(folder.Id)).IsEnabled = CanPasteNavigation(folder.Id);
@@ -457,15 +459,14 @@ public partial class MainWindow : Window
             AddMenuItem(copyMenu, target.Path, () => ViewModel.CopyFolder(folder.Id, target.Id));
             AddMenuItem(mergeMenu, target.Path, () =>
             {
-                if (MessageBox.Show(this, $"“{folder.Title}”中的页面和子文件夹将移入“{target.Title}”，原文件夹会被删除。",
-                    "合并文件夹？", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+                if (ConfirmAction("合并文件夹？", $"“{folder.Title}”中的页面和子文件夹将移入“{target.Title}”，原文件夹会被删除。", "合并"))
                     ViewModel.MergeFolder(folder.Id, target.Id);
             });
         }
         AddMoveCopyMenu(menu, moveMenu, copyMenu);
         mergeMenu.IsEnabled = mergeMenu.Items.Count > 0;
         menu.Items.Add(mergeMenu);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddMenuItem(menu, "新建子文件夹", () => NewChildFolder(folder.Id));
         AddMenuItem(menu, "新建页面", () =>
         {
@@ -485,8 +486,9 @@ public partial class MainWindow : Window
 
     private void OnPageRowRightClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement anchor || anchor.DataContext is not PagePaneRow { Page: { } page, IsHeader: false } row ||
-            ViewModel.Library.FindPageLocation(page.Id, row.NotebookId) is not { } entry) return;
+        if (sender is not FrameworkElement anchor || anchor.DataContext is not PageTreeRow row ||
+            ViewModel.Library.FindPageLocation(row.Page.Id, row.NotebookId) is not { } entry) return;
+        var page = row.Page;
         var menu = new ContextMenu();
         AddMenuItem(menu, "重命名", () =>
         {
@@ -495,7 +497,7 @@ public partial class MainWindow : Window
         });
         AddMenuItem(menu, "删除", () =>
         {
-            if (MessageBox.Show(this, $"将删除“{page.Title}”及其本地内容。此操作无法撤销。", "删除页面？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK)
+            if (ConfirmAction("删除页面？", $"将删除“{page.Title}”及其本地内容。此操作无法撤销。", "删除", destructive: true))
                 ViewModel.DeletePage(row.SectionId, page.Id);
         });
         AddMenuItem(menu, "剪切", () => SaveNavigationClipboard(page.Id, folder: false, cut: true));
@@ -772,10 +774,17 @@ public partial class MainWindow : Window
         }
     }
 
+    internal PageCreationDialog CreatePageDialog()
+    {
+        var dialog = new PageCreationDialog(ViewModel.LastPageAppearance) { Owner = this };
+        dialog.Resources.MergedDictionaries.Add(_chromeColors);
+        return dialog;
+    }
+
     private async void OnAddPageClick(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanAddPage) return;
-        var dialog = new PageCreationDialog(ViewModel.LastPageAppearance) { Owner = this };
+        var dialog = CreatePageDialog();
         if (dialog.ShowDialog() != true) return;
         if (dialog.CreationMode == PageCreationMode.Page)
         {
@@ -814,7 +823,7 @@ public partial class MainWindow : Window
         AddBackground(menu, "标准网格", CanvasBackgroundFormat.GridStandard);
         AddBackground(menu, "密集网格", CanvasBackgroundFormat.GridDense);
         AddBackground(menu, "宽网格", CanvasBackgroundFormat.GridWide);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddBackground(menu, "标准横线", CanvasBackgroundFormat.RuledStandard);
         AddBackground(menu, "窄横线", CanvasBackgroundFormat.RuledNarrow);
         AddBackground(menu, "宽横线", CanvasBackgroundFormat.RuledWide);
@@ -822,13 +831,13 @@ public partial class MainWindow : Window
         AddBackground(menu, "标准双栏横线", CanvasBackgroundFormat.RuledTwoColumnStandard);
         AddBackground(menu, "窄双栏横线", CanvasBackgroundFormat.RuledTwoColumnNarrow);
         AddBackground(menu, "宽双栏横线", CanvasBackgroundFormat.RuledTwoColumnWide);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddBackground(menu, "标准点阵", CanvasBackgroundFormat.DotsStandard);
         AddBackground(menu, "密集点阵", CanvasBackgroundFormat.DotsDense);
         AddBackground(menu, "宽点阵", CanvasBackgroundFormat.DotsWide);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddBackground(menu, "空白", CanvasBackgroundFormat.Blank);
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         AddMenuItem(menu, "设置默认页面背景…", () =>
         {
             ViewModel.BackstageTab = "Options";
@@ -1323,6 +1332,7 @@ public partial class MainWindow : Window
         if (!ViewModel.SelectedToolIsPen) return;
         ViewModel.IsToolFlyoutOpen = false;
         var dialog = new PenStyleDialog(ViewModel.ToolShelf, ViewModel.SelectedTool) { Owner = this };
+        dialog.Resources.MergedDictionaries.Add(_chromeColors);
         if (dialog.ShowDialog() != true) return;
         _penControlPreset = null;
         ViewModel.SaveToolSettings();
@@ -1436,7 +1446,7 @@ public partial class MainWindow : Window
         {
             Text = $"按下要绑定到“{action.Label}”的按键组合\n\nEsc 取消；重复组合会从原操作移除。",
             Foreground = new SolidColorBrush(Color.FromRgb(244, 244, 244)),
-            FontSize = 16,
+            FontSize = UiTypography.Body,
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
@@ -1627,79 +1637,27 @@ public partial class MainWindow : Window
         return item;
     }
 
-    private string? Prompt(string title, string label, string initial)
+    internal TextPromptDialog CreateTextPromptDialog(string title, string label, string initial, bool multiline = false)
     {
-        var dialog = new Window
-        {
-            Owner = this,
-            Title = title,
-            Width = 390,
-            Height = 170,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(Color.FromRgb(20, 20, 20)),
-        };
-        var panel = new DockPanel { Margin = new Thickness(18) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(buttons, Dock.Bottom);
-        var input = new TextBox { Text = initial, Margin = new Thickness(0, 8, 0, 16), Padding = new Thickness(8, 5, 8, 5), Background = new SolidColorBrush(Color.FromRgb(42, 42, 42)), Foreground = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(61, 61, 61)) };
-        var cancel = new Button { Content = "取消", Width = 74, Height = 30, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
-        var ok = new Button { Content = "确定", Width = 74, Height = 30, IsDefault = true };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(ok);
-        var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = label, Foreground = Brushes.White });
-        content.Children.Add(input);
-        panel.Children.Add(buttons);
-        panel.Children.Add(content);
-        dialog.Content = panel;
-        input.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
-        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+        return CreateTextDialog(title, label, initial, multiline, "确定", destructive: false);
     }
 
-    private string? PromptMultiline(string title, string label, string initial)
+    private string? Prompt(string title, string label, string initial, bool multiline = false)
     {
-        var dialog = new Window
-        {
-            Owner = this,
-            Title = title,
-            Width = 620,
-            Height = 430,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = new SolidColorBrush(Color.FromRgb(20, 20, 20)),
-        };
-        var root = new DockPanel { Margin = new Thickness(18) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(buttons, Dock.Bottom);
-        var cancel = new Button { Content = "取消", Width = 74, Height = 30, Margin = new Thickness(0, 10, 8, 0), IsCancel = true };
-        var ok = new Button { Content = "确定", Width = 74, Height = 30, Margin = new Thickness(0, 10, 0, 0), IsDefault = true };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(ok);
-        root.Children.Add(buttons);
-        var content = new DockPanel();
-        var description = new TextBlock { Text = label, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(description, Dock.Top);
-        var input = new TextBox
-        {
-            Text = initial,
-            AcceptsReturn = true,
-            AcceptsTab = true,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-            Background = new SolidColorBrush(Color.FromRgb(42, 42, 42)),
-            Foreground = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(61, 61, 61)),
-            Padding = new Thickness(8),
-        };
-        content.Children.Add(description);
-        content.Children.Add(input);
-        root.Children.Add(content);
-        dialog.Content = root;
-        input.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
-        return dialog.ShowDialog() == true ? input.Text : null;
+        var dialog = CreateTextPromptDialog(title, label, initial, multiline);
+        if (dialog.ShowDialog() != true) return null;
+        return multiline ? dialog.Value : dialog.Value.Trim();
+    }
+
+    private bool ConfirmAction(string title, string detail, string confirmation, bool destructive = false) =>
+        CreateTextDialog(title, detail, null, multiline: false, confirmation, destructive).ShowDialog() == true;
+
+    private TextPromptDialog CreateTextDialog(string title, string label, string? initial, bool multiline,
+        string confirmation, bool destructive)
+    {
+        var dialog = new TextPromptDialog(title, label, initial, multiline, confirmation, destructive) { Owner = this };
+        dialog.Resources.MergedDictionaries.Add(_chromeColors);
+        return dialog;
     }
 
     private sealed record TextStyleSnapshot(

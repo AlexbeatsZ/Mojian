@@ -1,13 +1,15 @@
 # Android 笔记文件夹选择
 
-Last verified: 2026-12-11 for v3 empty-library handling
+The current picker contract includes v3 empty-library handling and the ordinary note-folder commands.
 
 ## 入口和记忆
 
 - 未保存过 `sharedWorkspaceRoot` 时显示选择页，不扫描或自动采用 Documents/Mojian，
   不隐式退回应用私有目录。之前明确保存的路径仍自动重开；不可读时显示错误与重新选择入口。
-- 文件菜单的「打开文件夹」、同步菜单的「打开笔记文件夹」及 Syncthing 设置均调用同一系统
-  `ACTION_OPEN_DOCUMENT_TREE` 选择器，不再要求输入绝对路径。
+- 同步菜单保留「选择笔记文件夹」「重新加载笔记文件夹」「笔记文件夹权限」，分别调用共用的
+  系统 `ACTION_OPEN_DOCUMENT_TREE` 选择器、当前工作区重载和系统权限入口。旧 Syncthing
+  专属设置和菜单随 v0.9.7 退役，已有笔记和普通目录选择行为继续沿用。原生同步仍检查
+  `.stfolder` 边界以避开 Syncthing 管理的目录。
 - 保留旧版应用私有目录及其偏好；存在旧笔记目录偏好时可明确选择「继续应用内原有笔记」。
   这不是迁移或复制操作。未加载编辑器时不分发绘图/编辑键盘快捷键。
 

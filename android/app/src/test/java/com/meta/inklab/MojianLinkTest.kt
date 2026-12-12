@@ -25,13 +25,12 @@ class MojianLinkTest {
         val library = NotebookLibrary(mutableListOf(notebook))
         val link = MojianLink(notebook.id, original.id, "page")
 
-        assertTrue(notebook.movePage(original.id, "page", destination.id))
+        assertTrue(library.movePageToFolder("page", destination.id))
         assertEquals(destination.id, notebook.pageLocation("page", original.id)?.first?.id)
         assertTrue(library.selectLink(link))
         assertEquals(destination.id, notebook.selectedPageSectionId)
 
-        notebook.rootPagesSection(create = true)
-        assertTrue(notebook.movePage(destination.id, "page", notebook.id))
+        assertTrue(library.movePageToFolder("page", notebook.id))
         assertTrue(library.selectLink(link))
         assertEquals(notebook.id, notebook.selectedPageSectionId)
         assertEquals("page", notebook.selectedPageId)

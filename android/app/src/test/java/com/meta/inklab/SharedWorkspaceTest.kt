@@ -43,7 +43,7 @@ class SharedWorkspaceTest {
         val source=library()
         val decoded=SharedWorkspaceCodec.decodeLibrary(source)
         assertEquals(CanvasBackgroundFormat.RULE_TWO_COLUMN_STANDARD,decoded.activeNotebook().selectedPage()!!.viewSettings.backgroundFormat)
-        decoded.activeNotebook().clearSectionFocus()
+        decoded.clearOpenPage()
         val result=SharedWorkspaceCodec.encodeLibrary(decoded,source)
         assertEquals(normalized(source),normalized(result))
         decoded.activeNotebook().title="renamed"

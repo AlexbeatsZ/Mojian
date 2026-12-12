@@ -4,10 +4,31 @@
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Mojian.MaterialAlertDialog</item>
     </style>
     <style name="Theme.Mojian.Material.Light" parent="Theme.Material3Expressive.Light.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Mojian.MaterialAlertDialog</item>
+    </style>
+    <style name="ThemeOverlay.Mojian.MaterialAlertDialog" parent="ThemeOverlay.Material3Expressive.MaterialAlertDialog">
+        <item name="materialAlertDialogTitleTextStyle">@style/Mojian.MaterialAlertDialog.Title</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/Mojian.MaterialAlertDialog.Body</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Mojian.MaterialAlertDialog.Button</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Mojian.MaterialAlertDialog.Button</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Mojian.MaterialAlertDialog.NeutralButton</item>
+    </style>
+    <style name="Mojian.MaterialAlertDialog.Title" parent="MaterialAlertDialog.Material3Expressive.Title.Text">
+        <item name="android:textSize">@dimen/ui_text_dialog_title</item>
+    </style>
+    <style name="Mojian.MaterialAlertDialog.Body" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textSize">@dimen/ui_text_body</item>
+    </style>
+    <style name="Mojian.MaterialAlertDialog.Button" parent="Widget.Material3Expressive.Button.TextButton.Dialog">
+        <item name="android:textSize">@dimen/ui_text_body</item>
+    </style>
+    <style name="Mojian.MaterialAlertDialog.NeutralButton" parent="Widget.Material3Expressive.Button.TextButton.Dialog.Flush">
+        <item name="android:textSize">@dimen/ui_text_body</item>
     </style>
 </resources>

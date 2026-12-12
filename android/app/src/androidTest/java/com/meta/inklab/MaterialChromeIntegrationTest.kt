@@ -76,7 +76,8 @@ class MaterialChromeIntegrationTest {
                     assertTrue(labels.containsAll(listOf("Chemistry", "直接页面", "物理化学", "相平衡与化学势")))
                     assertEquals(1, labels.count { it == "Chemistry" })
                     assertTrue((field(activity, "addPageButton") as View).isEnabled)
-                    assertEquals(View.GONE, (field(activity, "pagePane") as View).visibility)
+                    val workspace = field(activity, "workspaceChrome") as MaterialWorkspaceLayout
+                    assertEquals("Only tree and canvas belong in the editor", 2, workspace.childCount)
                     val rail = field(activity, "navigationRail") as View
                     assertEquals(32f, rail.width / density, .6f)
                     assertEquals(rail, (field(activity, "sectionPaneToggle") as View).parent)
@@ -170,7 +171,7 @@ class MaterialChromeIntegrationTest {
                     assertTrue((field(activity, "addPageButton") as View).performClick())
                 }
                 instrumentation.waitForIdleSync()
-                scenario.onActivity {
+                scenario.onActivity { activity ->
                     fun descendants(view: View): Sequence<View> = sequence {
                         yield(view)
                         if (view is android.view.ViewGroup)
@@ -179,6 +180,12 @@ class MaterialChromeIntegrationTest {
                     val create = android.view.inspector.WindowInspector.getGlobalWindowViews().asSequence()
                         .flatMap(::descendants).filterIsInstance<android.widget.TextView>()
                         .single { it.text?.toString() == "创建" }
+                    val palette = field(activity, "chromePalette") as ChromePalette
+                    assertTrue(create is com.google.android.material.button.MaterialButton)
+                    assertEquals(palette.onPrimary, create.currentTextColor)
+                    assertEquals(palette.primary, create.backgroundTintList!!.defaultColor)
+                    assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(create.currentTextColor, palette.primary) >= 4.5)
+                    assertTrue(create.height >= 48 * activity.resources.displayMetrics.density - 1)
                     assertTrue(create.performClick())
                 }
                 instrumentation.waitForIdleSync()

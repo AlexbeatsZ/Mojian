@@ -99,7 +99,6 @@ object ShortcutActionCatalog {
             add(ShortcutCategory.VIEW, "view:paper:A4", "纸张：A4")
             add(ShortcutCategory.VIEW, "view:paper:BOUNDLESS", "纸张：无边界")
             add(ShortcutCategory.VIEW, "view:section-pane", "显示或隐藏文件树")
-            add(ShortcutCategory.VIEW, "view:page-pane", "显示或隐藏页面栏")
             add(ShortcutCategory.VIEW, "view:previous-page", "上一个页面")
             add(ShortcutCategory.VIEW, "view:next-page", "下一个页面")
         }

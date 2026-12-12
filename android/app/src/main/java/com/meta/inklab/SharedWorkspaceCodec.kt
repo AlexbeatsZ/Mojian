@@ -22,7 +22,6 @@ object SharedWorkspaceCodec {
         require(source.getInt("version") in 1..2) { "Unsupported workspace version" }
         val android = copy(source)
         items(android.getJSONArray("notebooks")).forEach { notebook ->
-            notebook.put("pagePaneMode", if (notebook.optInt("pagePaneMode") == 1) "RECURSIVE" else "CURRENT_SECTION")
             visitPages(notebook) { page ->
                 val appearance = page.getJSONObject("appearance")
                 page.put("viewSettings", decodeAppearance(appearance).toJson())

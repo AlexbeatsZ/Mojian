@@ -10,10 +10,12 @@ class PdfDocumentLayoutTest {
     @Test fun multiSheetPdfAddsOneNavigationPageAndRetainsBackgroundsOnCanonicalRoundTrip() {
         val note = PdfDocumentLayout.create("book", "pdf-note", "讲义.PDF", "original.pdf", sheets, true)
         val workspace = NotebookWorkspace.sample()
-        val count = workspace.selectedSection()!!.pages.size
-        assertTrue(workspace.addPages(workspace.selectedSectionId, listOf(note.page)))
-        assertEquals(count + 1, workspace.selectedSection()!!.pages.size)
-        assertEquals("讲义", workspace.selectedPage()!!.title)
+        val library = NotebookLibrary(mutableListOf(workspace))
+        val folderId = workspace.selectedSectionId
+        val count = library.findFolder(folderId)!!.pages.size
+        val updated = PdfDocumentLayout.attach(library, workspace.id, folderId, note.page) {}
+        assertEquals(count + 1, updated.findFolder(folderId)!!.pages.size)
+        assertEquals("讲义", updated.activeNotebook().selectedPage()!!.title)
         assertEquals(2, note.page.pdfPage!!.pageCount)
         val document = SharedWorkspaceCodec.decodeDocument(SharedWorkspaceCodec.encodeDocument(note.document))
         val backgrounds = document.objects.filterIsInstance<InsertObject.Image>()

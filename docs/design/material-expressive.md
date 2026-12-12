@@ -146,8 +146,8 @@ acceptance of the final conversation embed and the native implementation.
   Android runtime tests use a read-only emulator clone and fictional notes, not the physical K70.
 - User confirmed on 2026-12-03 that **all folder levels can contain pages directly**. Top folders
   now follow the same visible rule as child folders. Root pages must appear directly in the single
-  tree, not below a synthetic adapter row. Read/write, native creation/navigation and receive-only compatibility are verified on
-  `codex/folder-root-pages`; see folder-library.md before modifying the storage mapping.
+  tree. The `codex/folder-root-pages` tests covered native creation/navigation and the Mac
+  receive-only baseline at the time. See `folder-library.md` before modifying the storage mapping.
 
 ## Continuation boundary
 
@@ -247,6 +247,33 @@ layout the user accepted. The folder-panel review confirmed the following behavi
 These checks establish partial Material 3 alignment. Full theme contrast, motion and physical
 device behavior remain unverified. macOS has a separate AppKit design contract in `macos-client.md`.
 
+## Typography and dialog actions (Windows and Android 0.9.7)
+
+Windows and Android share role sizes in DIP and sp, respectively. Dialog titles use 20.
+Titles of peer application pages such as Settings and Export use 22. The `页` and `PDF` tabs
+in the creation dialog and labeled actions use 14. The document title on the canvas keeps its
+independent role and existing rendering. Preserve the 34/50/196 editor dimensions, compact controls
+and icon-only ribbons. Independent dialog actions use a minimum target height of 48 in DIP or dp.
+Mojian chooses filled confirmation buttons for creation, import, export/print and save with
+primary/on-primary, and filled destructive delete actions with error/onError. Browse, choose-file
+and preview use the secondary-container pair. Cancel/back uses a transparent surface and primary
+text. AppKit retains its own menu, sheet and typography contract in `macos-client.md`.
+[Material Components 1.14.0 dialogs](https://github.com/material-components/material-components-android/blob/1.14.0/docs/components/Dialog.md)
+
+Android folder commands, pen and HTTPS settings use Material alert dialogs. Export and print use
+a custom Dialog with Material buttons and a separate action area that adapts to available width.
+Preview and submission sit outside the scrolling form and require a valid page plan. The live
+chrome palette themes the form and actions. Output preview uses the selected export or print
+settings, and the print-only white-background and image-inversion choices stay independent
+of editor chrome and source assets. Windows creation, pen and HTTPS settings share the editor's
+live palette dictionary. Export uses those dynamic resources in the settings page. The Android
+light-green creation color pair and the Windows primary label must meet 4.5:1 text contrast in
+regression checks.
+
+The December 11 review above records the earlier build. The monthly log tracks test and native
+build results for 0.9.7. Physical-device behavior and the remaining editor/Material gaps retain
+their existing verification scope.
+
 ## Official references
 
 - https://m3.material.io/
@@ -257,6 +284,7 @@ device behavior remain unverified. macOS has a separate AppKit design contract i
 - https://github.com/material-foundation/material-color-utilities
 - https://github.com/material-foundation/material-color-utilities/blob/main/dev_guide/creating_color_scheme.md
 - https://learn.microsoft.com/uwp/api/windows.ui.viewmanagement.uisettings.getcolorvalue
+- [Material Components 1.14.0 icon buttons](https://github.com/material-components/material-components-android/blob/1.14.0/docs/components/IconButton.md)
 - https://github.com/material-components/material-components-android/blob/1.14.0/docs/components/LoadingIndicator.md
 - https://github.com/material-components/material-components-android/blob/1.14.0/lib/java/com/google/android/material/loadingindicator/LoadingIndicatorAnimatorDelegate.java
 - https://github.com/google/material-design-icons

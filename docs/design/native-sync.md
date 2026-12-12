@@ -1,11 +1,11 @@
 # Native HTTPS synchronization
 
-Implementation baseline: 2026-10-28. This is an opt-in Windows/Android transport for the
-canonical folder format. The user retired the old Syncthing Mojian libraries on 2026-11-23;
-current client libraries use native sync under `Documents/Mojian`. Mac 0.2.4 adds a separate
-GET-only receiver for its read-only copy, with private checkpoint/recovery and no uploads; see
-`macos-readonly-sync.md`. iOS/iPadOS is retired. See `sync-server/PROTOCOL.md` for
-the exact v1 wire contract and `sync-server/README.md` for operator setup and isolated tests.
+Windows, Android and macOS 0.3.3 offer opt-in native synchronization for v3 folder libraries.
+The original Windows/Android service dates to 2026-10-28. The user retired the old Syncthing
+Mojian libraries on 2026-11-23. This document describes the common transport and Windows/Android
+implementation. See `macos-sync.md` for the Mac activation, private checkpoint and recovery,
+`sync-server/PROTOCOL.md` for the v1 wire contract, and `sync-server/README.md` for operator setup
+and isolated tests. iOS/iPadOS is retired.
 
 ## Sakura shared ingress (2026-10-28)
 
@@ -66,12 +66,11 @@ conflict on `page-33b83ffa0ac643e688dcaeaf26c2577c.json`; its pre-rename checkpo
 Those records and recovery copies remain; renaming is not conflict resolution. The active
 conflict-directory pointer now references the retained `Mojian` root.
 
-Mac already has `/Users/meta/Documents/Mojian`, a read-only copy originally taken from the
-native library, and has no current Syncthing registration. The 2026-11-26 user-selected receive-only
-extension connects that copy without editing/uploading; its checkpoint is independent of other
-devices. ROG has neither client folder;
-its existing `MojianNativeSync` backend remains running with configuration/data under
-`%LOCALAPPDATA%/MojianServices/.local/native-sync`, with no service or gateway restart.
+At the 2026-11-26 Mac rollout, `~/Documents/Mojian` was a dedicated copy with no
+Syncthing registration. The receive-only Mac client used its own checkpoint and uploaded nothing.
+The newer Mac client requires explicit activation to edit or synchronize that copy in both
+directions. ROG was backend-only in this rollout. Its `MojianNativeSync` configuration and data
+stayed under `%LOCALAPPDATA%/MojianServices/.local/native-sync`.
 
 ## Workspace and credentials
 
@@ -108,8 +107,9 @@ trust entry; no key, token or user certificate is embedded in source or release 
   A failed clone is not activated. No code discovers or rewrites an existing server configuration.
 - Syncthing and native sync must never operate on the same tree. The user explicitly removed
   the abandoned Syncthing libraries on 2026-11-23. Keep unrelated Syncthing folders/settings
-  untouched and do not register the retained native library. Marker detection is conservative
-  protection, not proof that an external synchronizer has never been configured without markers.
+  untouched and do not register the retained native library. Keep `.stfolder` checks during
+  native clone selection and scans even after the Android Syncthing-specific controls are removed.
+  Detection covers paths carrying a marker.
 - Credentials are local app settings, outside the synchronized tree. Never commit, embed in
   exports or log them. HTTPS is required; loopback HTTP is permitted only for local tests.
   Redirects are disabled so Authorization cannot silently follow another endpoint.
@@ -132,7 +132,9 @@ Android uses `PassiveStatusView` (no click listener, no tooltip, touch/hover dis
 false). Do not add a tooltip on Android: a tooltip alone makes the view consume touches.
 Configuration (addresses, token, enable switch, dedicated clone) lives only in settings:
 Windows Backstage `原生同步设置`, Android `选项 → 常规 → 同步 → 原生 HTTPS 同步` (also the
-left `同步` entry), together with the note-folder and Syncthing shared-folder entries.
+left `同步` entry). Android keeps ordinary note-folder selection, reloading and permissions
+in those settings after retiring the Syncthing-specific actions. Mac settings use the File menu
+and retain their separate explicit activation. See `macos-sync.md`.
 
 Successful page/library persistence precedes synchronization. A disconnected device remains
 editable, and the next foreground pass discovers durable local changes. Windows activation
@@ -197,8 +199,8 @@ device checkpoint validate, there is no unresolved conflict or incoming/deferred
 the checkpoint records a non-hidden, non-legacy top-level tombstone with no remaining live visible
 v3 paths. A tombstone has no type on the wire. Retired v2 records cannot establish the history of a
 v3 folder. The device-local last-folder marker uses the ordinary structure transaction and stays
-outside sync. See `folder-library.md` for the marker and `macos-readonly-sync.md` for AppKit's
-separate checkpoint and GET-only receiver.
+outside sync. See `folder-library.md` for the marker and `macos-sync.md` for AppKit's
+separate checkpoint and writable library recovery.
 
 ### JSON three-way merge (0.7.40)
 
@@ -231,32 +233,29 @@ What the JSON merge cannot settle is reviewed per file, like Shale's sync review
 Engine API, same on both clients and covered by `shared/fixtures/json-review.json`:
 - `conflictReview()` / `ConflictReview()`: each conflicted path with the action taking the server's
   version would have here (add/delete/modify), the preserved local/remote copies, and for JSON an
-  id-item summary (only local / only server / changed on both: strokes, or pages for library.json).
+  id-item summary (only local, only server, or changed on both).
 - `resolveConflicts(choices)` / `ResolveConflictsAsync`: per path LOCAL (keep this device's file,
   uploaded next pass), REMOTE (publish the server's copy through the incoming journal) or BOTH
   (`NativeSyncMerge.union`: every id item of both versions, same item keeps local; revision+1).
   A subset may be resolved; the rest stay in the conflict. Refused if the local file changed after
   the conflict was recorded. When nothing remains the conflict marker is cleared and sync resumes.
-UI contract (both clients): conflicted pages are colored in navigation with an M/A/D letter
-(M yellow, A green, D red) and a 同步冲突 group lists every conflicted file (library.json as 笔记目录);
-the group opens each review. The bottom-right status stays display-only and never consumes input.
-An open conflicted page shows a review bar (summary counts plus
-保留本机 / 采用服务器 / 两边都要) and the canvas previews the difference: server-only strokes green,
-strokes the server lacks red. Keep explanatory text minimal.
-Android (SyncConflictReview/SyncConflictViews): strokes changed on both sides are marked yellow (local
-version); the reviewed page is read-only except two-finger/wheel navigation; library.json and non-page
-files are reviewed in a list dialog. Taking the server's deletion of a page that the local library.json
-still lists is refused while library.json is conflicted: the deleted page file would be restored from
-`.previous` on reload and uploaded again. Resolve the library first.
-Windows (`SyncConflictReview`, `MainViewModel.SyncConflicts`, `MainWindow.SyncConflicts`): same rules and
-colors as Android (changed-on-both strokes yellow, ordinal label order, 笔记目录 first). `ConflictReview()` is
-re-read only when `conflicts.json` changes. A canvas showing a conflicted page gets `ConflictPreview`: pointer
-input becomes navigation (as in reading view) and undo/redo/clear/paste/insert/asset writes are refused until a
-version is chosen. Resolution reuses `TryApplyNativeSync` (reload library and open pages), then syncs again.
-Taking the server's deletion of a page still listed by a conflicted library.json is refused (先处理笔记目录).
-Messages appear as a short notice; the sync status line is replaced by a passive 同步冲突 N label.
-Both clients also refuse page appearance edits while reviewing a page; Android toolbar/keyboard undo,
-redo, clear, paste, delete and text commands obey the same lock as pointer input.
+The Windows/Android tree marks affected pages with M/A/D (yellow for modifications, green for
+server additions, red for server deletions). The label and marker stay readable against both idle
+and selected row backgrounds. A page-file conflict takes precedence over an asset-only conflict,
+which uses M at the page row. The `同步冲突` group lists all conflicted paths, including assets and
+pages that cannot be opened. Its entries open the affected page or an explicit review dialog.
+The bottom-right `同步冲突 N` status is display-only.
+
+A conflicted page shows counts and available resolution actions. The canvas previews server-only
+strokes in green, local-only strokes in red and the local version of strokes changed on both
+sides in yellow. The page stays available for scrolling and zooming while editing, appearance,
+undo, paste and other writers remain locked. Choosing the server copy requires an explicit
+destructive confirmation when it deletes the file or discards items unique to the local version.
+After resolution, reload through the existing incoming-application barrier and resume sync.
+
+The v2 `library.json` conflict used a directory review entry and required resolving that index
+before accepting deletion of a page it still listed. The v3 clients retire those records under
+the rules below. Current non-page conflicts still use the review dialog.
 
 ### Historical default fields and conflict recovery
 

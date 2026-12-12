@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using Notein_win.Controls;
+using Notein_win.Models;
 using Notein_win.ViewModels;
 using Notein_win.Services;
 
@@ -22,7 +23,7 @@ public class NavigationRenameTests
             new PreferencesStore(Path.Combine(temp.Path, "preferences.json")));
         var first = model.AddPage("First page", model.ActivePageAppearance.Clone())!;
         model.AddPage("Second page", model.ActivePageAppearance.Clone());
-        model.SelectPageCommand.Execute(model.PagePaneRows.Single(row => row.Page?.Id == first.Id));
+        model.SelectPageCommand.Execute(model.NotebookTreeRows.OfType<PageTreeRow>().Single(row => row.Page.Id == first.Id));
         model.ToggleSplitViewCommand.Execute(null);
         var left = BindCanvas(model, nameof(MainViewModel.PrimaryDocument));
         var right = BindCanvas(model, nameof(MainViewModel.SecondaryDocument));

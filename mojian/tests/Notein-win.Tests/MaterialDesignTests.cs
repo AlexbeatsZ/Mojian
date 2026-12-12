@@ -55,6 +55,19 @@ public class MaterialDesignTests
             }
             var text = Luminance(palette["TextPrimary"]); var surface = Luminance(palette["WindowBackground"]);
             Assert.True((Math.Max(text, surface) + .05) / (Math.Min(text, surface) + .05) >= 7);
+            void AssertContrast(string label, string fill)
+            {
+                var a = Luminance(palette[label]); var b = Luminance(palette[fill]);
+                Assert.True((Math.Max(a, b) + .05) / (Math.Min(a, b) + .05) >= 4.5, $"{label} on {fill}");
+            }
+
+            AssertContrast("Md_on_primary", "AccentPurple");
+            AssertContrast("Md_on_secondary_container", "SelectedOverlay");
+            AssertContrast("AccentPurple", "ToolbarBackground");
+            AssertContrast("Md_on_error", "Md_error");
+            foreach (var mark in new[] { "ConflictAddText", "ConflictModifyText", "ConflictDeleteText" })
+                foreach (var fill in new[] { "SectionPaneBackground", "ToolbarBackground", "SelectedOverlay" })
+                    AssertContrast(mark, fill);
             Assert.DoesNotContain("PaperBackground", palette.Keys);
         }
         if (seed == 0xFF307B62)
@@ -80,8 +93,10 @@ public class MaterialDesignTests
     {
         using var temp = new TemporaryDirectory();
         var model = new MainViewModel(Path.Combine(temp.Path, "workspace"), new PreferencesStore(Path.Combine(temp.Path, "preferences.json")));
-        var first = model.NotebookTreeRows.OfType<PagePaneRow>().First();
+        var first = model.NotebookTreeRows.OfType<PageTreeRow>().First();
         model.AddNotebook("Other");
+        model.AddPage("Other page", model.LastPageAppearance);
+        Assert.NotEqual(first.NotebookId, model.ActiveWorkspace.Id);
         var active = model.ActiveWorkspace.Id;
         var document = model.FocusedDocument;
         Assert.True(model.RenamePage(first.SectionId, first.Page!.Id, "Renamed"));
@@ -99,7 +114,7 @@ public class MaterialDesignTests
     {
         using var temp = new TemporaryDirectory();
         var model = new MainViewModel(Path.Combine(temp.Path, "workspace"), new PreferencesStore(Path.Combine(temp.Path, "preferences.json")));
-        var first = model.NotebookTreeRows.OfType<PagePaneRow>().First();
+        var first = model.NotebookTreeRows.OfType<PageTreeRow>().First();
         var firstBook = first.NotebookId;
         model.AddNotebook("Other");
         model.AddPage("Other page", model.LastPageAppearance);
@@ -107,10 +122,10 @@ public class MaterialDesignTests
         model.SelectPageCommand.Execute(first);
         Assert.Equal(firstBook, model.ActiveWorkspace.Id);
         Assert.Equal(first.Page!.Id, model.FocusedDocument!.PageId);
-        var selected = Assert.Single(model.NotebookTreeRows.OfType<PagePaneRow>(), row => row.IsSelected);
+        var selected = Assert.Single(model.NotebookTreeRows.OfType<PageTreeRow>(), row => row.IsSelected);
         Assert.Equal(first.Page.Id, selected.Page!.Id);
-        model.ToggleSectionExpandCommand.Execute(first.SectionId);
-        Assert.DoesNotContain(model.NotebookTreeRows.OfType<PagePaneRow>(), row => row.SectionId == first.SectionId);
+        model.ToggleFolderExpandCommand.Execute(first.SectionId);
+        Assert.DoesNotContain(model.NotebookTreeRows.OfType<PageTreeRow>(), row => row.SectionId == first.SectionId);
         Assert.Equal(first.Page.Id, model.FocusedDocument.PageId);
     }
 }

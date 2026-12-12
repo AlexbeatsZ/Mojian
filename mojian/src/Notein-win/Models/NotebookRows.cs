@@ -1,4 +1,5 @@
 using System.Windows;
+using Notein_win.ViewModels;
 
 namespace Notein_win.Models;
 
@@ -51,26 +52,32 @@ public sealed class NotebookPaneRow : INotebookTreeRow
     }
 }
 
-public sealed class PagePaneRow : INotebookTreeRow
+public sealed class PageTreeRow : ObservableObject, INotebookTreeRow
 {
     public string NotebookId { get; init; } = string.Empty;
     private static readonly string[] SectionColors = ["#7719AA", "#185ABD", "#C239B3", "#CA5010"];
 
-    public bool IsHeader { get; init; }
     public string Title { get; init; } = string.Empty;
-    public string Subtitle { get; init; } = string.Empty;
     public string SectionId { get; init; } = string.Empty;
-    public NotePage? Page { get; init; }
+    public required NotePage Page { get; init; }
     public int Depth { get; init; }
     public Thickness Indent => new(25 + Depth * 12, 0, 6, 0);
-    public Thickness Margin => IsHeader ? new Thickness(6, 5, 6, 0) : new Thickness(6, 1, 6, 1);
     public bool IsSelected { get; init; }
-    public bool IsPdf => Page?.IsPdfPage == true;
+    public bool IsPdf => Page.IsPdfPage;
     /// <summary>Sync conflict letter/color for this page (native-sync.md "Conflict review").</summary>
-    public Services.ConflictMark? Conflict { get; set; }
+    private Services.ConflictMark? _conflict;
+    public Services.ConflictMark? Conflict
+    {
+        get => _conflict;
+        set
+        {
+            if (!SetField(ref _conflict, value)) return;
+            OnPropertyChanged(nameof(HasConflict));
+            OnPropertyChanged(nameof(ConflictLetter));
+        }
+    }
     public bool HasConflict => Conflict != null;
     public string ConflictLetter => Conflict is { } mark ? Services.SyncConflictReview.Letter(mark) : string.Empty;
-    public System.Windows.Media.Brush? ConflictBrush => Conflict is { } mark ? ConflictBrushes.For(mark) : null;
     public string SectionColorHex => SectionColors[Math.Abs(Depth + 1) % SectionColors.Length];
     public System.Windows.Media.Brush SectionColorBrush => new System.Windows.Media.SolidColorBrush(
         (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(SectionColorHex));

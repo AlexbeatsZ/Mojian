@@ -161,9 +161,22 @@ public partial class MainWindow
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
         panel.Children.Add(status);
         var window = new Window { Owner = this, Title = "原生同步设置", Width = 540, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+        window.Resources.MergedDictionaries.Add(_chromeColors);
+        window.FontSize = UiTypography.Body;
+        window.SetResourceReference(BackgroundProperty, "ToolbarBackground");
+        window.SetResourceReference(ForegroundProperty, "TextPrimary");
+        status.SetResourceReference(TextBlock.ForegroundProperty, "Md_error");
+        enabled.SetResourceReference(ForegroundProperty, "TextPrimary");
+        foreach (Control field in new Control[] { endpoint, token })
+        {
+            field.SetResourceReference(BackgroundProperty, "WindowBackground");
+            field.SetResourceReference(ForegroundProperty, "TextPrimary");
+            field.SetResourceReference(BorderBrushProperty, "BorderStrong");
+        }
         var saveSettingsInProgress = false;
         window.Closing += (_, args) => { if (saveSettingsInProgress) args.Cancel = true; };
         var clone = new Button { Content = "创建并打开独立副本…", Margin = new Thickness(0, 6, 0, 6) };
+        clone.SetResourceReference(StyleProperty, "MaterialSupportingAction");
         clone.Click += async (_, _) =>
         {
             var picker = new SaveFileDialog { Title = "输入尚不存在的副本目录名", FileName = "Mojian-native", CheckPathExists = true, AddExtension = false };
@@ -185,6 +198,7 @@ public partial class MainWindow
         };
         panel.Children.Add(clone);
         var save = new Button { Content = "保存设置", Margin = new Thickness(0, 6, 0, 0) };
+        save.SetResourceReference(StyleProperty, "MaterialPrimaryAction");
         save.Click += (_, _) =>
         {
             try

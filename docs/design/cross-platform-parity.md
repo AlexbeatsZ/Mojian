@@ -37,7 +37,7 @@ Parity means the same product outcome, not identical operating-system APIs. For 
   bounds and submitting only strokes intersecting the visible viewport to the native renderer.
   Viewport movement must not rescan every input point or rewrite the complete page document; full
   export still renders every stroke.
-- PDF import from the page pane creates one note per file on both clients. Source sheets scroll
+- PDF import through the file tree's new-page dialog creates one note per file on both clients. Source sheets scroll
   vertically within it, share one original asset, and retain individual physical output boundaries.
   Both entries honor the same original/invert/ask policy. See `insert-and-export.md`.
 - Shared `.mjn`, page appearance, object, and asset semantics remain compatible even when the native

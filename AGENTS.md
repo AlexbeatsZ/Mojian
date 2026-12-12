@@ -9,11 +9,14 @@
 
 # Current State
 
-- **2026-12-11 folder review**: folder row selection is independent of the open canvas; disclosure
-  controls expansion. Windows/Android create and paste into the selected or explicit folder, offer
-  the same top-level/nested commands, allow cross-top-level moves, and keep the last deletion empty.
-  Read-only AppKit browses and exports subtrees, restores folder/page IDs independently, and receives
-  validated empty workspaces. Read folder-library.md, workspace-ui.md and macos-readonly-sync.md.
+- **0.9.7/code58 Windows/Android, 0.3.3/code9 macOS**: folder selection is independent of the
+  canvas and disclosure. Create/paste honors the selected or explicit folder, cross-top-level
+  moves preserve IDs, and deleting the last folder leaves an empty library. Windows and Android
+  share dialog/page/action type roles and keep the compact editor. Android retains ordinary folder
+  selection/reload/permissions and `.stfolder` protection after removing retired Syncthing actions.
+  AppKit supports writable v3 folder management and explicit two-way sync on a dedicated Mac
+  copy. Existing read-only connections await activation. Mac acceptance used isolated libraries
+  and loopback only. Read folder-library.md, workspace-ui.md, material-expressive.md and macos-sync.md.
 
 - **2026-12-10 0.9.6/code57**: persistent Notes/Settings rail, Shale-style overlay multi-level tree,
   unchanged canvas width, native tree/context/menu/save models reused; no Search/upper-left duplicate.
@@ -63,15 +66,15 @@
 
 - Material0.9.0 baseline is integrated on master: compact34/50/196 editor, official Android
   loading indicator, Windows official-frame renderer, device-local dynamic/custom/default chrome.
-  Top folders directly hold pages via hidden in-memory adapters. Mac0.3.1/code7 remains receive-only.
+  Top folders directly hold pages via hidden in-memory adapters.
   Earlier release/CI/platform receipts are in December log; physical pen/system-color checks remain open.
 
-- Folder-library v3 is live; no pre-v3 clients or rejected90 pages. Mac0.3.1 remains GET-only
-  for synchronized copies, with its own checkpoint/credentials. Read folder-library.md and
-  macos-readonly-sync.md. Earlier migration/deployment receipts are in November/December logs.
+- Folder-library v3 is live. Do not reintroduce pre-v3 clients or the 90 rejected pages.
+  Earlier migration and deployment receipts are in the November and December logs.
 - User authorized Mojian deployment and future routine updates on 2026-11-25 without repeated
-  approval. Preserve notes/settings/signers/sync. The 2026-11-26 request separately authorizes the Mac
-  read-only sync update; retired iOS stays outside scope.
+  approval. Preserve notes/settings/signers/sync. For this Mac release the user authorized
+  only isolated verification. Keep the real library, existing connection and installed app
+  untouched until the user explicitly directs activation or installation.
 
 - Windows/Android admit file-manager copies with their page-owned assets. Missing assets defer the
   copy as one failed path during sync. Windows/Android resolve page and folder IDs across the library;
@@ -93,9 +96,10 @@
   `%LOCALAPPDATA%/MojianServices/.local/native-sync`. Preserve gateway paths/processes/config/data.
   Product and server release tags are separate. Actual server version receipts are in November log;
   package0.4.0 supports folder entries. Verify live version before changing the backend.
-- Native libraries are Documents/Mojian on OMEN/K70/liuqin, Mac receive-only, ROG backend-only.
-  Never register them with Syncthing. Preserve identities/checkpoints/journals/conflicts and private
-  connection.json. Routes stay in configured order; pins never change global trust. Read native-sync.md.
+- Native libraries are Documents/Mojian on OMEN/K70/liuqin. ROG is backend-only. Mac connections
+  have separate credentials, checkpoints and identities. Keep native workspaces out of Syncthing.
+  Preserve existing identities, checkpoints, journals, conflicts and private connections. Routes
+  stay in configured order and pins are per route. Read native-sync.md and macos-sync.md.
 - ROG sync uses loopback 18742 and HTTPS 18743, composed Dayweave gateway 18781; subscription 18782,
   Dayweave 49732. Do not restart SakuraFrpService or overwrite the original gateway module.
 - User selected restored/tablet659 and declined 90 old editable pages and the phone's divergent
@@ -106,17 +110,14 @@
   never silently recreated. Old migration-path recovery and historical counts are in monthly logs.
 - Incoming partial sync locks editing until journal replay AND repository reload complete.
   Preserve recovery/conflict files and source PDFs; never clear a journal to silence an error.
-- Android/Windows v3 folder moves and deletions use a local reversible journal. Recover it before
+- v3 folder moves and deletions use each client's local reversible journal. Recover it before
   incoming replay, scanning or opening the editor. Read folder-library.md for the commit boundary.
 - Device theme/default template/print settings are local; imported presentation never rewrites source.
 
 # Active Work
 
-- The user requested a writable macOS v3 workspace and two-way native sync on 2026-12-11.
-  The AppKit folder changes and GET-only receiver are the current baseline. The write side is pending.
-
-- v3遗留：K70首次接收、Windows真机导航、真机编辑器冲突审阅、Mac检查点自动回归仍待验证。
-  外部设备改结构后目录编辑仍需重载。Shale同类保存锁审查是另一项目未完成工作。
+- v3 遗留验收包括实际设备导航、冲突审阅与 Mac 真实库双向启用。隔离库可以验证本地恢复、
+  写入和回环传输。实际部署与设备收敛另有验收记录。
 
 - Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
   real-device wallpaper/accent changes remain separate acceptance work. Client installation receipts
@@ -240,7 +241,7 @@ docs/log/2026-11.md and docs/log/2026-12.md.
 - Folder/storage/editor conflicts: docs/design/folder-library.md.
 - Native sync/recovery: docs/design/native-sync.md and sync-server/PROTOCOL.md.
 - Android picker/navigation: docs/design/android-folder-selection.md, android-page-navigation.md.
-- Mac receive-only: docs/design/macos-readonly-sync.md; AppKit: docs/design/macos-client.md.
+- Mac activation/recovery: docs/design/macos-sync.md. AppKit: docs/design/macos-client.md.
 - Export/print/text rendering: docs/design/export-and-print.md, insert-and-export.md.
 - Rendering/performance: docs/design/writing-performance-and-durability.md, handwriting-engine.md.
 - Ink/schema/appearance: docs/design/ink-storage-format.md, stored-ink-appearance.md,

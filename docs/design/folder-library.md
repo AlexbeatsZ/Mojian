@@ -35,7 +35,7 @@ Obsidian): the file system is the hierarchy, a page is a file named by its title
   may add it in memory. The writer omits the adapter folder placement and writes its pages
   beside that folder descriptor. It never creates a same-name or unarchived child folder.
   Keep this adapter hidden in navigation and folder destinations, while root-page destinations,
-  page lookup, copy/delete, metadata, assets and receive-only readers must retain it.
+  page lookup, copy/delete, metadata, assets and synchronized readers must retain it.
 - `.mojian-folder.json` holds the stable id and `sortKey`. A page file is
   `{"version":3,"id","sortKey","page":{createdAt, updatedAt, appearance, PDF fields…},"content":{revision, strokes…}}`.
   `page` (directory metadata) is always written before `content`, so listing a library parses each
@@ -73,19 +73,19 @@ any folder, plus folders. One invalid item is a failed item shown in the UI; oth
 
 ## Empty libraries
 
-Deleting the final top-level folder on Windows or Android leaves the workspace empty and commits
+Deleting the final top-level folder leaves the workspace empty and commits
 a device-local `.mojian/empty-library` record with the exact text `empty-v3\n`. Its publication and
-rollback belong to the structure transaction. Creation, successful reception with live folders and
-a stable scan of a populated library clear the marker. The marker never synchronizes. Empty
+rollback belong to the structure transaction. Adding or successfully receiving live folders
+clears the marker. The marker never synchronizes. Empty
 directories without a valid workspace marker retain the existing explicit create/receive flow.
 
 A synchronized empty workspace requires an established, valid checkpoint, at least one top-level
 tombstone outside hidden paths and retired v2 path shapes, and no surviving visible v3 paths.
 A version-zero, blank, malformed, or unproven manifest cannot empty or initialize a local copy.
 Ordinary workspace/revision validation and the conflict, incoming and deferred receive barriers
-still apply. macOS supports the same deletion history on established read-only copies and keeps
-the normal `.mojian` directory so the empty copy can reopen offline. See `native-sync.md` and
-`macos-readonly-sync.md` for the client-specific boundaries.
+still apply. macOS uses its independent checkpoint and keeps the normal `.mojian` directory
+so the empty copy can reopen offline. See `native-sync.md` and `macos-sync.md` for each client's
+activation and recovery rules.
 
 ## Local structure transactions (Windows and Android)
 
@@ -174,10 +174,10 @@ failure shows its reason with a retry button. A v2 library without sync state is
 pointer to `tools/folder-library` instead of being moved. v3 clients never plan, upload or receive a
 v2 path, so an un-migrated server cannot be damaged by them.
 
-The Mac read-only receiver has no local edits: it receives the migration commit like any update.
-Tombstones delete the v2 files (kept in its recovery folder), folders the server does not list are
-removed once nothing synchronized remains in them, and the first receive runs before the library is
-opened. Read-only opening never writes; folders without an id get one derived from their path.
+The earlier Mac receive-only client applied the v3 migration commit, preserved replaced v2
+files in its recovery folder and removed directories once their synchronized content was gone.
+Mac 0.3.3 opens v3 libraries. Two-way activation requires an eligible v3 root and a confirmed
+baseline, as described in `macos-sync.md`.
 
 A page file whose head cannot be read keeps its place through the head of its previous version
 (`.mojian/previous`), and loading the page recovers the content from there, on every client.

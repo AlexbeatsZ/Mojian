@@ -29,9 +29,12 @@ object WorkspaceNavigationPreferences {
                 val sections = state.optJSONObject("sections")
                 if (sections?.has(section.id) == true) section.expanded = sections.getBoolean(section.id)
             }
-            if (state.isNull("focusedSectionId")) notebook.focusNotebook()
-            else notebook.selectSection(state.optString("focusedSectionId"))
-            notebook.selectPage(state.optString("selectedPageSectionId"), state.optString("selectedPageId"))
+            notebook.restoreLocation(WorkspaceLocation(
+                notebook.id,
+                state.optString("focusedSectionId").takeIf(String::isNotEmpty),
+                state.optString("selectedPageSectionId"),
+                state.optString("selectedPageId"),
+            ))
         }
         library.selectNotebook(root.optString("activeNotebookId"))
         if (root.has("openPageId")) {

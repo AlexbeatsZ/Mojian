@@ -41,7 +41,7 @@ public sealed class AppearancePanel : ContentControl
         if (DataContext is not MainViewModel model) return;
         var appearance = model.ChromeAppearance;
         var stack = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
-        void Heading(string text, double size = 16)
+        void Heading(string text, double size = UiTypography.Section)
         {
             var block = new TextBlock { Text = text, FontSize = size, Margin = new Thickness(0, 20, 0, 12) };
             block.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
@@ -58,7 +58,7 @@ public sealed class AppearancePanel : ContentControl
             System.Windows.Automation.AutomationProperties.SetName(button, label);
             stack.Children.Add(button);
         }
-        Heading("外观", 30);
+        Heading("外观", UiTypography.PageTitle);
         Heading("颜色来源");
         foreach (var (source, label) in new[] { ("system", "系统强调色"), ("custom", "自选主题色"), ("default", "墨紫") })
             Choice(label, appearance.Source == source, () => model.SetChromeAppearance(appearance with { Source = source }));
@@ -74,11 +74,11 @@ public sealed class AppearancePanel : ContentControl
                 swatches.Children.Add(swatch);
             }
             stack.Children.Add(swatches);
-            var input = new TextBox { Text = appearance.Seed, Margin = new Thickness(0, 14, 0, 5), Padding = new Thickness(12), MaxLength = 7 };
+            var input = new TextBox { Text = appearance.Seed, FontSize = UiTypography.Body, Margin = new Thickness(0, 14, 0, 5), Padding = new Thickness(12), MaxLength = 7 };
             System.Windows.Automation.AutomationProperties.SetName(input, "主题色十六进制");
             input.SetResourceReference(ForegroundProperty, "TextPrimary"); input.SetResourceReference(BackgroundProperty, "ToolbarBackground");
             stack.Children.Add(input);
-            var error = new TextBlock { Text = "请输入 #RRGGBB 格式的颜色", Visibility = Visibility.Collapsed, Foreground = Brushes.IndianRed };
+            var error = new TextBlock { Text = "请输入 #RRGGBB 格式的颜色", FontSize = UiTypography.Compact, Visibility = Visibility.Collapsed, Foreground = Brushes.IndianRed };
             stack.Children.Add(error);
             Choice("应用颜色", false, () =>
             {

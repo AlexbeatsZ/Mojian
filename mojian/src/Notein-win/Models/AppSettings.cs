@@ -3,9 +3,7 @@ namespace Notein_win.Models;
 public sealed class WorkspaceSettings
 {
     public int Version { get; set; } = 3;
-    public PagePaneMode PagePaneMode { get; set; } = PagePaneMode.CurrentSection;
     public bool SectionPaneVisible { get; set; } = true;
-    public bool PagePaneVisible { get; set; } = true;
     public bool ZoomLocked { get; set; }
     public bool PredictionEnabled { get; set; } = true;
     public bool UndoDoubleTapRedoEnabled { get; set; } = true;
@@ -48,7 +46,7 @@ public sealed class WorkspaceNavigation
         }),
     };
 
-    public void Restore(NotebookLibrary library, PagePaneMode mode)
+    public void Restore(NotebookLibrary library)
     {
         library.SelectNotebook(ActiveNotebookId);
         foreach (var notebook in library.Notebooks)
@@ -59,7 +57,7 @@ public sealed class WorkspaceNavigation
                 ? local.FocusedSectionId : notebook.FlattenAllSections().FirstOrDefault()?.Id;
             foreach (var section in notebook.FlattenAllSections())
                 if (local.ExpandedSections.TryGetValue(section.Id, out var expanded)) section.Expanded = expanded;
-            notebook.SelectFirstPage(mode);
+            notebook.SelectFirstPage();
             if (notebook.FindPage(local.SelectedPageId, out var folder) is { } page && folder != null)
             {
                 notebook.SelectedPageSectionId = folder.Id;

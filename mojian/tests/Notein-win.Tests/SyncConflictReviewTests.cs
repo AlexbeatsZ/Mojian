@@ -64,6 +64,7 @@ public class SyncConflictReviewTests
                 var draft = AddPageWithStrokes(model, "旧草稿", Waves(2, 1));
                 AddPageWithStrokes(model, "作业 6", []);
                 var notebookId = model.ActiveWorkspace.Id;
+                var homeworkSection = model.ActiveWorkspace.SelectedPageSectionId;
                 string PagePath(NotePage page) => Path.GetRelativePath(root, model.Store.GetPageDocumentPath(notebookId, page.Id)).Replace('\\', '/');
 
                 // The engine's conflict folder: local/<path> and remote/<path> copies.
@@ -97,11 +98,13 @@ public class SyncConflictReviewTests
                     Item(PagePath(draft), File.ReadAllText(model.Store.GetPageDocumentPath(notebookId, draft.Id)), null),
                     Item($".mojian/assets/{homework5.Id}/scan.png", null, "png"),
                 };
+                var originalRows = model.NotebookTreeRows.OfType<PageTreeRow>().ToArray();
                 model.SetSyncConflicts(items);
+                Assert.Equal(originalRows, model.NotebookTreeRows.OfType<PageTreeRow>().ToArray());
 
                 Assert.Equal(new[] { "scan.png", "作业 4", "旧草稿" }, model.SyncConflictRows.Select(row => row.Label));
                 Assert.Equal(new[] { "A", "M", "D" }, model.SyncConflictRows.Select(row => row.Letter));
-                var pageMarks = model.PagePaneRows.Where(row => row.Page != null).ToDictionary(row => row.Page!.Title, row => row.ConflictLetter);
+                var pageMarks = model.NotebookTreeRows.OfType<PageTreeRow>().Where(row => row.SectionId == homeworkSection).ToDictionary(row => row.Title, row => row.ConflictLetter);
                 Assert.Equal("M", pageMarks["作业 4"]);
                 Assert.Equal("M", pageMarks["作业 5"]);
                 Assert.Equal("D", pageMarks["旧草稿"]);
@@ -152,13 +155,15 @@ public class SyncConflictReviewTests
                 window.ResolveSyncConflictAsync(model.SyncConflictRows.Single(row => row.Label == "旧草稿"), NativeSyncChoice.Remote).GetAwaiter().GetResult();
                 Assert.Equal("同步未连接", model.SyncConflictNotice);
 
+                var rowsBeforeClear = model.NotebookTreeRows.OfType<PageTreeRow>().ToArray();
                 model.SetSyncConflicts([]);
                 Idle(window);
+                Assert.Equal(rowsBeforeClear, model.NotebookTreeRows.OfType<PageTreeRow>().ToArray());
                 Assert.False(canvas.IsReviewLocked);
                 Assert.Null(canvas.ConflictPreview);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("SyncConflictBar")).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("SyncConflictChip")).Visibility);
-                Assert.All(model.PagePaneRows, row => Assert.False(row.HasConflict));
+                Assert.All(model.NotebookTreeRows.OfType<PageTreeRow>(), row => Assert.False(row.HasConflict));
             }
             finally
             {

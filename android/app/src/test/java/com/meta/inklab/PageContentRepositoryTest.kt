@@ -226,9 +226,8 @@ class PageContentRepositoryTest {
             assertTrue(java.io.File(notebook, "分区/子分区/二.mojian").isFile)
 
             library.selectNotebook("keep")
-            assertTrue(library.deleteNotebook("delete"))
+            checkNotNull(library.deleteFolder("delete"))
             assertTrue(repository.saveLibrary(library))
-            repository.deleteNotebookData("delete")
 
             assertFalse(notebook.exists())
             assertFalse(root.resolve(".mojian/assets/page-one").exists())
@@ -354,9 +353,9 @@ class PageContentRepositoryTest {
                 {"id":"section","title":"作业","children":[],"pages":[]}]}]}"""))
             val repository = PageContentRepository(root)
             val library = repository.loadLibrary()
-            val notebook = library.activeNotebook()
-            notebook.selectSection("section")
-            val page = notebook.addPage("作业 7")
+            val page = NotePage("homework-7", "作业 7")
+            library.findFolder("section")!!.mutablePages() += page
+            assertTrue(library.openPage(page.id))
             val opened = repository.load("book", page.id)
             val unloaded = PageInsertDocument("book", page.id)
             assertTrue(repository.saveLibrary(library))

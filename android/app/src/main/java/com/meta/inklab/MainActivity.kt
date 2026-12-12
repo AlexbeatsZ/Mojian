@@ -1,9 +1,11 @@
 package com.meta.inklab
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.annotation.SuppressLint
+import android.content.DialogInterface.BUTTON_NEGATIVE
+import android.content.DialogInterface.BUTTON_NEUTRAL
+import android.content.DialogInterface.BUTTON_POSITIVE
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -228,7 +230,6 @@ class MainActivity : Activity() {
     private lateinit var workspaceDestinations: FrameLayout
     private lateinit var settingsDestinationButton: View
     private lateinit var sectionList: LinearLayout
-    private lateinit var pageList: LinearLayout
     private lateinit var addPageButton: TextView
     private lateinit var workspaceChrome: MaterialWorkspaceLayout
     private var chromeAppearance = ChromeAppearance()
@@ -239,7 +240,6 @@ class MainActivity : Activity() {
         }
     }
     private lateinit var navigationPane: View
-    private lateinit var pagePane: View
     private lateinit var rootLayout: LinearLayout
     private lateinit var ribbonTabs: View
     private lateinit var drawingRibbon: View
@@ -260,7 +260,6 @@ class MainActivity : Activity() {
     private lateinit var pageSurfaceBackground: PageSurfaceView
     private lateinit var pageSurfaceForeground: PageSurfaceView
     private lateinit var sectionPaneToggle: View
-    private lateinit var pagePaneToggle: View
     private lateinit var toolbarToggle: View
     private lateinit var fullPageToggle: View
     private lateinit var fullPageToggleIcon: ImageView
@@ -334,11 +333,8 @@ class MainActivity : Activity() {
     private var xiaomiSecondaryPreviewActive = false
     private var xiaomiSecondaryCommitted = false
     private var sectionPaneVisible = true
-    private var pagePaneVisible = true
     private var drawingToolbarVisible = true
     private var fullPageMode = false
-    private var fullPageSectionPaneOpen = false
-    private var fullPagePagePaneOpen = false
     private var activeRibbonPage = RibbonPage.DRAW
     private var darkCanvasActive = true
     private var legacyBackgroundFormat = CanvasBackgroundFormat.GRID_STANDARD
@@ -398,7 +394,7 @@ class MainActivity : Activity() {
                     text = darkTooltipLabel
                     gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setUiTextSize(R.dimen.ui_text_compact)
                     setPadding(dp(8), dp(5), dp(8), dp(5))
                     background = rounded(DARK_TOOLTIP_BACKGROUND, dp(4).toFloat(), DARK_TOOLTIP_BACKGROUND)
                 }
@@ -593,7 +589,7 @@ class MainActivity : Activity() {
         }
         val notice = getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).getString(KEY_LEGACY_NOTICE, null)
         fun show(text: String) { status.text = listOfNotNull("笔记库已改为真实文件夹格式；旧格式文件已移到 .mojian/legacy-v2。", notice, text).joinToString("\n\n") }
-        val retry = android.widget.Button(this).apply { text = "重试"; visibility = View.GONE }
+        val retry = android.widget.Button(this).apply { setUiTextSize(R.dimen.ui_text_body); text = "重试"; visibility = View.GONE }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(30), dp(24), dp(24)); setBackgroundColor(NAV_BACKGROUND)
             addView(indicator, LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(18) })
@@ -626,9 +622,9 @@ class MainActivity : Activity() {
         setContentView(LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(30),dp(24),dp(24));setBackgroundColor(NAV_BACKGROUND)
             addView(TextView(this@MainActivity).apply { text="笔记库暂时无法读取\n${error.message}\n恢复完成前不会打开笔记。原生同步接收日志会在重新加载时离线恢复；共享文件夹请确认传输完整。";setTextColor(TEXT_PRIMARY) })
-            addView(android.widget.Button(this@MainActivity).apply { text="重新加载";setOnClickListener { recreate() } })
-            addView(android.widget.Button(this@MainActivity).apply { text="选择其他笔记文件夹";setOnClickListener { openWorkspaceFolderPicker() } })
-            addView(android.widget.Button(this@MainActivity).apply { text="共享文件夹权限";setOnClickListener { openSharedStoragePermission() } })
+            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="重新加载";setOnClickListener { recreate() } })
+            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="选择其他笔记文件夹";setOnClickListener { openWorkspaceFolderPicker() } })
+            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text="共享文件夹权限";setOnClickListener { openSharedStoragePermission() } })
         })
     }
 
@@ -781,10 +777,17 @@ class MainActivity : Activity() {
     }
 
     private fun showSyncOptions() {
-        AlertDialog.Builder(this).setTitle("笔记同步")
-            .setItems(arrayOf("原生 HTTPS 同步（独立副本）", "打开笔记文件夹", "现有 Syncthing 共享文件夹")) { _, index ->
-                when (index) { 0 -> showNativeSyncOptions(); 1 -> openWorkspaceFolderPicker(); else -> showLegacySyncOptions() }
-            }.setNegativeButton("取消", null).show()
+        val actions = listOf(
+            "原生 HTTPS 同步（独立副本）" to ::showNativeSyncOptions,
+            "选择笔记文件夹" to ::openWorkspaceFolderPicker,
+            "重新加载笔记文件夹" to { refreshSharedWorkspace(true) },
+            "笔记文件夹权限" to ::openSharedStoragePermission,
+        )
+        chromePalette.dialog(this)
+            .setTitle("笔记同步")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+            .setNegativeButton("取消", null)
+            .showStyled(chromePalette, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun applyNativeSyncIncoming(action: () -> Unit): Boolean {
@@ -856,8 +859,8 @@ class MainActivity : Activity() {
         sectionList.addView(
             TextView(this).apply {
                 text = "同步冲突 ${entries.size}"
-                setTextColor(ConflictMark.MODIFY.color)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ConflictMark.MODIFY.colorForBackground(NAV_BACKGROUND))
+                setUiTextSize(R.dimen.ui_text_section)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), 0, dp(7), 0)
@@ -867,6 +870,7 @@ class MainActivity : Activity() {
         val selectedPage = workspace.selectedPageId.takeIf(String::isNotEmpty)
         for (entry in entries) {
             val selected = entry.isPage && entry.notebookId == workspace.id && entry.pageId == selectedPage
+            val backgroundColor = if (selected) SELECTED_LAVENDER else NAV_BACKGROUND
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -876,13 +880,13 @@ class MainActivity : Activity() {
                 setOnClickListener { openConflict(entry) }
                 addView(TextView(this@MainActivity).apply {
                     text = entry.label
-                    setTextColor(entry.mark.color)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(entry.mark.colorForBackground(backgroundColor))
+                    setUiTextSize(R.dimen.ui_text_compact)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER_VERTICAL
                 }, LinearLayout.LayoutParams(0, MATCH, 1f))
-                addView(conflictLetter(this@MainActivity, entry.mark), LinearLayout.LayoutParams(dp(18), MATCH))
+                addView(conflictLetter(this@MainActivity, entry.mark, backgroundColor), LinearLayout.LayoutParams(dp(18), MATCH))
             }
             sectionList.addView(row, LinearLayout.LayoutParams(MATCH, dp(34)).apply { setMargins(dp(5), dp(1), dp(5), dp(1)) })
         }
@@ -890,14 +894,13 @@ class MainActivity : Activity() {
     }
 
     private fun openConflict(entry: ConflictEntry) {
-        val notebook = notebookLibrary.notebooks.firstOrNull { it.id == entry.notebookId }
-        val section = notebook?.allSections()?.firstOrNull { node -> node.pages.any { it.id == entry.pageId } }
-        if (entry.isPage && notebook != null && section != null) {
-            notebookLibrary.selectNotebook(notebook.id)
-            notebook.selectPage(section.id, entry.pageId!!)
+        val page = entry.pageId?.let(notebookLibrary::findPage)
+        if (entry.isPage && page != null && notebookLibrary.openPage(page.page.id)) {
+            notebookLibrary.selectManagementFolder(page.folder.id)
             clearContentSelection()
             persistWorkspacePreferences(saveLibrary = false)
             renderWorkspace()
+            workspaceChrome.dismissDrawer()
         } else showConflictDialog(entry)
     }
 
@@ -957,16 +960,26 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(22), dp(6), dp(22), dp(4))
                     SyncConflictReview.summaryText(entry.item.summary).takeIf(String::isNotEmpty)?.let { summary ->
-                        addView(TextView(this@MainActivity).apply { text = summary; setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(0, 0, 0, dp(6)) })
+                        addView(TextView(this@MainActivity).apply {
+                            text = summary
+                            setTextColor(chromePalette.text)
+                            setUiTextSize(R.dimen.ui_text_body)
+                            setPadding(0, 0, 0, dp(6))
+                        })
                     }
                 }
-                val dialog = AlertDialog.Builder(this)
+                val dialog = chromePalette.dialog(this)
                     .setTitle("${entry.mark.letter}  ${entry.label}")
                     .setView(ScrollView(this).apply { addView(list) })
                     .setPositiveButton("保留本机") { _, _ -> resolveConflict(entry, NativeSyncChoice.LOCAL) }
                     .setNeutralButton("采用服务器") { _, _ -> resolveConflict(entry, NativeSyncChoice.REMOTE) }
                 if (entry.canKeepBoth) dialog.setNegativeButton("两边都要") { _, _ -> resolveConflict(entry, NativeSyncChoice.BOTH) }
-                dialog.show()
+                dialog.showStyled(
+                    chromePalette,
+                    BUTTON_POSITIVE to if (entry.canKeepBoth) DialogAction.SUPPORTING else DialogAction.PRIMARY,
+                    BUTTON_NEUTRAL to if (entry.mark == ConflictMark.DELETE) DialogAction.DESTRUCTIVE else DialogAction.SUPPORTING,
+                    BUTTON_NEGATIVE to DialogAction.PRIMARY,
+                )
             }
         }
     }
@@ -976,9 +989,10 @@ class MainActivity : Activity() {
         val discarded = entry.item.summary?.localOnly ?: 0
         val deletes = entry.item.action == "delete"
         if (choice == NativeSyncChoice.REMOTE && (discarded > 0 || deletes) && !confirmed) {
-            AlertDialog.Builder(this).setMessage(if (deletes) "删除「${entry.label}」？" else "移除本机独有的 $discarded 项？")
+            chromePalette.dialog(this).setMessage(if (deletes) "删除「${entry.label}」？" else "移除本机独有的 $discarded 项？")
                 .setPositiveButton("采用服务器") { _, _ -> resolveConflict(entry, choice, confirmed = true) }
-                .setNegativeButton("取消", null).show()
+                .setNegativeButton("取消", null)
+                .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.DESTRUCTIVE, BUTTON_NEGATIVE to DialogAction.DISMISS)
             return
         }
         if (contentDirty || !pageWrites.isIdle || pageWrites.hasFailures) {
@@ -996,10 +1010,10 @@ class MainActivity : Activity() {
 
     private fun showNativeSyncOptions() {
         runCatching {
-            WorkspaceSyncOptionsDialog(this, pageContentRepository.root, nativeSyncStatus) { configuration, destination ->
+            WorkspaceSyncOptionsDialog(this, chromePalette, pageContentRepository.root, nativeSyncStatus) { configuration, destination ->
                 if (!saveBoundPageSession() || !persistWorkspacePreferences()) return@WorkspaceSyncOptionsDialog
                 val source = pageContentRepository.root
-                val progress = AlertDialog.Builder(this).setMessage(if (destination == null) "正在保存同步设置…" else "正在创建独立同步副本，原笔记保持不变…")
+                val progress = chromePalette.dialog(this).setMessage(if (destination == null) "正在保存同步设置…" else "正在创建独立同步副本，原笔记保持不变…")
                     .setCancelable(false).create()
                 progress.show()
                 nativeSyncController.pause()
@@ -1030,14 +1044,6 @@ class MainActivity : Activity() {
         }.onFailure { Toast.makeText(this, it.message, Toast.LENGTH_LONG).show() }
     }
 
-    private fun showLegacySyncOptions() {
-        AlertDialog.Builder(this).setTitle("Syncthing 共享笔记库")
-            .setMessage("通过系统文件夹选择器打开 Syncthing 同步的笔记文件夹。同一本笔记请轮流编辑，切换设备前等待同步完成。不要在同一文件夹启用原生同步。")
-            .setNeutralButton("文件夹权限") { _,_->openSharedStoragePermission() }
-            .setNegativeButton("重新加载") { _,_->refreshSharedWorkspace(true) }
-            .setPositiveButton("选择文件夹") { _,_->openWorkspaceFolderPicker() }.show()
-    }
-
     private fun showWorkspaceSelection() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1047,9 +1053,10 @@ class MainActivity : Activity() {
                 text = "选择笔记文件夹\n打开已有墨笺笔记库，或选择空文件夹新建。不会自动选择目录，也不会搬动或覆盖原笔记。选择后会记住，下次直接打开。"
                 setTextColor(TEXT_PRIMARY)
             })
-            addView(android.widget.Button(this@MainActivity).apply { text = "选择文件夹"; setOnClickListener { openWorkspaceFolderPicker() } })
+            addView(android.widget.Button(this@MainActivity).apply { setUiTextSize(R.dimen.ui_text_body); text = "选择文件夹"; setOnClickListener { openWorkspaceFolderPicker() } })
             if (getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).contains(KEY_NOTEBOOK_LIBRARY)) {
                 addView(android.widget.Button(this@MainActivity).apply {
+                    setUiTextSize(R.dimen.ui_text_body)
                     text = "继续应用内原有笔记"
                     setOnClickListener { activateWorkspaceFolder(filesDir, legacyPrivate = true) }
                 })
@@ -1062,12 +1069,12 @@ class MainActivity : Activity() {
         runCatching {
             check(!workspaceLoaded || saveBoundPageSession()) { "笔记未保存，无法切换笔记库" }
             if (!hasSharedStorageAccess()) {
-                AlertDialog.Builder(this).setTitle("允许访问笔记文件夹")
+                chromePalette.dialog(this).setTitle("允许访问笔记文件夹")
                     .setMessage("墨笺需要 Android 11 或更高版本的所有文件访问权限，以直接编辑所选本地文件夹并安全同步。不会自动选择或移动任何笔记。授权后继续选择文件夹。")
                     .setNegativeButton("取消", null).setPositiveButton("去授权") { _, _ ->
                         waitingForFolderPermission = true
                         openSharedStoragePermission()
-                    }.show()
+                    }.showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEGATIVE to DialogAction.DISMISS)
                 return
             }
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
@@ -1088,8 +1095,9 @@ class MainActivity : Activity() {
             if (FolderLibrary(target).isLibrary()) activateWorkspaceFolder(target)
             else {
                 require(target.list()?.isEmpty() == true) { "此目录不是墨笺笔记库；请选择现有墨笺笔记库，或空文件夹" }
-                AlertDialog.Builder(this).setTitle("在空文件夹新建笔记库？").setMessage(target.path)
-                    .setNegativeButton("取消", null).setPositiveButton("新建并打开") { _, _ -> activateWorkspaceFolder(target, create = true) }.show()
+                chromePalette.dialog(this).setTitle("在空文件夹新建笔记库？").setMessage(target.path)
+                    .setNegativeButton("取消", null).setPositiveButton("新建并打开") { _, _ -> activateWorkspaceFolder(target, create = true) }
+                    .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEGATIVE to DialogAction.DISMISS)
             }
         }.onFailure { Toast.makeText(this, it.message, Toast.LENGTH_LONG).show() }
     }
@@ -1231,7 +1239,7 @@ class MainActivity : Activity() {
                 val bounds = android.graphics.Rect()
                 return view.getGlobalVisibleRect(bounds) && bounds.contains(event.rawX.toInt(), event.rawY.toInt())
             }
-            if (!inside(navigationPane) && !inside(pagePane)) return true
+            if (!inside(navigationPane)) return true
         }
         return super.dispatchTouchEvent(event)
     }
@@ -1485,11 +1493,15 @@ class MainActivity : Activity() {
     }
 
     private fun cyclePage(direction: Int) {
-        val pages = workspace.pagePaneRows().filterIsInstance<PagePaneRow.PageItem>()
+        val current = notebookLibrary.findPage(workspace.selectedPageId)
+        val folder = current?.folder ?: notebookLibrary.managementFolder() ?: return
+        val pages = folder.pages
         if (pages.isEmpty()) return
-        val current = pages.indexOfFirst { it.page.id == workspace.selectedPageId }.takeIf { it >= 0 } ?: 0
-        val next = (current + direction).mod(pages.size)
-        workspace.selectPage(pages[next].sectionId, pages[next].page.id)
+        val index = pages.indexOfFirst { it.id == current?.page?.id }
+        val next = if (index >= 0) (index + direction).mod(pages.size)
+            else if (direction < 0) pages.lastIndex else 0
+        notebookLibrary.openPage(pages[next].id)
+        notebookLibrary.selectManagementFolder(folder.id)
         persistWorkspacePreferences(saveLibrary = false)
         renderWorkspace()
     }
@@ -1611,7 +1623,6 @@ class MainActivity : Activity() {
             "view:paper:A4" -> { updateCurrentPageView { it.paperSize = PaperSize.A4; it.a4PageCount = it.a4PageCount.coerceAtLeast(1) }; true }
             "view:paper:BOUNDLESS" -> { updateCurrentPageView { it.paperSize = PaperSize.BOUNDLESS }; true }
             "view:section-pane" -> { toggleSectionPane(); true }
-            "view:page-pane" -> { togglePagePane(); true }
             "view:previous-page" -> { cyclePage(-1); true }
             "view:next-page" -> { cyclePage(1); true }
             else -> false
@@ -1652,7 +1663,7 @@ class MainActivity : Activity() {
         // Display-only: it must never consume canvas touches or open configuration (settings owns that).
         nativeSyncStatusView = PassiveStatusView(this).apply {
             text = nativeSyncStatus
-            textSize = 11f
+            setUiTextSize(R.dimen.ui_text_caption)
             maxLines = 1
             maxWidth = dp(430)
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1664,8 +1675,6 @@ class MainActivity : Activity() {
 
         navigationPane = buildNavigationPane()
         // Legacy navigation bindings remain adapters for shortcuts/settings; there is one visible tree.
-        pagePane = View(this)
-        pageList = LinearLayout(this)
         // Keep one destination rail outside the notes/settings hosts, including full-page mode.
         navigationRail = buildNavigationRail()
         val canvasArea = FrameLayout(this).apply {
@@ -1673,10 +1682,14 @@ class MainActivity : Activity() {
             addView(nativeSyncStatusView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply {
                 marginStart = 0
             })
-            conflictReviewBar = ConflictReviewBar(this@MainActivity).apply { visibility = View.GONE }
-            addView(conflictReviewBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
+            conflictReviewBar = ConflictReviewBar(this@MainActivity, conflictBarPalette()).apply { visibility = View.GONE }
+            addView(conflictReviewBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(8)
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            })
             conflictChip = PassiveStatusView(this@MainActivity).apply {
-                textSize = 11f
+                setUiTextSize(R.dimen.ui_text_caption)
                 setTextColor(ConflictMark.MODIFY.color)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 background = rounded(0xEE232323.toInt(), 0f, Color.TRANSPARENT)
@@ -1705,6 +1718,7 @@ class MainActivity : Activity() {
         next.save(this)
         setTheme(if (next.isDark(this)) R.style.Theme_Mojian_Material else R.style.Theme_Mojian_Material_Light)
         chromePalette = ChromePalette.create(this, next)
+        conflictReviewBar?.applyPalette(conflictBarPalette())
         window.statusBarColor = TITLE_PURPLE
         window.navigationBarColor = NAV_BACKGROUND
         if (!::rootLayout.isInitialized) return
@@ -1759,6 +1773,9 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun conflictBarPalette(): ChromePalette =
+        ChromePalette.create(this, chromeAppearance.copy(mode = "dark"))
+
     private fun showAppearanceSettings() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -1773,15 +1790,15 @@ class MainActivity : Activity() {
             val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(24)) }
             scroll.addView(content)
             layout.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            fun label(text: String, size: Float = 14f) = TextView(this).apply {
-                this.text = text; textSize = size; setTextColor(TEXT_PRIMARY)
+            fun label(text: String, @androidx.annotation.DimenRes role: Int = R.dimen.ui_text_body) = TextView(this).apply {
+                this.text = text; setUiTextSize(role); setTextColor(TEXT_PRIMARY)
                 setPadding(0, dp(12), 0, dp(12))
             }
-            content.addView(label("外观", 30f))
+            content.addView(label("外观", R.dimen.ui_text_page_title))
             content.addView(label("颜色来源"))
             fun choice(text: String, selected: Boolean, refresh: Boolean = true, action: () -> Unit) {
                 content.addView(com.google.android.material.button.MaterialButton(this).apply {
-                    this.text = text; isAllCaps = false; textSize = 14f
+                    this.text = text; isAllCaps = false; setUiTextSize(R.dimen.ui_text_body)
                     setTextColor(if (selected) chromePalette.onSelected else TEXT_PRIMARY)
                     backgroundTintList = ColorStateList.valueOf(if (selected) SELECTED_LAVENDER else TOOLBAR_BACKGROUND)
                     cornerRadius = dp(22)
@@ -1793,7 +1810,7 @@ class MainActivity : Activity() {
                 choice(name, chromeAppearance.source == id) { applyChromeAppearance(chromeAppearance.copy(source = id)) }
             }
             if (chromeAppearance.source == "system" && !com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
-                content.addView(label("此设备未提供系统动态配色，当前使用墨紫。", 12f))
+                content.addView(label("此设备未提供系统动态配色，当前使用墨紫。", R.dimen.ui_text_caption))
             }
             if (chromeAppearance.source == "custom") {
                 content.addView(label("自定义颜色"))
@@ -1808,6 +1825,7 @@ class MainActivity : Activity() {
                 }
                 content.addView(colors)
                 val input = EditText(this).apply {
+                    setUiTextSize(R.dimen.ui_text_body)
                     setSingleLine(); setText(String.format("#%06X", chromeAppearance.seed and 0xFFFFFF))
                     contentDescription = "主题色十六进制"
                     setTextColor(TEXT_PRIMARY)
@@ -1902,7 +1920,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = "文件夹信息"
                             setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                            setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(46)),
@@ -1911,7 +1929,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = "笔记文件夹：${pageContentRepository.root.absolutePath}"
                             setTextColor(TEXT_SECONDARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            setUiTextSize(R.dimen.ui_text_caption)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(40)),
                     )
@@ -1929,7 +1947,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(8), 0)
             setTextColor(if (selected) TEXT_PRIMARY else TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setUiTextSize(R.dimen.ui_text_compact)
             typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
             background =
                 if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), ACCENT_PURPLE)
@@ -1981,7 +1999,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = "墨笺选项"
                             setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                            setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(54)),
@@ -2090,10 +2108,16 @@ class MainActivity : Activity() {
                         settingsRow("笔记文件夹", "打开已有墨笺笔记库，或选择空文件夹新建。", folderValue),
                         LinearLayout.LayoutParams(MATCH, dp(72)),
                     )
-                    val legacySyncValue = settingsValueButton("设置")
-                    legacySyncValue.setOnClickListener { showLegacySyncOptions() }
+                    val reloadFolder = settingsValueButton("重新加载")
+                    reloadFolder.setOnClickListener { refreshSharedWorkspace(true) }
                     addView(
-                        settingsRow("Syncthing 共享文件夹", "文件夹权限、重新加载或选择共享笔记库；不要与原生同步共用同一文件夹。", legacySyncValue),
+                        settingsRow("重新加载笔记文件夹", "重新扫描当前文件夹中的笔记。", reloadFolder),
+                        LinearLayout.LayoutParams(MATCH, dp(72)),
+                    )
+                    val folderPermission = settingsValueButton("设置")
+                    folderPermission.setOnClickListener { openSharedStoragePermission() }
+                    addView(
+                        settingsRow("笔记文件夹权限", "授予或检查本机存储访问权限。", folderPermission),
                         LinearLayout.LayoutParams(MATCH, dp(72)),
                     )
                 }
@@ -2136,7 +2160,7 @@ class MainActivity : Activity() {
                             text = "整页视图快捷工具栏"
                             gravity = Gravity.CENTER_VERTICAL
                             setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                            setUiTextSize(R.dimen.ui_text_section)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
                         LinearLayout.LayoutParams(0, MATCH, 1f),
@@ -2146,7 +2170,7 @@ class MainActivity : Activity() {
                             text = "${fullPageToolbarConfig.ids.size} 个按钮"
                             gravity = Gravity.CENTER
                             setTextColor(TEXT_SECONDARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            setUiTextSize(R.dimen.ui_text_caption)
                         },
                         LinearLayout.LayoutParams(dp(86), MATCH),
                     )
@@ -2163,7 +2187,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = "点击“添加”会把按钮放到快捷栏末尾；点击“移除”会立即从整页视图隐藏。"
                             setTextColor(TEXT_SECONDARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            setUiTextSize(R.dimen.ui_text_caption)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(36)),
                     )
@@ -2200,7 +2224,7 @@ class MainActivity : Activity() {
                     text = descriptor.label
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setUiTextSize(R.dimen.ui_text_compact)
                 },
                 LinearLayout.LayoutParams(0, MATCH, 1f),
             )
@@ -2209,7 +2233,7 @@ class MainActivity : Activity() {
                     text = if (selected) "移除" else "添加"
                     gravity = Gravity.CENTER
                     setTextColor(if (selected) TEXT_SECONDARY else ACCENT_PURPLE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setUiTextSize(R.dimen.ui_text_body)
                     setOnClickListener {
                         if (selected) fullPageToolbarConfig.remove(descriptor.id) else fullPageToolbarConfig.add(descriptor.id)
                         persistFullPageToolbarIds()
@@ -2240,13 +2264,9 @@ class MainActivity : Activity() {
             if (pdfPrintoutDisplayMode == ImageImportDisplayMode.ASK) pdfPrintoutDisplayMode = ImageImportDisplayMode.INVERT
         }
         sectionPaneVisible = prefs.getBoolean(KEY_SECTION_PANE_VISIBLE, true)
-        pagePaneVisible = prefs.getBoolean(KEY_PAGE_PANE_VISIBLE, true)
         panoramaSensitivity = prefs.getFloat(KEY_PANORAMA_SENSITIVITY, 1f).coerceIn(MINIMUM_PANORAMA_SENSITIVITY, MAXIMUM_PANORAMA_SENSITIVITY)
         zoomLocked = prefs.getBoolean(KEY_ZOOM_LOCKED, false)
 
-        val modeStr = prefs.getString(KEY_PAGE_PANE_MODE, PagePaneMode.CURRENT_SECTION.name)
-        val mode = runCatching { PagePaneMode.valueOf(modeStr ?: "") }.getOrDefault(PagePaneMode.CURRENT_SECTION)
-        notebookLibrary.setPagePaneMode(mode)
 
         val shelfJson = prefs.getString(KEY_TOOL_SHELF, "")
         if (!shelfJson.isNullOrBlank()) {
@@ -2293,7 +2313,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = "快捷键"
                             setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                            setUiTextSize(R.dimen.ui_text_page_title)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(54)),
@@ -2351,14 +2371,14 @@ class MainActivity : Activity() {
                     text = "$current ms"
                     gravity = Gravity.CENTER_VERTICAL or Gravity.END
                     setTextColor(ACCENT_PURPLE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setUiTextSize(R.dimen.ui_text_caption)
                 }
             addView(
                 TextView(this@MainActivity).apply {
                     text = title
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setUiTextSize(R.dimen.ui_text_compact)
                 },
                 LinearLayout.LayoutParams(dp(100), MATCH),
             )
@@ -2399,7 +2419,7 @@ class MainActivity : Activity() {
                     text = title
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setUiTextSize(R.dimen.ui_text_compact)
                 },
                 LinearLayout.LayoutParams(0, MATCH, 1f),
             )
@@ -2496,7 +2516,7 @@ class MainActivity : Activity() {
                     text = descriptor.label
                     gravity = Gravity.CENTER_VERTICAL
                     setTextColor(TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setUiTextSize(R.dimen.ui_text_caption)
                 },
                 LinearLayout.LayoutParams(0, MATCH, 1f),
             )
@@ -2512,7 +2532,7 @@ class MainActivity : Activity() {
                     text = "×"
                     gravity = Gravity.CENTER
                     setTextColor(if (chord == null) TEXT_SECONDARY else TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    setUiTextSize(R.dimen.ui_text_body)
                     isEnabled = chord != null
                     setOnClickListener {
                         keyboardShortcutSettings.clear(descriptor.id)
@@ -2536,7 +2556,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = "设置 ${descriptor.label}"
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                        setUiTextSize(R.dimen.ui_text_dialog_title)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     },
                     LinearLayout.LayoutParams(MATCH, dp(38)),
@@ -2545,7 +2565,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = "按下新的组合键"
                         setTextColor(TEXT_SECONDARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setUiTextSize(R.dimen.ui_text_body)
                         gravity = Gravity.CENTER_VERTICAL
                     },
                     LinearLayout.LayoutParams(MATCH, dp(42)),
@@ -2555,7 +2575,7 @@ class MainActivity : Activity() {
                         text = "取消"
                         gravity = Gravity.CENTER
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setUiTextSize(R.dimen.ui_text_compact)
                         background = rounded(Color.rgb(48, 48, 48), dp(3).toFloat(), BORDER_COLOR)
                         setOnClickListener { capture.dismiss() }
                     },
@@ -2603,22 +2623,11 @@ class MainActivity : Activity() {
             notebookLibrary.selectNotebook(activeNotebookId)
         }
         val focusedSectionId = prefs.getString(KEY_FOCUSED_SECTION_ID, null)
-        if (focusedSectionId != null) {
-            if (focusedSectionId.isNotEmpty() && workspace.allSections().any { it.id == focusedSectionId }) {
-                workspace.selectSection(focusedSectionId)
-            } else {
-                workspace.focusNotebook()
-            }
-        }
-        val selectedPageId = prefs.getString(KEY_SELECTED_PAGE_ID, "")
-        if (!selectedPageId.isNullOrEmpty()) {
-            for (section in workspace.allSections()) {
-                if (section.pages.any { it.id == selectedPageId }) {
-                    workspace.selectPage(section.id, selectedPageId)
-                    break
-                }
-            }
-        }
+        val selectedPageId = prefs.getString(KEY_SELECTED_PAGE_ID, "").orEmpty()
+        if (selectedPageId.isNotEmpty()) notebookLibrary.openPage(selectedPageId)
+        else if (focusedSectionId != null) workspace.restoreLocation(WorkspaceLocation(
+            workspace.id, focusedSectionId.takeIf(String::isNotEmpty), "", "",
+        ))
         val savedBg = prefs.getString(KEY_BACKGROUND_FORMAT, CanvasBackgroundFormat.GRID_STANDARD.name)
         legacyBackgroundFormat =
             runCatching { CanvasBackgroundFormat.valueOf(savedBg ?: "") }
@@ -2721,8 +2730,6 @@ class MainActivity : Activity() {
             .putString(KEY_PDF_PRINTOUT_DISPLAY_MODE, pdfPrintoutDisplayMode.name)
             .putInt(KEY_DARK_IMAGE_POLICY_VERSION, 1)
             .putBoolean(KEY_SECTION_PANE_VISIBLE, sectionPaneVisible)
-            .putBoolean(KEY_PAGE_PANE_VISIBLE, pagePaneVisible)
-            .putString(KEY_PAGE_PANE_MODE, workspace.pagePaneMode.name)
             .putFloat(KEY_PANORAMA_SENSITIVITY, panoramaSensitivity)
             .putBoolean(KEY_ZOOM_LOCKED, zoomLocked)
             .putString(KEY_KEYBOARD_SHORTCUTS, keyboardShortcutSettings.toJson())
@@ -2822,7 +2829,7 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setUiTextSize(R.dimen.ui_text_compact)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
 
@@ -2838,7 +2845,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = title
                             setTextColor(TEXT_PRIMARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setUiTextSize(R.dimen.ui_text_compact)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(28)),
                     )
@@ -2846,7 +2853,7 @@ class MainActivity : Activity() {
                         TextView(this@MainActivity).apply {
                             text = description
                             setTextColor(TEXT_SECONDARY)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                            setUiTextSize(R.dimen.ui_text_caption)
                         },
                         LinearLayout.LayoutParams(MATCH, dp(26)),
                     )
@@ -2861,7 +2868,7 @@ class MainActivity : Activity() {
             text = value
             gravity = Gravity.CENTER
             setTextColor(ACCENT_PURPLE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setUiTextSize(R.dimen.ui_text_compact)
             background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
         }
 
@@ -2964,7 +2971,6 @@ class MainActivity : Activity() {
             setBackgroundColor(TITLE_PURPLE)
             setPadding(0, dp(4), 0, 0)
             sectionPaneToggle = railToggleButton("notebook", "笔记") { showNotes() }
-            pagePaneToggle = View(this@MainActivity)
             addView(sectionPaneToggle)
             settingsDestinationButton = railToggleButton("settings", "设置") { showBackstage() }
             addView(settingsDestinationButton)
@@ -3166,7 +3172,7 @@ class MainActivity : Activity() {
                 compoundDrawablePadding = dp(2)
             }
             setTextColor(TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setUiTextSize(R.dimen.ui_text_compact)
             maxLines = 1
             background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
             setOnClickListener { performHomeCommand(command, this) }
@@ -3581,15 +3587,18 @@ class MainActivity : Activity() {
                         text = if (tab == PageCreationTab.PAGE) "页" else "PDF"
                         gravity = Gravity.CENTER
                         setTextColor(if (selected) ACCENT_PURPLE else TEXT_SECONDARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setUiTextSize(R.dimen.ui_text_body)
+                        minimumHeight = dp(38)
+                        setPadding(dp(6), dp(6), dp(6), dp(6))
                         typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        background = if (selected) bottomBorderDrawable(Color.TRANSPARENT, ACCENT_PURPLE) else rounded(Color.TRANSPARENT, 0f, Color.TRANSPARENT)
+                        isSelected = selected
+                        if (selected) background = pageTemplateTabIndicator()
                         setOnClickListener {
                             activeTab = tab
                             renderDialog()
                         }
                     },
-                    LinearLayout.LayoutParams(0, dp(38), 1f),
+                    LinearLayout.LayoutParams(0, MATCH, 1f),
                 )
             }
             optionsHost.removeAllViews()
@@ -3657,7 +3666,7 @@ class MainActivity : Activity() {
             actionHost.removeAllViews()
             actionHost.addView(
                 dialogActionButton("取消", primary = false) { dialog.dismiss() },
-                LinearLayout.LayoutParams(dp(72), dp(36)).apply { marginEnd = dp(8) },
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) },
             )
             actionHost.addView(
                 dialogActionButton(if (activeTab == PageCreationTab.PAGE) "创建" else "选择", primary = true) {
@@ -3674,7 +3683,7 @@ class MainActivity : Activity() {
                         createPageFromTemplate(folderId, settings) { dialog.dismiss() }
                     }
                 },
-                LinearLayout.LayoutParams(dp(72), dp(36)),
+                LinearLayout.LayoutParams(WRAP, WRAP),
             )
         }
 
@@ -3682,20 +3691,20 @@ class MainActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(18), dp(14), dp(18), dp(14))
-                background = rounded(TOOLBAR_BACKGROUND, dp(4).toFloat(), BORDER_STRONG)
+                background = rounded(chromePalette.high, dp(24).toFloat(), BORDER_STRONG)
                 addView(
                     TextView(this@MainActivity).apply {
                         text = "新建页面"
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        setUiTextSize(R.dimen.ui_text_dialog_title)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         gravity = Gravity.CENTER_VERTICAL
                     },
-                    LinearLayout.LayoutParams(MATCH, dp(34)),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
                 )
-                addView(tabHost, LinearLayout.LayoutParams(MATCH, dp(38)))
+                addView(tabHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
                 addView(optionsHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-                addView(actionHost, LinearLayout.LayoutParams(MATCH, dp(42)).apply { topMargin = dp(8) })
+                addView(actionHost, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
             }
         renderDialog()
         dialog.setContentView(root)
@@ -3735,7 +3744,7 @@ class MainActivity : Activity() {
                         text = paperSize.menuLabel
                         gravity = Gravity.CENTER
                         setTextColor(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setUiTextSize(R.dimen.ui_text_caption)
                     },
                     LinearLayout.LayoutParams(MATCH, dp(20)),
                 )
@@ -3766,7 +3775,7 @@ class MainActivity : Activity() {
                 TextView(this@MainActivity).apply {
                     text = value
                     setTextColor(TEXT_PRIMARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setUiTextSize(R.dimen.ui_text_compact)
                     gravity = Gravity.CENTER_VERTICAL
                 },
                 LinearLayout.LayoutParams(0, MATCH, 1f),
@@ -3812,23 +3821,10 @@ class MainActivity : Activity() {
             setDarkTooltip(this, color.description)
         }
 
-    private fun dialogActionButton(
-        label: String,
-        primary: Boolean,
-        action: () -> Unit,
-    ): TextView =
-        TextView(this).apply {
+    private fun dialogActionButton(label: String, primary: Boolean, action: () -> Unit) =
+        com.google.android.material.button.MaterialButton(this).apply {
             text = label
-            gravity = Gravity.CENTER
-            setTextColor(if (primary) Color.rgb(30, 20, 34) else TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background =
-                rounded(
-                    if (primary) ACCENT_PURPLE else chromePalette.high,
-                    dp(2).toFloat(),
-                    if (primary) ACCENT_PURPLE else BORDER_STRONG,
-                )
+            styleDialogAction(chromePalette, if (primary) DialogAction.PRIMARY else DialogAction.DISMISS)
             setOnClickListener { action() }
         }
 
@@ -3869,45 +3865,6 @@ class MainActivity : Activity() {
                 addView(sectionList, ViewGroup.LayoutParams(MATCH, WRAP))
             }, LinearLayout.LayoutParams(MATCH, 0, 1f))
         }
-
-    private fun buildPagePane(): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(PAGE_LIST_BACKGROUND)
-            addView(
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(8), 0, dp(6), 0)
-                    addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-                    addPageButton =
-                        titleIconButton("add", "新建页面") { _ ->
-                            if (notebookLibrary.managementFolder() != null) {
-                                showNewPageTemplateDialog()
-                            } else {
-                                Toast.makeText(this@MainActivity, "文件夹下无法直接创建页面，请先在左侧选择或新建文件夹", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    addView(
-                        addPageButton,
-                        LinearLayout.LayoutParams(dp(38), dp(38)),
-                    )
-                },
-                LinearLayout.LayoutParams(MATCH, dp(48)),
-            )
-            pageList =
-                LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setOnDragListener { list, event -> handlePageListDrag(list as LinearLayout, event) }
-                }
-            addView(
-                ScrollView(this@MainActivity).apply {
-                    isFillViewport = true
-                    addView(pageList, ViewGroup.LayoutParams(MATCH, WRAP))
-                },
-                LinearLayout.LayoutParams(MATCH, 0, 1f),
-            )
-        }.also { it.background = bordered(PAGE_LIST_BACKGROUND, BORDER_COLOR, 0f) }
 
     private fun buildSplitCanvasHost(): View {
         splitCanvasHost =
@@ -4356,7 +4313,7 @@ class MainActivity : Activity() {
                 addView(TextView(this@MainActivity).apply {
                     text = label
                     setTextColor(if (selected) chromePalette.onSelected else TEXT_PRIMARY)
-                    textSize = 12f
+                    setUiTextSize(R.dimen.ui_text_compact)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, WRAP, 1f))
@@ -4400,7 +4357,8 @@ class MainActivity : Activity() {
                 val source = PageRowTag(folder.notebook.id, folder.id, page.id)
                 pageRow.tag = source
                 pageConflictMark(folder.notebook.id, page.id)?.let { mark ->
-                    pageRow.addView(conflictLetter(this, mark), LinearLayout.LayoutParams(dp(18), MATCH))
+                    val backgroundColor = if (selected) SELECTED_LAVENDER else NAV_BACKGROUND
+                    pageRow.addView(conflictLetter(this, mark, backgroundColor), LinearLayout.LayoutParams(dp(18), MATCH))
                 }
                 if (page.pdfPage != null) pageRow.addView(TextView(this).apply {
                     text = "PDF"; textSize = 9f; setTextColor(TEXT_SECONDARY)
@@ -4422,102 +4380,6 @@ class MainActivity : Activity() {
         renderSections()
         applySelectedPageAppearance()
         updateConflictReview()
-    }
-
-    private fun addRecursiveSectionHeader(row: PagePaneRow.SectionHeader) {
-        val item =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(9 + row.depth * 13), 0, dp(8), 0)
-                setBackgroundColor(chromePalette.container)
-                addView(
-                    View(this@MainActivity).apply {
-                        background = rounded(sectionAccent(row.depth + 1), dp(1).toFloat(), sectionAccent(row.depth + 1))
-                    },
-                    LinearLayout.LayoutParams(dp(3), dp(18)).apply { marginEnd = dp(8) },
-                )
-                addView(
-                    TextView(this@MainActivity).apply {
-                        text = row.section.title
-                        setTextColor(TEXT_SECONDARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                        maxLines = 1
-                        gravity = Gravity.CENTER_VERTICAL
-                    },
-                    LinearLayout.LayoutParams(0, MATCH, 1f),
-                )
-            }
-        installNavigationLongPressAndDrag(item, payload = null) {
-            notebookLibrary.findFolder(row.section.id)?.let { showFolderMenu(item, it) }
-        }
-        pageList.addView(item, LinearLayout.LayoutParams(MATCH, dp(32)).apply { setMargins(dp(6), dp(5), dp(6), 0) })
-    }
-
-    private fun addPageRow(row: PagePaneRow.PageItem) {
-        val page = row.page
-        val selected = page.id == workspace.selectedPageId && row.sectionId == workspace.selectedPageSectionId
-        val conflict = pageConflictMark(workspace.id, page.id)
-        val item =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(13 + row.depth * 13), dp(7), dp(10), dp(6))
-                background =
-                    if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), SELECTED_LAVENDER)
-                    else rounded(Color.TRANSPARENT, dp(2).toFloat(), Color.TRANSPARENT)
-                addView(
-                    LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        addView(
-                            TextView(this@MainActivity).apply {
-                                text = page.title
-                                setTextColor(conflict?.color ?: TEXT_PRIMARY)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                                typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
-                                maxLines = 1
-                            },
-                            LinearLayout.LayoutParams(0, MATCH, 1f),
-                        )
-                        if (page.pdfPage != null) {
-                            addView(
-                                TextView(this@MainActivity).apply {
-                                    text = "PDF"
-                                    gravity = Gravity.CENTER
-                                    setTextColor(Color.rgb(130, 130, 130))
-                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-                                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                                },
-                                LinearLayout.LayoutParams(dp(30), MATCH),
-                            )
-                        }
-                        if (conflict != null) addView(conflictLetter(this@MainActivity, conflict), LinearLayout.LayoutParams(dp(18), MATCH))
-                    },
-                    LinearLayout.LayoutParams(MATCH, dp(22)),
-                )
-                addView(
-                    TextView(this@MainActivity).apply {
-                        text = page.subtitle
-                        setTextColor(TEXT_SECONDARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                    },
-                    LinearLayout.LayoutParams(MATCH, dp(18)),
-                )
-                setOnClickListener {
-                    workspace.selectPage(row.sectionId, page.id)
-                    persistWorkspacePreferences(saveLibrary = false)
-                    renderPages()
-                }
-            }
-        val source = PageRowTag(workspace.id, row.sectionId, page.id)
-        item.tag = source
-        installNavigationLongPressAndDrag(
-            item,
-            NavigationDragPayload.Page(source),
-        ) { showPageMenu(item, workspace, row.sectionId, page) }
-        pageList.addView(item, LinearLayout.LayoutParams(MATCH, dp(58)).apply { setMargins(dp(6), dp(1), dp(6), dp(1)) })
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -4725,16 +4587,17 @@ class MainActivity : Activity() {
         val input =
             EditText(this).apply {
                 setText(currentValue)
+                styleDialogField(chromePalette)
                 selectAll()
                 setSingleLine(true)
                 setPadding(dp(18), dp(8), dp(18), dp(8))
             }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle(title)
             .setView(input)
             .setPositiveButton(accept) { _, _ -> onSave(input.text.toString()) }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEGATIVE to DialogAction.DISMISS)
         input.requestFocus()
     }
 
@@ -4742,18 +4605,18 @@ class MainActivity : Activity() {
         val pages = folder.allPages()
         val descendants = folder.subtreeIds().size - 1
         val description = "将删除“${folder.title}”以及其中 $descendants 个子文件夹、${pages.size} 个页面和本地附件。此操作无法撤销。"
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle("删除文件夹？")
             .setMessage(description)
             .setPositiveButton("删除") { _, _ ->
                 runDirectoryMutation { notebookLibrary.deleteFolder(folder.id) != null }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.DESTRUCTIVE, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun confirmDeletePage(page: NotePage) {
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle("删除页面？")
             .setMessage("将删除“${page.title}”及其本地内容。此操作无法撤销。")
             .setPositiveButton("删除") { _, _ ->
@@ -4763,7 +4626,7 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.DESTRUCTIVE, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun showFolderMoveOrCopyDialog(folder: LibraryFolder) {
@@ -4772,7 +4635,7 @@ class MainActivity : Activity() {
             .filter { it.id !in excluded }
             .map { it.label to it.id }
         var selectedIndex = candidates.indexOfFirst { it.second == folder.parentId }.coerceAtLeast(0)
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle("移动或复制“${folder.title}”")
             .setSingleChoiceItems(candidates.map { it.first }.toTypedArray(), selectedIndex) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
@@ -4782,7 +4645,7 @@ class MainActivity : Activity() {
                 runDirectoryMutation { stageNavigationCopy(notebookLibrary.copyFolder(folder.id, candidates[selectedIndex].second)) }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEUTRAL to DialogAction.SUPPORTING, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun showFolderMergeDialog(folder: LibraryFolder) {
@@ -4792,11 +4655,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, "没有可合并的其他文件夹", Toast.LENGTH_SHORT).show()
             return
         }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle("与其他文件夹合并")
             .setItems(candidates.map(LibraryFolder::label).toTypedArray()) { _, which ->
                 val target = candidates[which]
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                chromePalette.dialog(this)
                     .setTitle("合并文件夹？")
                     .setMessage("“${folder.title}”中的页面和子文件夹将移入“${target.label}”，原文件夹会被删除。")
                     .setPositiveButton("合并") { _, _ ->
@@ -4807,17 +4670,17 @@ class MainActivity : Activity() {
                         }
                     }
                     .setNegativeButton("取消", null)
-                    .show()
+                    .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEGATIVE to DialogAction.DISMISS)
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun showPageMoveOrCopyDialog(sourceFolderId: String, page: NotePage) {
         val candidates = notebookLibrary.folders()
         if (candidates.isEmpty()) return
         var selectedIndex = candidates.indexOfFirst { it.id == sourceFolderId }.coerceAtLeast(0)
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        chromePalette.dialog(this)
             .setTitle("移动或复制“${page.title}”")
             .setSingleChoiceItems(candidates.map(LibraryFolder::label).toTypedArray(), selectedIndex) { _, which -> selectedIndex = which }
             .setPositiveButton("移动") { _, _ ->
@@ -4827,7 +4690,7 @@ class MainActivity : Activity() {
                 runDirectoryMutation { stageNavigationCopy(notebookLibrary.copyPageToFolder(page.id, candidates[selectedIndex].id)) }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEUTRAL to DialogAction.SUPPORTING, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun copyNavigationItem(id: String, title: String, folder: Boolean, cut: Boolean) {
@@ -5252,13 +5115,13 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = "页面暂时无法读取"
                 setTextColor(TEXT_PRIMARY)
-                textSize = 15f
+                setUiTextSize(R.dimen.ui_text_section)
                 gravity = Gravity.CENTER
             })
             addView(TextView(this@MainActivity).apply {
                 text = "请重新选择页面"
                 setTextColor(TEXT_SECONDARY)
-                textSize = 13f
+                setUiTextSize(R.dimen.ui_text_body)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(4), 0, 0)
             })
@@ -5517,7 +5380,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = tool.displayName
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setUiTextSize(R.dimen.ui_text_section)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         gravity = Gravity.CENTER_VERTICAL
                     },
@@ -5681,7 +5544,7 @@ class MainActivity : Activity() {
                     addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
                     addView(detailChip("配置", false) {
                         toolDetailPopup?.dismiss()
-                        PenStyleDialog(this@MainActivity, toolShelf, tool, { fill ->
+                        PenStyleDialog(this@MainActivity, chromePalette, toolShelf, tool, { fill ->
                             pendingPenConfigurationContent = fill
                             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
@@ -5740,7 +5603,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = "全景手柄"
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setUiTextSize(R.dimen.ui_text_section)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         gravity = Gravity.CENTER_VERTICAL
                     },
@@ -6887,15 +6750,10 @@ class MainActivity : Activity() {
         applyChromeVisibility()
     }
 
-    private fun togglePagePane() = toggleSectionPane()
 
     private fun setFullPageMode(enabled: Boolean) {
         if (fullPageMode == enabled) return
         fullPageMode = enabled
-        if (enabled) {
-            fullPageSectionPaneOpen = false
-            fullPagePagePaneOpen = false
-        }
         applyChromeVisibility()
         refreshViewRibbonState()
     }
@@ -6909,11 +6767,9 @@ class MainActivity : Activity() {
         toolbarToggle.visibility = if (fullPageMode) View.VISIBLE else View.GONE
         navigationRail.visibility = View.VISIBLE
         workspaceChrome.configure(sectionPaneVisible, fullPageMode)
-        pagePane.visibility = View.GONE
         updateToggleVisual(toolbarToggle, drawingToolbarVisible)
         updateToggleVisual(sectionPaneToggle, settingsPane == null)
         updateToggleVisual(settingsDestinationButton, settingsPane != null)
-        updateToggleVisual(pagePaneToggle, pagePaneVisible)
         fullPageToggleIcon.setImageDrawable(
             fluentIcon(if (fullPageMode) "full_screen_minimize" else "full_screen_maximize"),
         )
@@ -7035,7 +6891,7 @@ class MainActivity : Activity() {
             text = "${(viewport.scale * 100f).roundToInt()}%"
             gravity = Gravity.CENTER
             setTextColor(TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setUiTextSize(R.dimen.ui_text_compact)
             background = rounded(chromePalette.high, dp(2).toFloat(), BORDER_STRONG)
             contentDescription = "显示比例"
             setDarkTooltip(this, "显示比例")
@@ -7047,7 +6903,7 @@ class MainActivity : Activity() {
             text = "100%"
             gravity = Gravity.CENTER
             setTextColor(TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setUiTextSize(R.dimen.ui_text_compact)
             background = toggleBackground(false)
             contentDescription = "恢复 100%"
             setDarkTooltip(this, "恢复 100%")
@@ -7263,7 +7119,7 @@ class MainActivity : Activity() {
     private fun confirmClearPage() {
         if (selectedPageConflict() != null) return
         val isPdfPage = workspace.selectedPage()?.pdfPage != null
-        AlertDialog.Builder(this)
+        chromePalette.dialog(this)
             .setTitle("清空当前页面？")
             .setMessage(
                 if (isPdfPage) "将清空批注、文本、标记和后来插入的内容；PDF 页面保留。"
@@ -7284,7 +7140,7 @@ class MainActivity : Activity() {
                 }
                 renderToolDetails()
             }
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.DESTRUCTIVE, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun ribbonTab(label: String, selected: Boolean, action: () -> Unit): TextView =
@@ -7292,7 +7148,7 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER
             setTextColor(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setUiTextSize(R.dimen.ui_text_compact)
             typeface = if (selected) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
             background = android.graphics.drawable.LayerDrawable(arrayOf(
                 chromeBackground(this@MainActivity, Color.TRANSPARENT, ACCENT_PURPLE, 0f),
@@ -7460,7 +7316,7 @@ class MainActivity : Activity() {
                 TextView(this@MainActivity).apply {
                     this.text = "$label ${value(initial)}"
                     setTextColor(TEXT_SECONDARY)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    setUiTextSize(R.dimen.ui_text_caption)
                     gravity = Gravity.CENTER_VERTICAL
                 }
             addView(text, LinearLayout.LayoutParams(dp(84), dp(42)))
@@ -7502,7 +7358,7 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER
             setTextColor(if (selected) ACCENT_PURPLE else TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setUiTextSize(R.dimen.ui_text_compact)
             setPadding(dp(11), 0, dp(11), 0)
             background =
                 if (selected) rounded(SELECTED_LAVENDER, dp(2).toFloat(), ACCENT_PURPLE)
@@ -7519,7 +7375,7 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setUiTextSize(R.dimen.ui_text_compact)
             setPadding(0, 0, dp(10), 0)
             layoutParams = LinearLayout.LayoutParams(WRAP, MATCH)
         }
@@ -7538,7 +7394,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = "插入表格"
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setUiTextSize(R.dimen.ui_text_caption)
                         gravity = Gravity.CENTER_VERTICAL
                     },
                     LinearLayout.LayoutParams(MATCH, dp(26)),
@@ -7612,7 +7468,7 @@ class MainActivity : Activity() {
                                         setTextColor(TEXT_PRIMARY)
                                         setHintTextColor(TEXT_SECONDARY)
                                         hint = "${rowIndex + 1},${columnIndex + 1}"
-                                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                                        setUiTextSize(R.dimen.ui_text_body)
                                         setSingleLine(true)
                                         background = rounded(Color.rgb(31, 31, 31), 0f, BORDER_STRONG)
                                         setPadding(dp(7), 0, dp(7), 0)
@@ -7625,7 +7481,7 @@ class MainActivity : Activity() {
                     )
                 }
             }
-        AlertDialog.Builder(this)
+        chromePalette.dialog(this)
             .setTitle("编辑 ${table.rows} × ${table.columns} 表格")
             .setView(HorizontalScrollView(this).apply { addView(ScrollView(this@MainActivity).apply { addView(rows) }) })
             .setNegativeButton("取消", null)
@@ -7633,7 +7489,7 @@ class MainActivity : Activity() {
                 editors.forEachIndexed { index, editor -> table.cells[index] = editor.text.toString() }
                 insertContentLayer.notifyObjectChanged()
             }
-            .show()
+            .showStyled(chromePalette, BUTTON_POSITIVE to DialogAction.PRIMARY, BUTTON_NEGATIVE to DialogAction.DISMISS)
     }
 
     private fun launchDocumentPicker(
@@ -7896,11 +7752,11 @@ class MainActivity : Activity() {
             ImageImportDisplayMode.INVERT -> action(true)
             ImageImportDisplayMode.ORIGINAL -> action(false)
             ImageImportDisplayMode.ASK ->
-                AlertDialog.Builder(this)
+                chromePalette.dialog(this)
                     .setTitle(title)
                     .setItems(arrayOf("反色保色显示", "保持原图显示")) { _, which -> action(which == 0) }
                     .setNegativeButton("取消", null)
-                    .show()
+                    .showStyled(chromePalette, BUTTON_NEGATIVE to DialogAction.DISMISS)
         }
     }
 
@@ -8139,7 +7995,7 @@ class MainActivity : Activity() {
                     TextView(this@MainActivity).apply {
                         text = "贴纸"
                         setTextColor(TEXT_PRIMARY)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                        setUiTextSize(R.dimen.ui_text_section)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     },
                     LinearLayout.LayoutParams(MATCH, dp(38)),
@@ -8158,7 +8014,7 @@ class MainActivity : Activity() {
                 text = "+\n导入预设"
                 gravity = Gravity.CENTER
                 setTextColor(ACCENT_PURPLE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setUiTextSize(R.dimen.ui_text_caption)
                 background = rounded(Color.rgb(31, 31, 31), dp(3).toFloat(), BORDER_STRONG)
                 setOnClickListener { dialog.dismiss(); launchImagePicker(REQUEST_STICKER_IMPORT) }
             },
@@ -8176,7 +8032,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = rounded(Color.rgb(31, 31, 31), dp(3).toFloat(), BORDER_STRONG)
             addView(ImageView(this@MainActivity).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(66), dp(70)))
-            addView(TextView(this@MainActivity).apply { text = label; gravity = Gravity.CENTER; setTextColor(TEXT_PRIMARY); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f) }, LinearLayout.LayoutParams(MATCH, dp(26)))
+            addView(TextView(this@MainActivity).apply { text = label; gravity = Gravity.CENTER; setTextColor(TEXT_PRIMARY); setUiTextSize(R.dimen.ui_text_compact) }, LinearLayout.LayoutParams(MATCH, dp(26)))
             setOnClickListener { action() }
             layoutParams = GridLayout.LayoutParams().apply { width = dp(92); height = dp(104); setMargins(dp(5), dp(5), dp(5), dp(5)) }
         }
@@ -8237,7 +8093,7 @@ class MainActivity : Activity() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(16)) }
-        rows.addView(TextView(this).apply { text = "链接到笔记"; setTextColor(TEXT_PRIMARY); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f); typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(MATCH, dp(42)))
+        rows.addView(TextView(this).apply { text = "链接到笔记"; setTextColor(TEXT_PRIMARY); setUiTextSize(R.dimen.ui_text_dialog_title); typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(MATCH, dp(42)))
         notebookLibrary.notebooks.forEach { notebook ->
             fun visit(sections: List<SectionNode>, path: List<String>) {
                 sections.forEach { section ->
@@ -8249,7 +8105,7 @@ class MainActivity : Activity() {
                                 gravity = Gravity.CENTER_VERTICAL
                                 setPadding(dp(10), 0, dp(10), 0)
                                 setTextColor(Color.rgb(70, 153, 255))
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                                setUiTextSize(R.dimen.ui_text_compact)
                                 background = rounded(Color.TRANSPARENT, dp(2).toFloat(), BORDER_COLOR)
                                 setOnClickListener {
                                     insertContentLayer.addObject(
@@ -8466,16 +8322,21 @@ class MainActivity : Activity() {
         return ExportProductSession(this,repository,notebookId,identities).also { richExportSessions += it }
     }
 
-    private fun startRichExport(options: ExportOptions, printing: Boolean,
-        selection: ExportSelection = exportSelection(options.scope)) {
+    private fun startRichExport(
+        options: ExportOptions,
+        printing: Boolean,
+        selection: ExportSelection = exportSelection(options.scope),
+        preview: Boolean = false,
+    ) {
         val (notebook, pages, title, folder) = selection
-        val resolved = options.copy(printing = printing)
-        require(pages.isNotEmpty() || (!printing && resolved.format == ExportFormat.PACKAGE && folder != null)) {
+        val resolved = options.forOutput(printing)
+        val nativePreview = printing || preview
+        require(pages.isNotEmpty() || (!nativePreview && resolved.format == ExportFormat.PACKAGE && folder != null)) {
             "当前范围没有页面"
         }
         val repository = pageContentRepository
-        val session=if(resolved.format!=ExportFormat.PACKAGE || printing) exportSession(notebook.id,pages,repository) else null
-        if(printing) {
+        val session = if (resolved.format != ExportFormat.PACKAGE || nativePreview) exportSession(notebook.id, pages, repository) else null
+        if (nativePreview) {
             val provider=requireNotNull(session)
             ioExecutor.execute {
                 try {
@@ -8573,7 +8434,7 @@ class MainActivity : Activity() {
         val repository = pageContentRepository
         val scopes = ExportScope.entries.associateWith(::exportSelection)
         val sessions = scopes.mapValues { (_, selection) -> exportSession(selection.notebook.id, selection.pages, repository) }
-        ExportOptionsDialog(this,printing,images={ options -> sessions.getValue(options.scope).images() },
+        ExportOptionsDialog(this,chromePalette,printing,images={ options -> sessions.getValue(options.scope).images() },
             describe={ options ->
                 val (_, pages, title, folder) = scopes.getValue(options.scope)
                 val packageFormat = !printing && options.format == ExportFormat.PACKAGE
@@ -8584,7 +8445,7 @@ class MainActivity : Activity() {
                     "$title\n${pages.size} 个笔记页面 → 本次输出 ${plan.pages.size} 页"
                 }
             },action={ options,preview ->
-                runCatching { startRichExport(options, printing || preview, scopes.getValue(options.scope)) }
+                runCatching { startRichExport(options, printing, scopes.getValue(options.scope), preview) }
                     .onFailure { reportBackgroundFailure("导出失败",it) }
             },summaryExecutor=ioExecutor,onDismiss={
                 sessions.values.forEach { it.cancel(); richExportSessions.remove(it) }
@@ -8722,7 +8583,7 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setUiTextSize(R.dimen.ui_text_section)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(14), 0, dp(10), 0)
         }
@@ -8815,9 +8676,6 @@ class MainActivity : Activity() {
         return null
     }
 
-    private fun sectionAccent(depth: Int): Int =
-        listOf(0xFF7719AA.toInt(), 0xFF185ABD.toInt(), 0xFFC239B3.toInt(), 0xFFCA5010.toInt())[depth % 4]
-
     /** OneNote dark mode shows logical black ink as light ink without changing its saved color. */
     private fun displayColor(color: InkPalette): Int =
         if (color == InkPalette.BLACK && darkCanvasActive) Color.rgb(239, 239, 239) else color.argb
@@ -8839,14 +8697,12 @@ class MainActivity : Activity() {
             setStroke(dp(strokeWidth), stroke)
         }
 
-    private fun bottomBorderDrawable(fill: Int, accent: Int): Drawable =
-        android.graphics.drawable.LayerDrawable(
-            arrayOf(
-                GradientDrawable().apply { setColor(fill) },
-                GradientDrawable().apply { setColor(accent) },
-            ),
-        ).apply {
-            setLayerInset(1, 0, dp(31), 0, 0)
+    private fun pageTemplateTabIndicator(): Drawable =
+        android.graphics.drawable.LayerDrawable(arrayOf(
+            GradientDrawable().apply { setColor(ACCENT_PURPLE) },
+        )).apply {
+            setLayerHeight(0, dp(2))
+            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
         }
 
     private fun dp(value: Int): Int =
@@ -8859,7 +8715,6 @@ class MainActivity : Activity() {
     private val TOOLBAR_BACKGROUND: Int get() = chromePalette.container
     private val DARK_TOOLTIP_BACKGROUND: Int get() = chromePalette.highest
     private val NAV_BACKGROUND: Int get() = chromePalette.low
-    private val PAGE_LIST_BACKGROUND: Int get() = chromePalette.low
     private val BORDER_COLOR: Int get() = chromePalette.line
     private val BORDER_STRONG: Int get() = chromePalette.outline
     private val TEXT_PRIMARY: Int get() = chromePalette.text
@@ -8881,8 +8736,6 @@ class MainActivity : Activity() {
         private const val KEY_PREDICTION_ENABLED = "prediction-enabled"
         private const val KEY_UNDO_DOUBLE_TAP_REDO = "undo-double-tap-redo"
         private const val KEY_SECTION_PANE_VISIBLE = "section-pane-visible"
-        private const val KEY_PAGE_PANE_VISIBLE = "page-pane-visible"
-        private const val KEY_PAGE_PANE_MODE = "page-pane-mode"
         private const val KEY_PRESSURE_THRESHOLD = "pressure-threshold"
         private const val KEY_PRESSURE_DWELL_MILLIS = "pressure-dwell-millis"
         private const val KEY_PANORAMA_SENSITIVITY = "panorama-sensitivity"

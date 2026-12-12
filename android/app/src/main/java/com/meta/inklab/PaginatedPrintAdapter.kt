@@ -30,7 +30,9 @@ class PaginatedPrintAdapter(private val title: String, private val provider: Exp
         if (cancelled(signal, request)) { callback.onLayoutCancelled(); return }
         var options = layoutOptions
         var size = layoutSize
-        if (oldAttributes != null && oldAttributes != newAttributes) {
+        // Android also hosts export pagination preview. Its paper, margins and appearance come
+        // from the export form, even when the print service restores different printer settings.
+        if (initial.printing && oldAttributes != null && oldAttributes != newAttributes) {
             val media = newAttributes.mediaSize
             val margins = newAttributes.minMargins
             val margin = maxOf(margins?.leftMils ?: 0, margins?.topMils ?: 0,

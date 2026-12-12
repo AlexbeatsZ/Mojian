@@ -87,8 +87,8 @@
     <SolidColorBrush x:Key="RibbonTabSelected" Color="#4A4458" />
     <Color x:Key="SectionPaneBackgroundColor">#1D1B20</Color>
     <SolidColorBrush x:Key="SectionPaneBackground" Color="#1D1B20" />
-    <Color x:Key="PagePaneBackgroundColor">#211F26</Color>
-    <SolidColorBrush x:Key="PagePaneBackground" Color="#211F26" />
+    <Color x:Key="MenuSurfaceBackgroundColor">#211F26</Color>
+    <SolidColorBrush x:Key="MenuSurfaceBackground" Color="#211F26" />
     <Color x:Key="RailBackgroundColor">#141218</Color>
     <SolidColorBrush x:Key="RailBackground" Color="#141218" />
     <Color x:Key="BorderHairlineColor">#49454F</Color>
@@ -99,6 +99,9 @@
     <SolidColorBrush x:Key="AccentPurple" Color="#D0BCFF" />
     <Color x:Key="AccentBlueColor">#D0BCFF</Color>
     <SolidColorBrush x:Key="AccentBlue" Color="#D0BCFF" />
+    <SolidColorBrush x:Key="ConflictAddText" Color="#8ED8A5" />
+    <SolidColorBrush x:Key="ConflictModifyText" Color="#F0CA88" />
+    <SolidColorBrush x:Key="ConflictDeleteText" Color="#FFB4AB" />
     <Color x:Key="TagRedColor">#F2B8B5</Color>
     <SolidColorBrush x:Key="TagRed" Color="#F2B8B5" />
     <Color x:Key="TextPrimaryColor">#E6E0E9</Color>

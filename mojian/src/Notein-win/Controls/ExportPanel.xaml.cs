@@ -27,9 +27,10 @@ public partial class ExportPanel : UserControl
             var labels = (UIElement)item.Content;
             item.Content = null;
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new System.Windows.Shapes.Path { Data = (System.Windows.Media.Geometry)FindResource("Fluent_" + keys[i]),
-                Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#CBB7DF")!,
-                Width = 26, Height = 30, Stretch = System.Windows.Media.Stretch.Uniform, Margin = new Thickness(0, 0, 14, 0) });
+            var icon = new System.Windows.Shapes.Path { Data = (System.Windows.Media.Geometry)FindResource("Fluent_" + keys[i]),
+                Width = 26, Height = 30, Stretch = System.Windows.Media.Stretch.Uniform, Margin = new Thickness(0, 0, 14, 0) };
+            icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPurple");
+            row.Children.Add(icon);
             row.Children.Add(labels); item.Content = row;
         }
     }

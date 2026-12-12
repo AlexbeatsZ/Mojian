@@ -23,7 +23,6 @@ public static class SyncConflictReview
 
     public static ConflictMark MarkOf(string action) => action switch { "add" => ConflictMark.Add, "delete" => ConflictMark.Delete, _ => ConflictMark.Modify };
     public static string Letter(ConflictMark mark) => mark switch { ConflictMark.Add => "A", ConflictMark.Delete => "D", _ => "M" };
-    public static string ColorHex(ConflictMark mark) => mark switch { ConflictMark.Add => "#73C991", ConflictMark.Delete => "#F14C4C", _ => "#E2C08D" };
 
     /// <summary>
     /// The page a conflicted item belongs to: <c>.mojian/assets/&lt;page&gt;/…</c> by path, a <c>.mojian</c> page by the id in

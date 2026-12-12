@@ -23,8 +23,8 @@ public sealed class FolderRootPageTests
         var library = store.LoadLibrary();
         var book = library.ActiveNotebook;
         var child = book.Sections[0];
-        book.FocusNotebook();
-        Assert.True(book.HasSelectedSection());
+        book.FocusedSectionId = null;
+        Assert.Empty(library.FindFolder(book.Id)!.Pages);
         var page = book.AddPage("直接页面");
         store.SaveLibrary(library);
         var document = store.LoadPage(book.Id, page.Id);
@@ -59,7 +59,7 @@ public sealed class FolderRootPageTests
         var book = model.ActiveWorkspace;
         Assert.True(File.Exists(System.IO.Path.Combine(model.Store.RootDirectory, "最外层", page.Title + ".mojian")));
         Assert.DoesNotContain(model.NotebookTreeRows.OfType<SectionRow>(), row => row.Section.Id == book.Id);
-        Assert.Contains(model.NotebookTreeRows.OfType<PagePaneRow>(), row => row.Page?.Id == page.Id && row.SectionId == book.Id);
+        Assert.Contains(model.NotebookTreeRows.OfType<PageTreeRow>(), row => row.Page?.Id == page.Id && row.SectionId == book.Id);
         var copy = model.CopyPage(book.Id, page.Id, book.Id);
         Assert.NotNull(copy);
         Assert.True(model.DeletePage(book.Id, copy.Id));

@@ -15,6 +15,10 @@ data class ExportOptions(val scope: ExportScope = ExportScope.PAGE, val format: 
     val paper: ExportPaper = ExportPaper.AUTO, val landscape: Boolean = false, val marginMm: Float = 6f,
     val trimTrailingBlank: Boolean = true, val pageRange: String = "", val printing: Boolean = false,
     val invertedImageIds: Set<String>? = null, val hideBackgroundFormat: Boolean = false)
+
+internal fun ExportOptions.forOutput(printing: Boolean): ExportOptions =
+    if (printing) copy(printing = true) else copy(printing = false, invertedImageIds = null, hideBackgroundFormat = false)
+
 data class ExportImageChoice(val id: String, val label: String, val displayInverted: Boolean)
 data class ExportSheet(val source: StrokeViewportBounds, val widthPoints: Float, val heightPoints: Float, val scale: Float, val marginPoints: Float)
 

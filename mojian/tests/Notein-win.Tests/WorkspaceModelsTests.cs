@@ -14,33 +14,28 @@ public class WorkspaceModelsTests
     }
 
     [Fact]
-    public void FlattenSections_TraversesArbitraryDepthTree()
+    public void UnifiedFolderPaths_IncludeEveryDepthWithoutAnExtraRootAdapter()
     {
-        var flattened = NestedWorkspace().FlattenSections();
-        Assert.Contains(flattened, row => row.Section.Title == "产品设计" && row.Depth == 0);
-        Assert.Contains(flattened, row => row.Section.Title == "跨端兼容" && row.Depth == 1);
-        Assert.Contains(flattened, row => row.Section.Title == "笔迹引擎" && row.Depth == 2);
+        var library = new NotebookLibrary([NestedWorkspace()]);
+        Assert.Equal(new[] { "墨笺", "墨笺 / 产品设计", "墨笺 / 产品设计 / 跨端兼容", "墨笺 / 产品设计 / 跨端兼容 / 笔迹引擎" },
+            library.Folders().Select(folder => folder.Path));
     }
 
     [Fact]
-    public void PagePaneRows_CurrentSectionMode_ReturnsOnlyDirectPages()
+    public void FolderPages_ReturnOnlyDirectPages()
     {
-        var workspace = NestedWorkspace();
-        workspace.SelectSection("section-product", PagePaneMode.CurrentSection);
-        var rows = workspace.GetPagePaneRows(PagePaneMode.CurrentSection);
-        Assert.Equal(2, rows.Count);
-        Assert.All(rows, row => Assert.False(row.IsHeader));
+        var product = new NotebookLibrary([NestedWorkspace()]).FindFolder("section-product")!;
+        Assert.Equal(new[] { "page-ui", "page-input" }, product.Pages.Select(page => page.Id));
     }
 
     [Fact]
-    public void PagePaneRows_RecursiveMode_IncludesChildSectionsAndPages()
+    public void FolderSubtree_IncludesChildFoldersAndTheirPages()
     {
-        var workspace = NestedWorkspace();
-        workspace.SelectSection("section-product", PagePaneMode.Recursive);
-        var rows = workspace.GetPagePaneRows(PagePaneMode.Recursive);
-        Assert.Contains(rows, row => row.IsHeader && row.Title == "跨端兼容");
-        Assert.Contains(rows, row => !row.IsHeader && row.Page?.Title == "格式研究");
-        Assert.Contains(rows, row => row.IsHeader && row.Title == "笔迹引擎");
+        var product = new NotebookLibrary([NestedWorkspace()]).FindFolder("section-product")!;
+        var compatibility = Assert.Single(product.Children);
+        Assert.Equal("跨端兼容", compatibility.Title);
+        Assert.Equal("笔迹引擎", Assert.Single(compatibility.Children).Title);
+        Assert.Equal(new[] { "界面", "交互", "格式研究", "压感曲线" }, product.AllPages().Select(page => page.Title));
     }
 
     [Fact]
@@ -51,23 +46,24 @@ public class WorkspaceModelsTests
     }
 
     [Fact]
-    public void AddSection_UnderFocusedSection_CreatesChildSection()
+    public void AddingChildToExplicitFolder_DoesNotMoveEditorFocus()
     {
         var workspace = NestedWorkspace();
-        workspace.SelectSection("section-product");
-        var child = workspace.AddSectionAtFocus();
-        Assert.Contains(child, workspace.FindSection("section-product")!.Children);
-        Assert.Equal(child.Id, workspace.FocusedSectionId);
+        var library = new NotebookLibrary([workspace]);
+        Assert.True(workspace.SelectPage("section-engine", "page-engine"));
+        var id = library.AddFolder("子目录", "section-product");
+        Assert.NotNull(id);
+        Assert.Contains(workspace.FindSection("section-product")!.Children, child => child.Id == id);
+        Assert.Equal("section-engine", workspace.FocusedSectionId);
+        Assert.Equal("page-engine", workspace.SelectedPageId);
     }
 
     [Fact]
-    public void NotebookRoot_RecursiveMode_ShowsWholeNotebook_ButDirectModeIsEmpty()
+    public void RootWithoutDirectPages_StillIncludesDescendantsInSubtree()
     {
-        var workspace = NestedWorkspace();
-        workspace.FocusNotebook(PagePaneMode.CurrentSection);
-        Assert.Empty(workspace.GetPagePaneRows(PagePaneMode.CurrentSection));
-        workspace.FocusNotebook(PagePaneMode.Recursive);
-        Assert.Contains(workspace.GetPagePaneRows(PagePaneMode.Recursive), row => row.Page?.Id == "page-engine");
+        var root = new NotebookLibrary([NestedWorkspace()]).FindFolder("notebook")!;
+        Assert.Empty(root.Pages);
+        Assert.Contains(root.AllPages(), page => page.Id == "page-engine");
     }
 
     [Fact]
@@ -82,7 +78,7 @@ public class WorkspaceModelsTests
         Assert.True(copiedPages.ContainsKey("page-format"));
         Assert.Equal("笔迹引擎 - 副本", Assert.Single(copy.Children).Title);
 
-        workspace.SelectPage("section-product", "page-ui", PagePaneMode.CurrentSection);
+        Assert.True(workspace.SelectPage("section-product", "page-ui"));
         Assert.True(workspace.MergeSectionInto("section-product", target.Id));
         Assert.Equal(target.Id, workspace.SelectedPageSectionId);
         Assert.Contains(target.Pages, page => page.Id == "page-ui");

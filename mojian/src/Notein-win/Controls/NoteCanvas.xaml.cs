@@ -1892,7 +1892,7 @@ public partial class NoteCanvas : UserControl
 
         if (_selectedStrokes.Count > 0 || _selectedTextItems.Count > 0)
         {
-            menu.Items.Add(new Separator());
+            MaterialTheme.AddMenuSeparator(menu);
             var colors = new MenuItem { Header = "修改颜色" };
             foreach (var color in Enum.GetValues<InkPalette>())
             {
@@ -1921,7 +1921,7 @@ public partial class NoteCanvas : UserControl
             menu.Items.Add(layers);
         }
 
-        menu.Items.Add(new Separator());
+        MaterialTheme.AddMenuSeparator(menu);
         var selectAll = new MenuItem { Header = "全选" };
         selectAll.Click += (_, _) => SelectAllContent();
         menu.Items.Add(selectAll);
@@ -1957,7 +1957,7 @@ public partial class NoteCanvas : UserControl
                 layers.Items.Add(toggle);
             }
             menu.Items.Add(layers);
-            menu.Items.Add(new Separator());
+            MaterialTheme.AddMenuSeparator(menu);
         }
         return menu;
     }
@@ -3007,6 +3007,8 @@ public partial class NoteCanvas : UserControl
 
     public event Action<PageDocument, string>? TitleEdited;
     private PageDocument? _titleEditingDocument;
+    private const double DocumentTitleFontSize = 22;
+
     private bool TryEditTitleAt(Point viewPoint)
     {
         if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return false;
@@ -3025,6 +3027,7 @@ public partial class NoteCanvas : UserControl
         if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return;
         _titleEditingDocument = Document;
         TitleEditor.Text = PageTitle;
+        TitleEditor.FontSize = DocumentTitleFontSize;
         TitleEditor.Visibility = Visibility.Visible;
         TitleEditor.Focus(); TitleEditor.SelectAll();
     }
@@ -3271,7 +3274,7 @@ public partial class NoteCanvas : UserControl
         }
         if (Appearance.ShowTitle && !string.IsNullOrWhiteSpace(PageTitle) && !(lightExport && Appearance.PaperKind == PaperKind.Infinite))
         {
-            DrawText(dc, PageTitle, new Point(54, 42), 22, lightExport ? Brushes.Black : TextBrush(InkPalette.Black, Appearance.Theme == PageTheme.Dark, false), true);
+            DrawText(dc, PageTitle, new Point(54, 42), DocumentTitleFontSize, lightExport ? Brushes.Black : TextBrush(InkPalette.Black, Appearance.Theme == PageTheme.Dark, false), true);
         }
     }
 

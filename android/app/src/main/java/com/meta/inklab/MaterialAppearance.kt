@@ -44,8 +44,8 @@ internal data class ChromeAppearance(
 
 internal data class ChromePalette(
     val surface: Int, val low: Int, val container: Int, val high: Int, val highest: Int,
-    val primary: Int, val selected: Int, val onSelected: Int, val text: Int, val muted: Int,
-    val outline: Int, val line: Int,
+    val primary: Int, val onPrimary: Int, val selected: Int, val onSelected: Int, val text: Int, val muted: Int,
+    val outline: Int, val line: Int, val error: Int, val onError: Int,
 ) {
     companion object {
         // MDC exposes the same Google color-utilities sources as public JVM classes but marks
@@ -74,12 +74,15 @@ internal data class ChromePalette(
                 role(com.google.android.material.R.attr.colorSurfaceContainerHigh, scheme.surfaceContainerHigh),
                 role(com.google.android.material.R.attr.colorSurfaceContainerHighest, scheme.surfaceContainerHighest),
                 role(androidx.appcompat.R.attr.colorPrimary, scheme.primary),
+                role(com.google.android.material.R.attr.colorOnPrimary, scheme.onPrimary),
                 role(com.google.android.material.R.attr.colorSecondaryContainer, scheme.secondaryContainer),
                 role(com.google.android.material.R.attr.colorOnSecondaryContainer, scheme.onSecondaryContainer),
                 role(com.google.android.material.R.attr.colorOnSurface, scheme.onSurface),
                 role(com.google.android.material.R.attr.colorOnSurfaceVariant, scheme.onSurfaceVariant),
                 role(com.google.android.material.R.attr.colorOutline, scheme.outline),
                 role(com.google.android.material.R.attr.colorOutlineVariant, scheme.outlineVariant),
+                role(androidx.appcompat.R.attr.colorError, scheme.error),
+                role(com.google.android.material.R.attr.colorOnError, scheme.onError),
             )
         }
     }

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using Bdziam.UI.Theming.MaterialColors.ColorSpace;
 using Bdziam.UI.Theming.MaterialColors.Scheme;
@@ -44,15 +45,27 @@ public static class MaterialTheme
             ["WindowBackground"] = scheme.Surface, ["TitleBarBackground"] = scheme.Surface,
             ["RibbonBackground"] = scheme.Surface, ["ToolbarBackground"] = scheme.SurfaceContainer,
             ["RibbonTabHover"] = scheme.SurfaceContainerHighest, ["RibbonTabSelected"] = scheme.SecondaryContainer,
-            ["SectionPaneBackground"] = scheme.SurfaceContainerLow, ["PagePaneBackground"] = scheme.SurfaceContainerLow,
+            ["SectionPaneBackground"] = scheme.SurfaceContainerLow, ["MenuSurfaceBackground"] = scheme.SurfaceContainerLow,
             ["RailBackground"] = scheme.Surface, ["BorderHairline"] = scheme.OutlineVariant, ["BorderStrong"] = scheme.Outline,
             ["AccentPurple"] = scheme.Primary, ["AccentBlue"] = scheme.Primary,
+            ["Md_on_primary"] = scheme.OnPrimary, ["Md_on_secondary_container"] = scheme.OnSecondaryContainer,
+            ["Md_error"] = scheme.Error, ["Md_on_error"] = scheme.OnError,
+            ["ConflictAddText"] = dark ? 0xFF8ED8A5 : 0xFF1A572E,
+            ["ConflictModifyText"] = dark ? 0xFFF0CA88 : 0xFF654207,
+            ["ConflictDeleteText"] = dark ? 0xFFFFB4AB : 0xFF862423,
             ["TextPrimary"] = scheme.OnSurface, ["TextSecondary"] = scheme.OnSurfaceVariant, ["TextMuted"] = scheme.Outline,
             ["SelectedOverlay"] = scheme.SecondaryContainer, ["SelectionFill"] = scheme.SecondaryContainer,
             ["SelectionStroke"] = scheme.Primary, ["MaterialHigh"] = scheme.SurfaceContainerHigh,
             ["MaterialHighest"] = scheme.SurfaceContainerHighest, ["MaterialOnSelected"] = scheme.OnSecondaryContainer,
         };
         return colors.ToDictionary(pair => pair.Key, pair => Color.FromRgb((byte)(pair.Value >> 16), (byte)(pair.Value >> 8), (byte)pair.Value));
+    }
+
+    internal static void AddMenuSeparator(ContextMenu menu)
+    {
+        var separator = new Separator();
+        separator.SetResourceReference(FrameworkElement.StyleProperty, "MenuSeparatorStyle");
+        menu.Items.Add(separator);
     }
 
     public static void Apply(ResourceDictionary resources, ChromeAppearance appearance)

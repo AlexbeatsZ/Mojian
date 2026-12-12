@@ -198,7 +198,7 @@ class FolderLibraryContractsTest {
         val candidate = SharedWorkspaceCodec.decodeLibrary(committed)
         val book = candidate.activeNotebook()
         fun persist() = folder.apply(SharedWorkspaceCodec.encodeLibrary(candidate, committed))
-        book.addSection().title = "Unrelated"
+        assertNotNull(candidate.addFolder(book.id, "Unrelated"))
         persist()
         assertTrue(File(root, "Book/Unrelated").isDirectory)
         book.title = "Rejected folder rename"

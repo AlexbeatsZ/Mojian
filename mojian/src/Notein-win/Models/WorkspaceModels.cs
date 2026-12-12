@@ -7,7 +7,6 @@ public static class IdFactory
     public static string New(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 }
 
-public enum PagePaneMode { CurrentSection, Recursive }
 public enum PaperKind { Infinite, A4, Pdf }
 public enum PageTheme { Dark, Light }
 
@@ -153,8 +152,6 @@ public sealed class NotebookWorkspace
     public string? FocusedSectionId { get; set; }
     public string SelectedPageSectionId { get; set; } = string.Empty;
     public string SelectedPageId { get; set; } = string.Empty;
-    [JsonIgnore]
-    public string SelectedSectionId => FocusedSectionId ?? Id;
 
     // Compatibility adapter for pages directly in the top folder. The storage layer omits this
     // node and writes its pages beside that folder's descriptor, preserving folder/page identities.
@@ -176,7 +173,7 @@ public sealed class NotebookWorkspace
         Title = title;
         Sections = sections?.ToList() ?? new List<SectionNode>();
         FocusedSectionId = FlattenAllSections().FirstOrDefault()?.Id;
-        SelectFirstPage(PagePaneMode.CurrentSection);
+        SelectFirstPage();
     }
 
     public IEnumerable<SectionNode> FlattenAllSections()
@@ -194,21 +191,6 @@ public sealed class NotebookWorkspace
                 foreach (var descendant in Flatten(child)) yield return descendant;
             }
         }
-    }
-
-    public List<SectionRow> FlattenSections(bool isActive = true)
-    {
-        var result = new List<SectionRow>();
-        void Visit(IEnumerable<SectionNode> nodes, int depth)
-        {
-            foreach (var node in nodes)
-            {
-                result.Add(new SectionRow(node, depth, isActive && node.Id == FocusedSectionId));
-                if (node.Expanded) Visit(node.Children, depth + 1);
-            }
-        }
-        Visit(Sections.Where(section => section.Id != Id), 0);
-        return result;
     }
 
     public SectionNode? FindSection(string? id) => id == Id ? RootPagesSection(true) : string.IsNullOrWhiteSpace(id)
@@ -230,90 +212,23 @@ public sealed class NotebookWorkspace
     }
 
     public SectionNode? SelectedSection() => FocusedSectionId == null ? RootPagesSection() : FindSection(FocusedSectionId);
-    public bool HasSelectedSection() => FocusedSectionId == null || SelectedSection() != null;
     public NotePage? SelectedPage() => FindPage(SelectedPageId, out _);
 
-    public bool SelectSection(string id, PagePaneMode mode = PagePaneMode.CurrentSection)
-    {
-        if (FindSection(id) == null) return false;
-        FocusedSectionId = id;
-        SelectFirstPage(mode);
-        return true;
-    }
-
-    public void FocusNotebook(PagePaneMode mode = PagePaneMode.CurrentSection)
-    {
-        FocusedSectionId = null;
-        SelectFirstPage(mode);
-    }
-
-    public bool SelectPage(string sectionId, string pageId, PagePaneMode mode)
+    public bool SelectPage(string sectionId, string pageId)
     {
         var section = FindSection(sectionId);
-        if (section?.Pages.All(page => page.Id != pageId) != false) return false;
-        if (FocusedSectionId == null && mode == PagePaneMode.CurrentSection && section.Id != Id) return false;
-        if (FocusedSectionId != null && mode == PagePaneMode.CurrentSection && section.Id != FocusedSectionId) return false;
-        if (FocusedSectionId != null && mode == PagePaneMode.Recursive)
-        {
-            var root = FindSection(FocusedSectionId);
-            if (root == null || !Contains(root, section.Id)) return false;
-        }
+        if (section?.Pages.Any(page => page.Id == pageId) != true) return false;
+        FocusedSectionId = section.Id;
         SelectedPageSectionId = section.Id;
         SelectedPageId = pageId;
         return true;
     }
 
-    public void SelectFirstPage(PagePaneMode mode)
+    public void SelectFirstPage()
     {
-        (SectionNode Section, NotePage Page)? first = null;
-        if (FocusedSectionId == null)
-        {
-            if (RootPagesSection() is { } directRoot && directRoot.Pages.FirstOrDefault() is { } direct) first = (directRoot, direct);
-            else if (mode == PagePaneMode.Recursive) first = FirstPage(Sections);
-        }
-        else if (FindSection(FocusedSectionId) is { } root)
-        {
-            first = mode == PagePaneMode.CurrentSection
-                ? root.Pages.FirstOrDefault() is { } direct ? (root, direct) : null
-                : FirstPage(new[] { root });
-        }
-        SelectedPageSectionId = first?.Section.Id ?? string.Empty;
-        SelectedPageId = first?.Page.Id ?? string.Empty;
-    }
-
-    public List<PagePaneRow> GetPagePaneRows(PagePaneMode mode)
-        => GetPagePaneRows(mode, FocusedSectionId, SelectedPageId);
-
-    internal List<PagePaneRow> GetPagePaneRows(PagePaneMode mode, string? folderId, string? selectedPageId)
-    {
-        var result = new List<PagePaneRow>();
-        if (folderId == null)
-        {
-            if (RootPagesSection() is { } root) result.AddRange(root.Pages.Select(page => PageRow(page, Id, 0, selectedPageId)));
-            if (mode == PagePaneMode.CurrentSection) return result;
-            foreach (var child in Sections.Where(section => section.Id != Id)) AppendSection(result, child, 0, true, selectedPageId);
-            return result;
-        }
-
-        var focused = FindSection(folderId);
-        if (focused == null) return result;
-        if (mode == PagePaneMode.CurrentSection)
-        {
-            result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0, selectedPageId)));
-            return result;
-        }
-
-        result.AddRange(focused.Pages.Select(page => PageRow(page, focused.Id, 0, selectedPageId)));
-        foreach (var child in focused.Children) AppendSection(result, child, 0, true, selectedPageId);
-        return result;
-    }
-
-    public bool ToggleExpanded(string id)
-    {
-        var section = FindSection(id);
-        if (section == null || section.Children.Count == 0 && section.Pages.Count == 0) return false;
-        section.Expanded = !section.Expanded;
-        return true;
+        var section = SelectedSection();
+        SelectedPageSectionId = section?.Pages.Count > 0 ? section.Id : string.Empty;
+        SelectedPageId = section?.Pages.FirstOrDefault()?.Id ?? string.Empty;
     }
 
     public SectionNode AddSection(string title, string? parentId = null)
@@ -331,8 +246,6 @@ public sealed class NotebookWorkspace
         SelectedPageSectionId = section.Id;
         return section;
     }
-
-    public SectionNode AddSectionAtFocus(string title = "新文件夹") => AddSection(title, FocusedSectionId);
 
     public NotePage AddPage(string title = "无标题页", PageAppearance? appearance = null)
     {
@@ -357,7 +270,7 @@ public sealed class NotebookWorkspace
         return true;
     }
 
-    public SectionNode? DeleteSection(string sectionId, PagePaneMode mode = PagePaneMode.CurrentSection)
+    public SectionNode? DeleteSection(string sectionId)
     {
         if (sectionId == Id) return null;
         var position = FindSectionPosition(sectionId);
@@ -368,7 +281,7 @@ public sealed class NotebookWorkspace
         {
             FocusedSectionId = Sections.FirstOrDefault()?.Id;
         }
-        if (SelectedPage() == null) SelectFirstPage(mode);
+        if (SelectedPage() == null) SelectFirstPage();
         return removed;
     }
 
@@ -443,14 +356,14 @@ public sealed class NotebookWorkspace
         return true;
     }
 
-    public NotePage? DeletePage(string sectionId, string pageId, PagePaneMode mode = PagePaneMode.CurrentSection)
+    public NotePage? DeletePage(string sectionId, string pageId)
     {
         var section = FindSection(sectionId);
         var index = section?.Pages.FindIndex(page => page.Id == pageId) ?? -1;
         if (section == null || index < 0) return null;
         var removed = section.Pages[index];
         section.Pages.RemoveAt(index);
-        if (SelectedPageId == pageId) SelectFirstPage(mode);
+        if (SelectedPageId == pageId) SelectFirstPage();
         return removed;
     }
 
@@ -555,33 +468,6 @@ public sealed class NotebookWorkspace
         if (!keepTitle) copy.Title = $"{source.Title} - 副本";
         copy.CreatedAt = copy.UpdatedAt = DateTime.UtcNow;
         return copy;
-    }
-
-    private static (SectionNode Section, NotePage Page)? FirstPage(IEnumerable<SectionNode> roots)
-    {
-        foreach (var root in roots)
-        {
-            if (root.Pages.FirstOrDefault() is { } page) return (root, page);
-            if (FirstPage(root.Children) is { } childPage) return childPage;
-        }
-        return null;
-    }
-
-    private PagePaneRow PageRow(NotePage page, string sectionId, int depth, string? selectedPageId) => new()
-    {
-        Page = page,
-        SectionId = sectionId,
-        Title = page.Title,
-        Subtitle = page.Subtitle,
-        Depth = depth,
-        IsSelected = page.Id == selectedPageId,
-    };
-
-    private void AppendSection(List<PagePaneRow> rows, SectionNode section, int depth, bool includeHeader, string? selectedPageId)
-    {
-        if (includeHeader) rows.Add(new PagePaneRow { IsHeader = true, Title = section.Title, SectionId = section.Id, Depth = depth });
-        rows.AddRange(section.Pages.Select(page => PageRow(page, section.Id, depth + 1, selectedPageId)));
-        foreach (var child in section.Children) AppendSection(rows, child, depth + 1, true, selectedPageId);
     }
 
     public static NotebookWorkspace Sample()

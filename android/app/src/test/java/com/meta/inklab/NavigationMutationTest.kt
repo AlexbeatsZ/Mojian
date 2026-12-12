@@ -22,8 +22,7 @@ class NavigationMutationTest {
         val asset = repository.assetDirectory(notebook.id, page.id).resolve("original.bin").apply { writeText("original") }
         val pageFile = repository.pageFile(notebook.id, page.id)
         val mutation = NavigationMutation()
-        mutation.afterCommit { repository.deleteNotebookData(notebook.id) }
-        library.deleteNotebook(notebook.id)
+        assertNotNull(library.deleteFolder(notebook.id))
         val remote = java.io.File(repository.notebookDirectory(notebook.id), "另一台设备的分区").apply { assertTrue(mkdirs()) }
         assertThrows(IllegalStateException::class.java) { mutation.commit { repository.saveLibrary(library) } }
         assertTrue(pageFile.isFile)
@@ -38,13 +37,12 @@ class NavigationMutationTest {
         val page = notebook.allSections().flatMap { it.pages }.first()
         repository.save(repository.load(notebook.id, page.id))
         val directory = repository.notebookDirectory(notebook.id)
-        library.deleteNotebook(notebook.id)
+        assertNotNull(library.deleteFolder(notebook.id))
         assertTrue(repository.saveLibrary(library))
         assertFalse(directory.exists())
         val asset = java.io.File(root, ".mojian/assets/${page.id}/kept.bin").apply { parentFile!!.mkdirs(); writeText("kept") }
         java.io.File(directory, "另一台设备的分区").mkdirs()
         assertThrows(IllegalStateException::class.java) { repository.deletePageData(notebook.id, page.id) }
-        assertThrows(IllegalStateException::class.java) { repository.deleteNotebookData(notebook.id) }
         assertTrue(asset.isFile)
     }
 

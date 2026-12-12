@@ -1,18 +1,25 @@
 package com.meta.inklab
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.Window
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.android.material.button.MaterialButton
 
 /** The scope/format/layout choices mirror the desktop export surface. */
-class ExportOptionsDialog(private val context: Context, private val printing: Boolean,
+internal class ExportOptionsDialog(private val context: Context, private val palette: ChromePalette, private val printing: Boolean,
     private val describe: (ExportOptions) -> String, private val action: (ExportOptions, Boolean) -> Unit,
     private val images: (ExportOptions) -> Pair<Boolean,List<ExportImageChoice>> = { false to emptyList() },
     private val summaryExecutor: java.util.concurrent.Executor? = null,
@@ -25,18 +32,21 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
         format=if(printing) ExportFormat.PDF else initialOptions.format, invertedImageIds=null)
     private lateinit var summary: TextView
     private lateinit var layout: LinearLayout
-    private lateinit var preview: TextView
-    private lateinit var submit: TextView
+    private lateinit var preview: MaterialButton
+    private lateinit var submit: MaterialButton
     private lateinit var colorPanel: LinearLayout
     private val imageSelection=mutableMapOf<String,Boolean>()
     private val groups = mutableListOf<Pair<() -> Int,List<TextView>>>()
     private fun dp(value: Int) = (context.resources.displayMetrics.density*value).toInt()
     private fun column() = LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
-    private fun text(value: String, size: Float=14f) = TextView(context).apply { text=value; textSize=size; setTextColor(Color.rgb(240,237,243)); setPadding(dp(12),dp(10),dp(12),dp(10)) }
-    private fun heading(parent: LinearLayout, value: String) { parent.addView(text(value,19f).apply { setTextColor(Color.rgb(218,202,231)) }) }
+    private fun text(value: String, @androidx.annotation.DimenRes role: Int = R.dimen.ui_text_body) = TextView(context).apply { text=value; setUiTextSize(role); setTextColor(palette.text); setPadding(dp(12),dp(10),dp(12),dp(10)) }
+    private fun heading(parent: LinearLayout, value: String) { parent.addView(text(value,R.dimen.ui_text_section).apply { setTextColor(palette.primary) }) }
     private fun choices(parent: LinearLayout, labels: List<String>, selected: () -> Int, pick: (Int) -> Unit, horizontal: Boolean=false) {
         val rows = LinearLayout(context).apply { orientation=if(horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
-        val views = labels.mapIndexed { i,label -> text(label).apply { setOnClickListener { pick(i); refresh() } } }
+        val views = labels.mapIndexed { i, label -> text(label).apply {
+            if (horizontal) gravity = Gravity.CENTER
+            setOnClickListener { pick(i); refresh() }
+        } }
         views.forEach { rows.addView(it, if(horizontal) LinearLayout.LayoutParams(0, -2,1f) else LinearLayout.LayoutParams(-1,-2)) }
         groups += selected to views
         parent.addView(rows)
@@ -44,7 +54,13 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
     private fun refresh() {
         if (!::summary.isInitialized) return
         onOptionsChanged(options)
-        groups.forEach { (selected,views) -> views.forEachIndexed { i,v -> v.setBackgroundColor(if(i==selected()) Color.rgb(61,54,68) else Color.rgb(36,36,36)) } }
+        groups.forEach { (selected, views) ->
+            views.forEachIndexed { i, view ->
+                view.isSelected = i == selected()
+                view.setTextColor(if (view.isSelected) palette.onSelected else palette.text)
+                view.background = chromeBackground(context, if (view.isSelected) palette.selected else palette.container, palette.primary)
+            }
+        }
         val packageFormat = !printing && options.format==ExportFormat.PACKAGE
         layout.visibility=if(packageFormat) View.GONE else View.VISIBLE
         preview.visibility=if(packageFormat) View.GONE else View.VISIBLE
@@ -97,11 +113,11 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
         colorPanel.visibility=if(darkPages) View.VISIBLE else View.GONE
         if(darkPages) {
             heading(colorPanel,"深色页面打印")
-            colorPanel.addView(text("白色笔迹转黑、背景转白，其他颜色保持不变",12f))
-            if(imageRows.isNotEmpty()) colorPanel.addView(text("选择要反色的图片（相对当前显示效果）",12f))
+            colorPanel.addView(text("白色笔迹转黑、背景转白，其他颜色保持不变",R.dimen.ui_text_caption))
+            if(imageRows.isNotEmpty()) colorPanel.addView(text("选择要反色的图片（相对当前显示效果）",R.dimen.ui_text_caption))
             imageRows.forEach { image ->
                 colorPanel.addView(CheckBox(context).apply {
-                    text=image.label; setTextColor(Color.LTGRAY); isChecked=imageSelection[image.id] ?: image.displayInverted
+                    styleDialogCheck(palette); text=image.label; isChecked=imageSelection[image.id] ?: image.displayInverted
                     setOnCheckedChangeListener { _,checked -> imageSelection[image.id]=checked
                         options=options.copy(invertedImageIds=imageRows.filter { imageSelection[it.id] ?: it.displayInverted }.map { it.id }.toSet()) }
                 })
@@ -111,7 +127,7 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
     }
     fun show() {
         dismissed=false
-        val root=column().apply { setPadding(dp(20),dp(12),dp(20),dp(20)); setBackgroundColor(Color.rgb(19,19,19)) }
+        val root=column().apply { setPadding(dp(20),dp(12),dp(20),dp(20)); setBackgroundColor(palette.high) }
         val body=LinearLayout(context).apply { orientation=if(context.resources.configuration.screenWidthDp>=600) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
         val left=column(); val right=column()
         heading(left,"1. 选择范围")
@@ -128,26 +144,57 @@ class ExportOptionsDialog(private val context: Context, private val printing: Bo
         layout.addView(text("方向"))
         choices(layout,listOf("纵向","横向"),{ if(options.landscape) 1 else 0 },{ options=options.copy(landscape=it==1) },true)
         if (!printing) {
-            layout.addView(text("边距"))
+            layout.addView(text("边距（mm）"))
             val margins=listOf(0f,6f,12f,20f)
-            choices(layout,margins.map { "${it.toInt()} mm" },{ margins.indexOf(options.marginMm) },{ options=options.copy(marginMm=margins[it]) },true)
+            choices(layout,margins.map { it.toInt().toString() },{ margins.indexOf(options.marginMm) },{ options=options.copy(marginMm=margins[it]) },true)
         }
-        layout.addView(CheckBox(context).apply { text="省略 A4 末尾空白页"; isChecked=options.trimTrailingBlank; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(trimTrailingBlank=checked); refresh() } })
-        if(printing) layout.addView(CheckBox(context).apply { text="不打印参考线（横线、网格、点阵）"; isChecked=options.hideBackgroundFormat; setTextColor(Color.LTGRAY); setOnCheckedChangeListener { _,checked -> options=options.copy(hideBackgroundFormat=checked); refresh() } })
-        layout.addView(text("输出页码（留空为全部，例如 1-3,5）",12f))
-        layout.addView(EditText(context).apply { setSingleLine(); setText(options.pageRange); setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(38,38,38)); addTextChangedListener(object: android.text.TextWatcher {
+        layout.addView(CheckBox(context).apply { styleDialogCheck(palette); text="省略 A4 末尾空白页"; isChecked=options.trimTrailingBlank; setOnCheckedChangeListener { _,checked -> options=options.copy(trimTrailingBlank=checked); refresh() } })
+        if(printing) layout.addView(CheckBox(context).apply { styleDialogCheck(palette); text="不打印参考线（横线、网格、点阵）"; isChecked=options.hideBackgroundFormat; setOnCheckedChangeListener { _,checked -> options=options.copy(hideBackgroundFormat=checked); refresh() } })
+        layout.addView(text("输出页码（留空为全部，例如 1-3,5）",R.dimen.ui_text_caption))
+        layout.addView(EditText(context).apply { setSingleLine(); styleDialogField(palette); setText(options.pageRange); addTextChangedListener(object: android.text.TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { options=options.copy(pageRange=s.toString()); refresh() }
             override fun afterTextChanged(s:android.text.Editable?) {}
         }) })
         colorPanel=column(); right.addView(colorPanel)
-        summary=text("").apply { setTextColor(Color.rgb(207,188,223)) }; right.addView(summary)
-        val buttons=LinearLayout(context).apply { gravity=Gravity.START }
-        val dialog=AlertDialog.Builder(context).setTitle(if(printing) "打印" else "导出").setView(ScrollView(context).apply { addView(root) }).setNegativeButton("取消",null).create()
-        dialog.setOnDismissListener { dismissed=true; refreshGeneration++; onDismiss() }
-        submit=text(if(printing) "打印…" else "导出…").apply { setBackgroundColor(Color.rgb(65,53,76)); setOnClickListener { dialog.dismiss(); action(options,false) } }
-        preview=text("分页预览").apply { setOnClickListener { dialog.dismiss(); action(options,true) } }
-        buttons.addView(submit); buttons.addView(preview); right.addView(buttons); root.addView(body)
-        refresh(); dialog.show(); dialog.window?.setLayout(minOf(dp(850),context.resources.displayMetrics.widthPixels-dp(32)), -2)
+        summary=text("").apply { setTextColor(palette.muted) }; right.addView(summary)
+        root.addView(body)
+        val dialog = Dialog(context).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setCanceledOnTouchOutside(true)
+        }
+        dialog.setOnDismissListener { dismissed = true; refreshGeneration++; onDismiss() }
+        fun button(label: String, role: DialogAction, click: () -> Unit) = MaterialButton(context).apply {
+            text = label
+            styleDialogAction(palette, role)
+            setOnClickListener { click() }
+        }
+        preview = button("分页预览", DialogAction.SUPPORTING) { dialog.dismiss(); action(options, true) }
+        val cancel = button("取消", DialogAction.DISMISS) { dialog.dismiss() }
+        submit = button(if (printing) "打印…" else "导出…", DialogAction.PRIMARY) { dialog.dismiss(); action(options, false) }
+        val footer = DialogActionBar(context).apply {
+            addAction(preview)
+            addAction(cancel)
+            addAction(submit)
+        }
+        val surface = column().apply {
+            background = GradientDrawable().apply { setColor(palette.high); cornerRadius = dp(28).toFloat() }
+            clipToOutline = true
+            addView(text(if (printing) "打印" else "导出", R.dimen.ui_text_dialog_title).apply {
+                setPadding(dp(24), dp(16), dp(24), dp(8))
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(ScrollView(context).apply {
+                addView(root, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        dialog.setContentView(surface)
+        refresh()
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(minOf(dp(850), context.resources.displayMetrics.widthPixels - dp(32)), WRAP_CONTENT)
+        }
     }
 }

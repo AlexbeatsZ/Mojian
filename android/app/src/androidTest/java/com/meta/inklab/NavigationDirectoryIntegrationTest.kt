@@ -12,6 +12,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -77,6 +79,24 @@ class NavigationDirectoryIntegrationTest {
             awaitWindowText(automation, label).getBoundsInScreen(bounds)
             input("input tap ${bounds.centerX()} ${bounds.centerY()}")
         }
+        fun checkTextRole(label: String, role: Int, chromePrimary: Boolean = false) {
+            scenario.onActivity { activity ->
+                val text = visibleText(label)
+                assertEquals(label, activity.resources.getDimension(role), text.textSize, .75f)
+                val glyphHeight = text.paint.fontMetricsInt.run { bottom - top }
+                assertTrue("$label needs $glyphHeight px in a ${text.height} px control", glyphHeight <= text.height)
+                if (chromePrimary) {
+                    val palette = field(activity, "chromePalette") as ChromePalette
+                    assertEquals(palette.onPrimary, text.currentTextColor)
+                    val contrast = androidx.core.graphics.ColorUtils.calculateContrast(palette.onPrimary, palette.primary)
+                    assertTrue("Create button contrast: $contrast", contrast >= 4.5)
+                }
+                File(output, "typography.txt").appendText(
+                    "$label: ${text.textSize}px, ${text.height}px control; fontScale=${activity.resources.configuration.fontScale}\n",
+                )
+            }
+        }
+        File(output, "typography.txt").writeText("")
         lateinit var originalSession: Any
         var targetFolderCenter = 0 to 0
         var targetArrowCenter = 0 to 0
@@ -107,6 +127,7 @@ class NavigationDirectoryIntegrationTest {
         }
         input("input tap ${targetFolderCenter.first} ${targetFolderCenter.second}")
         waitUntil(scenario) { library(it).selectedFolderId == OTHER }
+        checkTextRole("Other", R.dimen.ui_text_compact)
         scenario.onActivity { activity ->
             assertEquals(PAGE, library(activity).captureLocation().pageId)
             assertSame(originalSession, field(activity, "boundPageKey"))
@@ -131,16 +152,34 @@ class NavigationDirectoryIntegrationTest {
         input("input swipe $x $y $x $y 800")
         val menuBounds = android.graphics.Rect()
         awaitWindowText(automation, "删除").getBoundsInScreen(menuBounds)
+        checkTextRole("删除", R.dimen.ui_text_body)
+        scenario.onActivity {
+            for (label in listOf("与其他文件夹合并…", "复制指向文件夹的链接")) {
+                val menuText = visibleText(label)
+                val layout = checkNotNull(menuText.layout)
+                val lastLine = layout.lineCount - 1
+                assertEquals(label, label.length, layout.getLineEnd(lastLine))
+                assertTrue(label, layout.getLineBottom(lastLine) <= menuText.height)
+            }
+        }
         File(output, "geometry.txt").appendText("visible menu label=$menuBounds\n")
         screenshot("top-folder-menu")
         clickText("新建子文件夹")
         screenshot("create-folder-dialog", "新建子文件夹")
+        checkTextRole("新建子文件夹", R.dimen.ui_text_dialog_title)
+        checkTextRole("创建", R.dimen.ui_text_body)
         clickText("取消")
         waitUntil(scenario) { it.hasWindowFocus() && (field(it, "navigationPane") as View).isShown }
         automation.waitForIdle(100, 4000)
         input("input swipe $x $y $x $y 800")
         clickText("删除")
         screenshot("delete-folder-confirmation", "删除文件夹？")
+        scenario.onActivity { activity ->
+            val palette = field(activity, "chromePalette") as ChromePalette
+            val delete = visibleText("删除") as com.google.android.material.button.MaterialButton
+            assertEquals(palette.error, delete.backgroundTintList?.defaultColor)
+            assertEquals(palette.onError, delete.currentTextColor)
+        }
         clickText("取消")
         assertTrue(File(root, "Other/First.mojian").isFile)
 
@@ -149,6 +188,10 @@ class NavigationDirectoryIntegrationTest {
             assertTrue((field(activity, "addPageButton") as View).performClick())
         }
         screenshot("new-page-dialog", "新建页面")
+        checkTextRole("新建页面", R.dimen.ui_text_dialog_title)
+        checkTextRole("页", R.dimen.ui_text_body)
+        checkTextRole("PDF", R.dimen.ui_text_body)
+        checkTextRole("创建", R.dimen.ui_text_body, chromePrimary = true)
         clickText("创建")
         waitUntil(scenario) { File(root, "Other/无标题页.mojian").isFile && !(field(it, "pageLoadingFeedback") as PageLoadingFeedback).active }
         assertTrue(File(root, "Book/Source/Original.mojian").readText().contains("Still editing Original"))
@@ -179,6 +222,21 @@ class NavigationDirectoryIntegrationTest {
             awaitWindowText(automation, "当前页")
             awaitWindowText(automation, "当前文件夹")
             assertTrue(checkNotNull(automation.rootInActiveWindow).findAccessibilityNodeInfosByText("整个笔记本").isEmpty())
+            scenario.onActivity {
+                val labels = listOf("分页预览", "取消", "导出…")
+                val buttons = labels.map(::visibleText)
+                val initial = buttons.map(::fullyVisibleBounds)
+                val footer = buttons.first().parent as DialogActionBar
+                val content = footer.parent as LinearLayout
+                val options = content.children.filterIsInstance<ScrollView>().single()
+                assertTrue(options.canScrollVertically(1))
+                options.fullScroll(View.FOCUS_DOWN)
+                assertEquals(initial, buttons.map(::fullyVisibleBounds))
+                val margins = listOf("0", "6", "12", "20").map(::visibleText)
+                assertTrue(margins.all { it.lineCount == 1 && it.gravity == android.view.Gravity.CENTER })
+                assertEquals(1, margins.map { it.height }.distinct().size)
+            }
+            captureNativeScreenshot(automation, output, "export-scrolled")
             assertTrue(awaitWindowText(automation, "取消").performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitUntil(scenario) { it.hasWindowFocus() }
             scenario.onActivity { activity ->
@@ -188,6 +246,87 @@ class NavigationDirectoryIntegrationTest {
         } finally {
             instrumentation.removeMonitor(monitor)
         }
+    }
+
+    @Test
+    fun conflictActionsFitAndUseSemanticRoles() = withLibrary { scenario, root ->
+        val version = File(root, "synthetic-conflict.json").apply { writeText("{}") }
+        val entry = ConflictEntry(NativeSyncConflictItem("library.json", "modify", version, version, null), "合成冲突", null, null)
+        scenario.onActivity { activity ->
+            val bar = field(activity, "conflictReviewBar") as ConflictReviewBar
+            bar.bind(entry)
+            bar.visibility = View.VISIBLE
+            for (appearance in listOf(ChromeAppearance(mode = "light"), ChromeAppearance(mode = "dark"))) {
+                val colors = ChromePalette.create(activity, appearance)
+                for (mark in ConflictMark.entries) {
+                    for (background in listOf(colors.low, colors.selected)) {
+                        val contrast = androidx.core.graphics.ColorUtils.calculateContrast(mark.colorForBackground(background), background)
+                        assertTrue("${appearance.mode} ${mark.letter} on ${background.toUInt().toString(16)}: $contrast", contrast >= 4.5)
+                    }
+                }
+            }
+            call(activity, "showConflictDialog", arrayOf(ConflictEntry::class.java), entry)
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        awaitWindowText(automation, "两边都要")
+        val output = File(instrumentation.targetContext.getExternalFilesDir(null), "folder-management").apply { mkdirs() }
+        captureNativeScreenshot(automation, output, "conflict-dialog")
+        scenario.onActivity { activity ->
+            val palette = field(activity, "chromePalette") as ChromePalette
+            val both = visibleText("两边都要") as com.google.android.material.button.MaterialButton
+            val local = visibleText("保留本机") as com.google.android.material.button.MaterialButton
+            assertEquals(palette.primary, both.backgroundTintList?.defaultColor)
+            assertEquals(palette.selected, local.backgroundTintList?.defaultColor)
+        }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitUntil(scenario) { it.hasWindowFocus() }
+        captureNativeScreenshot(automation, output, "conflict-review-bar")
+        scenario.onActivity {
+            listOf("保留本机", "采用服务器", "两边都要").map(::visibleText).forEach(::fullyVisibleBounds)
+        }
+    }
+
+    @Test
+    fun nativeExportPreviewKeepsDarkPaperWhilePrintPreviewRendersWhite() = withLibrary { scenario, _ ->
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val context = instrumentation.targetContext
+        val output = File(context.getExternalFilesDir(null), "folder-management").apply { mkdirs() }
+        fun preview(printing: Boolean, name: String): Int {
+            scenario.onActivity { activity ->
+                call(activity, "showExportDialog", arrayOf(Boolean::class.javaPrimitiveType!!), printing)
+            }
+            awaitWindowText(automation, "分页预览")
+            waitUntil(scenario) { visibleText("分页预览").isEnabled }
+            scenario.onActivity { assertTrue(visibleText("分页预览").performClick()) }
+            val deadline = SystemClock.uptimeMillis() + 12_000
+            var darkPixels = 0
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (automation.rootInActiveWindow?.packageName == "com.android.printspooler") {
+                    val bitmap = checkNotNull(automation.takeScreenshot())
+                    try {
+                        val width = bitmap.width / 3
+                        val height = bitmap.height / 3
+                        val pixels = IntArray(width * height)
+                        bitmap.getPixels(pixels, 0, width, width, bitmap.height / 2, width, height)
+                        darkPixels = pixels.count { it == PageColor.WHITE.darkArgb }
+                        val whitePixels = pixels.count { it == android.graphics.Color.WHITE }
+                        val rendered = if (printing) whitePixels >= pixels.size / 5 else darkPixels >= pixels.size / 10
+                        if (rendered) break
+                    } finally { bitmap.recycle() }
+                }
+                SystemClock.sleep(150)
+            }
+            check(automation.rootInActiveWindow?.packageName == "com.android.printspooler")
+            captureNativeScreenshot(automation, output, name)
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitUntil(scenario) { it.hasWindowFocus() }
+            return darkPixels
+        }
+        val exportDark = preview(printing = false, "native-export-preview")
+        val printDark = preview(printing = true, "native-print-preview")
+        assertTrue("Export preview must retain dark paper: export=$exportDark print=$printDark", exportDark > printDark + 1000)
     }
 
     @Test
@@ -226,9 +365,12 @@ class NavigationDirectoryIntegrationTest {
             call(activity, "renameNavigationPage",
                 arrayOf(String::class.java, String::class.java), PAGE, "Rejected")
             assertEquals("Original", library(activity).activeNotebook().page(SOURCE, PAGE)?.title)
-            assertFalse(changeFolder(activity) { it.renameSection(SOURCE, "Rejected folder") })
-            assertFalse(changeFolder(activity) { it.movePage(SOURCE, PAGE, TARGET) })
-            assertFalse(changeFolder(activity) { it.mergeSectionInto(SOURCE, TARGET) })
+            assertFalse(changeFolder(activity) {
+                checkNotNull(it.findFolder(SOURCE)).rename("Rejected folder")
+                true
+            })
+            assertFalse(changeFolder(activity) { it.movePageToFolder(PAGE, TARGET) })
+            assertFalse(changeFolder(activity) { it.mergeFolder(SOURCE, TARGET) })
             val current = library(activity).activeNotebook()
             assertEquals("Source", current.section(SOURCE)?.title)
             assertEquals(listOf(PAGE), current.section(SOURCE)?.pages?.map { it.id })
@@ -244,7 +386,7 @@ class NavigationDirectoryIntegrationTest {
         withBlockedPageWrite(scenario) { activity ->
             val text = field(activity, "textInputLayer") as CanvasTextInputLayer
             text.appendEditors(listOf(snapshot("First edit")))
-            assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Cancelled") })
+            assertTrue(changeFolder(activity) { it.activeNotebook().renamePage(SOURCE, PAGE, "Cancelled") })
             assertEquals(true, field(activity, "directorySavePending"))
             text.appendEditors(listOf(snapshot("Newer edit")))
         }
@@ -255,7 +397,7 @@ class NavigationDirectoryIntegrationTest {
             assertEquals("Original", library(activity).activeNotebook().page(SOURCE, PAGE)?.title)
             assertTrue(File(root, "Book/Source/Original.mojian").isFile)
             assertFalse(File(root, "Book/Source/Cancelled.mojian").exists())
-            assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Retry") })
+            assertTrue(changeFolder(activity) { it.activeNotebook().renamePage(SOURCE, PAGE, "Retry") })
         }
         waitUntil(scenario) { field(it, "directorySavePending") == false }
         assertTrue(File(root, "Book/Source/Retry.mojian").readText().contains("Newer edit"))
@@ -266,7 +408,7 @@ class NavigationDirectoryIntegrationTest {
         withBlockedPageWrite(scenario) { activity ->
             val text = field(activity, "textInputLayer") as CanvasTextInputLayer
             text.appendEditors(listOf(snapshot("Current text")))
-            assertTrue(changeFolder(activity) { it.renamePage(SOURCE, PAGE, "Renamed") })
+            assertTrue(changeFolder(activity) { it.activeNotebook().renamePage(SOURCE, PAGE, "Renamed") })
             assertEquals(true, field(activity, "directorySavePending"))
             val revision = field(activity, "sceneContentRevision") as Long
             text.onPreviewChanged?.invoke()
@@ -356,8 +498,8 @@ class NavigationDirectoryIntegrationTest {
         }
     }
 
-    private fun changeFolder(activity: MainActivity, action: (NotebookWorkspace) -> Boolean): Boolean {
-        val command = { action(library(activity).activeNotebook()) }
+    private fun changeFolder(activity: MainActivity, action: (NotebookLibrary) -> Boolean): Boolean {
+        val command = { action(library(activity)) }
         return call(activity, "runDirectoryMutation", arrayOf(Function0::class.java), command) as Boolean
     }
 
@@ -410,6 +552,22 @@ class NavigationDirectoryIntegrationTest {
             SystemClock.sleep(50)
         }
         error("Missing visible dialog text: $label")
+    }
+
+    private fun visibleText(label: String): TextView {
+        fun descendants(view: View): Sequence<View> = sequence {
+            yield(view)
+            if (view is android.view.ViewGroup) view.children.forEach { yieldAll(descendants(it)) }
+        }
+        return android.view.inspector.WindowInspector.getGlobalWindowViews().asReversed()
+            .asSequence().flatMap(::descendants).filterIsInstance<TextView>()
+            .first { it.isShown && it.text?.toString() == label }
+    }
+
+    private fun fullyVisibleBounds(view: View): android.graphics.Rect = android.graphics.Rect().also { bounds ->
+        assertTrue(view.getGlobalVisibleRect(bounds))
+        assertEquals(view.width, bounds.width())
+        assertEquals(view.height, bounds.height())
     }
 
     private fun captureNativeScreenshot(automation: UiAutomation, output: File, name: String) {

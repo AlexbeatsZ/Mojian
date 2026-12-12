@@ -119,12 +119,12 @@ public partial class PageCreationDialog : Window
                 Height = 26,
                 CornerRadius = new CornerRadius(2),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),
-                BorderBrush = isSelected ? (Brush)FindResource("AccentPurple") : (Brush)FindResource("BorderStrong"),
                 BorderThickness = new Thickness(isSelected ? 1.5 : 1),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
+            swatch.SetResourceReference(Border.BorderBrushProperty, isSelected ? "AccentPurple" : "BorderStrong");
             container.Child = swatch;
             var currentHex = hex;
             container.MouseLeftButtonDown += (_, _) =>
@@ -143,7 +143,7 @@ public partial class PageCreationDialog : Window
         for (var i = 0; i < AvailableColors.Length; i++)
         {
             var isSelected = string.Equals(AvailableColors[i].Hex, _selectedColorHex, StringComparison.OrdinalIgnoreCase);
-            _swatchBorders[i].BorderBrush = isSelected ? (Brush)FindResource("AccentPurple") : (Brush)FindResource("BorderStrong");
+            _swatchBorders[i].SetResourceReference(Border.BorderBrushProperty, isSelected ? "AccentPurple" : "BorderStrong");
             _swatchBorders[i].BorderThickness = new Thickness(isSelected ? 1.5 : 1);
         }
     }
