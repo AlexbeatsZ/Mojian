@@ -32,12 +32,12 @@ document. Read `writing-performance-and-durability.md` before changing these pat
 
 ## Desktop information architecture
 
-- The Notes rail opens one folder/page tree over the canvas in normal and full-page modes.
+- The persistent left rail sits below the ribbon. 文件 opens the right tree and 设置 opens Backstage.
   `workspace-ui.md` owns selection, expansion, management menus and creation destinations.
 - Each split slot retains its own selected folder and bound page. Clicking a folder leaves both
   canvases alone. Leaving split view keeps the right slot.
-- `开始`, `插入`, `绘图` and `视图` retain separate ribbon panels. Full-page keeps the compact rail
-  and shared quick-tool glyphs. The 34 px canvas actions preserve the Android 24 × 24 icon viewport
+- `开始`, `插入`, `绘图` and `视图` retain separate ribbon panels. Full-page replaces the rail and ribbon
+  with floating 文件 at top left, quick tools at top center and exit at top right. The 34 px canvas actions preserve the Android 24 × 24 icon viewport
   without clipping its geometry.
 - File-tree and rail controls in the native caption region opt into hit testing with
   `WindowChrome.IsHitTestVisibleInChrome` and stay clear of the app-drawn caption buttons.
@@ -48,7 +48,7 @@ document. Read `writing-performance-and-durability.md` before changing these pat
 ## Visual system
 
 Port the current Android `墨笺` interface rather than designing a Windows-only skin. Preserve its
-layout, compact icon-only ribbon, 32 dp rail, 196 dp navigation panes, small radii, and exact core
+layout, compact icon-only ribbon, 34 DIP rail, 196 DIP tree, small radii, and exact core
 palette from `MainActivity`: title `#141414`, ribbon `#111111`, toolbar `#232323`, section navigation
 `#0F0F0F`, page list `#2A2A2A`, workspace `#0A0A0A`, border `#3D3D3D`, selected lavender-gray
 `#374048`, accent `#DAB2E9`, primary text `#F4F4F4`, and secondary text `#B9B9B9`.
@@ -66,8 +66,7 @@ over them. The window therefore draws its own minimize/maximize/close buttons in
 - `WindowChrome` uses `UseAeroCaptionButtons=False` and `GlassFrameThickness=0,0,0,1`; no DWM
   caption region remains to intercept clicks behind the app buttons, while the frame keeps its shadow.
 - `CaptionButtons` is one root-level 3 x 46 x 34 px overlay at the top-right, so it is present in
-  the normal ribbon row, full-page mode (whose canvas actions keep a 145 px right margin) and
-  Backstage. Glyphs are the OS caption codepoints from `Segoe Fluent Icons` / `Segoe MDL2 Assets`
+  the normal ribbon row and Backstage. Full-page hides it to leave the exit button reachable. Glyphs are the OS caption codepoints from `Segoe Fluent Icons` / `Segoe MDL2 Assets`
   (`E921`, `E922`/`E923`, `E8BB`); close hover is `#C42B1C`.
 - The maximize button returns `HTMAXBUTTON` from a `WM_NCHITTEST` hook so Windows 11 Snap Layouts
   appear on hover. Because Windows then routes that button as non-client input, the same hook owns its
@@ -77,7 +76,7 @@ over them. The window therefore draws its own minimize/maximize/close buttons in
   `RootLayout` is inset by `SM_CXSIZEFRAME/SM_CYSIZEFRAME + SM_CXPADDEDBORDER` for the window DPI
   whenever the state or DPI changes, so the top row and caption buttons stay on screen.
 - `UiRenderTests` checks position, rasterized glyphs and `HTMAXBUTTON`/`HTCLIENT` hit testing in
-  normal, Backstage and full-page modes.
+  normal and Backstage modes, and checks the floating actions in full-page mode.
 
 The Page/PDF creation window is an opaque WPF window with layout rounding, device-pixel snapping,
 Display text formatting, and ClearType text. Do not restore `AllowsTransparency` or a window-level

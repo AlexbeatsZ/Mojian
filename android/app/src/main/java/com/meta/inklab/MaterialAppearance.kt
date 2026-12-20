@@ -140,6 +140,12 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
     private var preferred = true
     private var fullPage = false
     private var treeWasVisible = false
+    var fullPageTreeInset = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            if (fullPage && drawerOpen) requestLayout()
+        }
     var drawerOpen = false
         private set
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -161,7 +167,8 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
     }
     fun dismissDrawer() { if (drawerOpen) { drawerOpen = false; requestLayout() } }
     override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (drawerOpen && event.actionMasked == android.view.MotionEvent.ACTION_DOWN && event.x > tree.measuredWidth) {
+        if (drawerOpen && event.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+            (event.x < tree.left || event.y < tree.top)) {
             dismissDrawer()
             return true
         }
@@ -174,7 +181,9 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
         val inline = !fullPage && width >= dp(600) && preferred
         val treeWidth = minOf(dp(196), (width - dp(44)).coerceAtLeast(0))
         tree.visibility = if (inline || drawerOpen) VISIBLE else GONE
-        tree.measure(MeasureSpec.makeMeasureSpec(treeWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        val topInset = if (fullPage) fullPageTreeInset else 0
+        tree.measure(MeasureSpec.makeMeasureSpec(treeWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec((height - topInset).coerceAtLeast(0), MeasureSpec.EXACTLY))
         canvas.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
         setMeasuredDimension(width, height)
     }
@@ -182,7 +191,7 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
         canvas.layout(0, 0, width, height)
         val visible = tree.visibility == VISIBLE
         val wasLaidOut = tree.isLaidOut
-        tree.layout(0, 0, tree.measuredWidth, height)
+        tree.layout(width - tree.measuredWidth, height - tree.measuredHeight, width, height)
         tree.elevation = 0f
         if (visible != treeWasVisible) {
             treeWasVisible = visible

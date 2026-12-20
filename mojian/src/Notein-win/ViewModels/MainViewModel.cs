@@ -34,7 +34,6 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _isFullPageMode;
     private bool _isFullPageSectionPaneOpen;
     private bool _isSplitView;
-    private bool _isFloatingToolbarVisible = true;
     private bool _isToolFlyoutOpen;
     private bool _singleFingerPanEnabled;
     private bool _insertSpaceModeEnabled;
@@ -474,7 +473,6 @@ public sealed partial class MainViewModel : ObservableObject
         private set => SetField(ref _isSplitView, value);
     }
 
-    public bool IsFloatingToolbarVisible { get => _isFloatingToolbarVisible; set => SetField(ref _isFloatingToolbarVisible, value); }
     public bool IsToolFlyoutOpen { get => _isToolFlyoutOpen; set => SetField(ref _isToolFlyoutOpen, value); }
 
     public bool SingleFingerPanEnabled
@@ -616,7 +614,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ICommand ToggleSectionPaneCommand { get; }
     public ICommand ToggleFullPageCommand { get; }
-    public ICommand ToggleFloatingToolbarCommand { get; }
     public ICommand ToggleSplitViewCommand { get; }
     public ICommand SelectFolderCommand { get; }
     public ICommand ToggleFolderExpandCommand { get; }
@@ -682,7 +679,6 @@ public sealed partial class MainViewModel : ObservableObject
 
         ToggleSectionPaneCommand = new RelayCommand(() => IsSectionPaneOpen = !IsSectionPaneOpen);
         ToggleFullPageCommand = new RelayCommand(() => IsFullPageMode = !IsFullPageMode);
-        ToggleFloatingToolbarCommand = new RelayCommand(() => IsFloatingToolbarVisible = !IsFloatingToolbarVisible);
         ToggleSplitViewCommand = new RelayCommand(ToggleSplitView);
         SelectFolderCommand = new RelayCommand<string>(id => SelectFolder(id));
         ToggleFolderExpandCommand = new RelayCommand<string>(ToggleFolderExpanded);

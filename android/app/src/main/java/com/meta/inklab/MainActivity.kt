@@ -215,7 +215,7 @@ class MainActivity : Activity() {
         }
     }
     private lateinit var navigationPane: View
-    private lateinit var rootLayout: LinearLayout
+    private lateinit var rootLayout: FrameLayout
     private lateinit var ribbonTabs: View
     private lateinit var drawingRibbon: View
     private lateinit var navigationRail: View
@@ -235,7 +235,7 @@ class MainActivity : Activity() {
     private lateinit var pageSurfaceBackground: PageSurfaceView
     private lateinit var pageSurfaceForeground: PageSurfaceView
     private lateinit var sectionPaneToggle: View
-    private lateinit var toolbarToggle: View
+    private lateinit var floatingFileButton: View
     private lateinit var fullPageToggle: View
     private lateinit var fullPageToggleIcon: ImageView
     private var fullViewButton: View? = null
@@ -308,7 +308,6 @@ class MainActivity : Activity() {
     private var xiaomiSecondaryPreviewActive = false
     private var xiaomiSecondaryCommitted = false
     private var sectionPaneVisible = true
-    private var drawingToolbarVisible = true
     private var fullPageMode = false
     private var activeRibbonPage = RibbonPage.DRAW
     private var darkCanvasActive = true
@@ -1664,14 +1663,10 @@ class MainActivity : Activity() {
 
     private fun buildInterface(): View {
         val shell = StylusShortcutLayout(this) { event -> dispatchXiaomiPenKey(event, "pre-ime") }.apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(TITLE_PURPLE)
         }
-        rootLayout =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundColor(PAPER_COLOR)
-            }
+        rootLayout = FrameLayout(this).apply { setBackgroundColor(PAPER_COLOR) }
         shell.setOnApplyWindowInsetsListener { view, insets ->
             val (top, bottom) =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1691,8 +1686,8 @@ class MainActivity : Activity() {
                 setBackgroundColor(TOOLBAR_BACKGROUND)
                 addView(buildDrawingRibbon(), FrameLayout.LayoutParams(MATCH, MATCH))
             }
-        rootLayout.addView(ribbonTabs, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
-        rootLayout.addView(drawingRibbon, LinearLayout.LayoutParams(MATCH, dp(50)))
+        shell.addView(ribbonTabs, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
+        shell.addView(drawingRibbon, LinearLayout.LayoutParams(MATCH, dp(50)))
         // Display-only: it must never consume canvas touches or open configuration (settings owns that).
         nativeSyncStatusView = PassiveStatusView(this).apply {
             text = nativeSyncStatus
@@ -1707,7 +1702,6 @@ class MainActivity : Activity() {
         }
 
         navigationPane = buildNavigationPane()
-        // The notes action is a floating overlay. It must not reserve a permanent left column.
         navigationRail = buildNavigationRail()
         val canvasArea = FrameLayout(this).apply {
             addView(buildSplitCanvasHost(), FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1735,15 +1729,20 @@ class MainActivity : Activity() {
             })
         }
         workspaceChrome = MaterialWorkspaceLayout(this, navigationPane, canvasArea)
-        rootLayout.addView(workspaceChrome, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        rootLayout.addView(workspaceChrome, FrameLayout.LayoutParams(MATCH, MATCH))
+        // Anchor the corners to the whole editor even when the active page is one split slot.
+        floatingFileButton = buildFloatingFileButton()
+        rootLayout.addView(floatingFileButton, cornerParams(Gravity.LEFT))
+        rootLayout.addView(buildCanvasActions(), cornerParams(Gravity.RIGHT))
         workspaceDestinations = FrameLayout(this).apply {
             addView(rootLayout, FrameLayout.LayoutParams(MATCH, MATCH))
-            addView(navigationRail, FrameLayout.LayoutParams(toolbarTargetSize, toolbarTargetSize, Gravity.TOP or Gravity.START).apply {
-                leftMargin = dp(2)
-                topMargin = dp(4)
-            })
         }
-        shell.addView(workspaceDestinations, LinearLayout.LayoutParams(MATCH, MATCH))
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(navigationRail, LinearLayout.LayoutParams(toolbarTargetSize, MATCH))
+            addView(workspaceDestinations, LinearLayout.LayoutParams(0, MATCH, 1f))
+        }
+        shell.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         applyChromeVisibility()
         return shell
@@ -1774,10 +1773,11 @@ class MainActivity : Activity() {
         conflictReviewBar?.applyPalette(chromePalette)
         updateSystemBarAppearance(next.isDark(this))
         if (!::rootLayout.isInitialized) return
-        (workspaceDestinations.parent as? View)?.setBackgroundColor(TITLE_PURPLE)
-        rootLayout.removeView(ribbonTabs)
+        val shell = ribbonTabs.parent as LinearLayout
+        shell.setBackgroundColor(TITLE_PURPLE)
+        shell.removeView(ribbonTabs)
         ribbonTabs = buildRibbonTabs()
-        rootLayout.addView(ribbonTabs, 0, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
+        shell.addView(ribbonTabs, 0, LinearLayout.LayoutParams(MATCH, toolbarTargetSize))
         (drawingRibbon as FrameLayout).apply {
             setBackgroundColor(TOOLBAR_BACKGROUND)
             removeAllViews()
@@ -1807,6 +1807,9 @@ class MainActivity : Activity() {
         val oldActions = fullPageToggle.parent as View
         val nextActions = buildCanvasActions()
         replace(oldActions, nextActions)
+        val oldFile = floatingFileButton
+        floatingFileButton = buildFloatingFileButton()
+        replace(oldFile, floatingFileButton)
         val oldRail = navigationRail
         navigationRail = buildNavigationRail()
         replace(oldRail, navigationRail)
@@ -1868,8 +1871,8 @@ class MainActivity : Activity() {
                 it.animate().alpha(1f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
             }
         }
-        navigationRail.bringToFront()
         rootLayout.visibility = View.GONE
+        applyChromeVisibility()
         settingsPane?.apply {
             isFocusableInTouchMode = true
             requestFocus()
@@ -1879,8 +1882,6 @@ class MainActivity : Activity() {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
             }
         }
-        updateToggleVisual(sectionPaneToggle, false)
-        updateToggleVisual(settingsDestinationButton, true)
     }
 
     private fun runBackstageCommand(command: SettingsBackstage.Command) {
@@ -2449,10 +2450,12 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(TITLE_PURPLE)
             setPadding(0, dp(4), 0, 0)
-            sectionPaneToggle = railToggleButton("notebook", "笔记") { showNotes() }
+            sectionPaneToggle = railToggleButton("notebook", "文件") { showNotes() }
             addView(sectionPaneToggle)
+            settingsDestinationButton = railToggleButton("settings", "设置") { showBackstage() }
+            addView(settingsDestinationButton)
         }
 
     private fun buildDrawingRibbon(): View =
@@ -3318,10 +3321,8 @@ class MainActivity : Activity() {
             setBackgroundColor(NAV_BACKGROUND)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                setPadding(dp(5), 0, dp(5), 0)
-                settingsDestinationButton = commandButton("settings", "设置", false) { showBackstage() }
-                addView(settingsDestinationButton, toolbarTarget())
+                // Leave the fourth position free for the editor's upper-right action.
+                gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
                 addView(commandButton("new_folder", "新建文件夹", false) { showNavigationAddMenu(it) }, toolbarTarget())
                 addPageButton = commandButton("new_page", "新建页面", false) {
                     if (notebookLibrary.managementFolder() != null) showNewPageTemplateDialog()
@@ -3533,9 +3534,12 @@ class MainActivity : Activity() {
         floatingToolbox = buildFloatingToolbox()
         val actionRowBottom = dp(CANVAS_ACTION_TOP_MARGIN) + toolbarTargetSize
         val toolbarGap = dp(6)
+        floatingToolbox.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
+            workspaceChrome.fullPageTreeInset = bottom + toolbarGap
+        }
         val belowActions = actionRowBottom + toolbarGap
         val narrowMargin = dp(8)
-        val sideBySideMargin = toolbarTargetSize * 2 + dp(CANVAS_ACTION_SPACING) +
+        val sideBySideMargin = toolbarTargetSize +
             dp(CANVAS_ACTION_END_MARGIN) + toolbarGap
         paperContainer.addView(
             floatingToolbox,
@@ -3557,13 +3561,6 @@ class MainActivity : Activity() {
                 floatingToolbox.layoutParams = parameters
             }
         }
-        paperContainer.addView(
-            buildCanvasActions(),
-            FrameLayout.LayoutParams(WRAP, toolbarTargetSize, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(CANVAS_ACTION_TOP_MARGIN)
-                marginEnd = dp(CANVAS_ACTION_END_MARGIN)
-            },
-        )
         val zoomControls = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -3782,17 +3779,18 @@ class MainActivity : Activity() {
             addView(floatingToolShelfRow, ViewGroup.LayoutParams(WRAP, MATCH))
         }
 
+    private fun cornerParams(side: Int) =
+        FrameLayout.LayoutParams(toolbarTargetSize, toolbarTargetSize, Gravity.TOP or side).apply {
+            topMargin = dp(CANVAS_ACTION_TOP_MARGIN)
+            leftMargin = dp(CANVAS_ACTION_END_MARGIN)
+            rightMargin = dp(CANVAS_ACTION_END_MARGIN)
+        }
+
+    private fun buildFloatingFileButton() =
+        canvasActionButton("notebook", "文件", selected = false) { toggleSectionPane() }
+
     private fun buildCanvasActions(): View =
         LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            elevation = dp(8).toFloat()
-
-            toolbarToggle = canvasActionButton("pen", "显示或隐藏绘图工具栏", selected = true) {
-                drawingToolbarVisible = !drawingToolbarVisible
-                applyChromeVisibility()
-            }
-            addView(toolbarToggle, toolbarTarget().apply { marginEnd = dp(CANVAS_ACTION_SPACING) })
             fullPageToggle = canvasActionButton("full_screen_maximize", "进入整页视图", selected = false) {
                 setFullPageMode(!fullPageMode)
             }
@@ -5701,7 +5699,7 @@ class MainActivity : Activity() {
             revealFloatingZoom()
             return true
         }
-        return listOf(floatingToolbox, toolbarToggle, fullPageToggle).any {
+        return listOf(floatingToolbox, floatingFileButton, fullPageToggle).any {
             it.isShown && it.getGlobalVisibleRect(bounds) && bounds.contains(x, y)
         }
     }
@@ -6102,14 +6100,13 @@ class MainActivity : Activity() {
 
     private fun applyChromeVisibility() {
         if (!::ribbonTabs.isInitialized || !::navigationRail.isInitialized) return
-        if (!fullPageMode) drawingToolbarVisible = true
-        ribbonTabs.visibility = if (fullPageMode) View.GONE else View.VISIBLE
-        drawingRibbon.visibility = if (fullPageMode) View.GONE else View.VISIBLE
-        floatingToolbox.visibility = if (fullPageMode && drawingToolbarVisible) View.VISIBLE else View.GONE
-        toolbarToggle.visibility = if (fullPageMode) View.VISIBLE else View.GONE
-        navigationRail.visibility = View.VISIBLE
+        val topVisible = !fullPageMode && settingsPane == null
+        ribbonTabs.visibility = if (topVisible) View.VISIBLE else View.GONE
+        drawingRibbon.visibility = ribbonTabs.visibility
+        floatingToolbox.visibility = if (fullPageMode) View.VISIBLE else View.GONE
+        floatingFileButton.visibility = floatingToolbox.visibility
+        navigationRail.visibility = if (fullPageMode) View.GONE else View.VISIBLE
         workspaceChrome.configure(sectionPaneVisible, fullPageMode)
-        updateToggleVisual(toolbarToggle, drawingToolbarVisible)
         updateToggleVisual(sectionPaneToggle, settingsPane == null)
         updateToggleVisual(settingsDestinationButton, settingsPane != null)
         fullPageToggleIcon.setImageDrawable(
@@ -6641,12 +6638,11 @@ class MainActivity : Activity() {
         view.isSelected = selected
         val (width, height) = when (view) {
             sectionPaneToggle, settingsDestinationButton -> 28 to 34
-            toolbarToggle -> 30 to 30
             floatingZoomLock -> 36 to 36
             else -> 40 to 42
         }
         view.background = compactToolbarBackground(
-            toggleBackground(selected, opaqueWhenIdle = view === toolbarToggle),
+            toggleBackground(selected),
             visualWidth = width,
             visualHeight = height,
         )
@@ -7888,8 +7884,7 @@ class MainActivity : Activity() {
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val CANVAS_ACTION_TOP_MARGIN = 6
-        private const val CANVAS_ACTION_END_MARGIN = 7
-        private const val CANVAS_ACTION_SPACING = 4
+        private const val CANVAS_ACTION_END_MARGIN = 3
         private const val INTERNAL_UNITS_PER_MM = 12.16225f
         private const val MINIMUM_PANORAMA_SENSITIVITY = 0.25f
         private const val MAXIMUM_PANORAMA_SENSITIVITY = 3f

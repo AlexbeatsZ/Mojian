@@ -9,24 +9,25 @@ Android explicit folder opening/creation and first-run selection follow `android
 
 ## Current navigation and appearance (2026-12-20)
 
-The user's 2026-12-20 correction adopts Shale's expandable multi-level file panel with one
-floating Notes button. The button overlays the workspace and does not reserve a permanent left
-column. Notes toggles the file tree when already in the editor, or returns from Settings while preserving
-selection, expansion, scroll, active tool tab and full-page mode. Settings reuses Backstage's
-existing file/export/print/sync/options content and is available in the file-tree toolbar; it is no
-longer a tab among tool categories.
+In normal mode the category row and ribbon span the window. A persistent left rail starts
+immediately below them and runs to the bottom of the editor. It contains only 文件 and 设置.
+文件 toggles the right file panel or returns from Settings with the page, tab, expansion and
+scroll position intact. 设置 opens Backstage directly even with the panel closed.
 
-The one opaque 196 px/dp tree overlays the canvas, with a thin inner border and no visible scroll
-bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The native tree,
-manual ordering, context menus and save/loading/conflict barriers remain the owners of all file
-operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
+The one opaque 196 px/dp tree is right-aligned and overlays the canvas, with a thin inner border
+and no visible scroll bar. Opening/closing it leaves the canvas dimensions and viewport unchanged.
+The native tree, manual ordering, context menus and save/loading/conflict barriers remain the owners
+of all file operations. Read `material-expressive.md` for the accepted continuation and Shale reuse
+boundary.
 
 The normal category row is 34 DIP on Windows and 48 dp on Android. The ribbon is 50 DIP/dp.
-Full-page hides both rows and keeps the floating Notes button, content-sized floating tools and
-the upper-right expand/exit action. The floating Notes button restores the temporary tree. Both clients mark the
-selected category with an underline. Full-page quick tools reuse normal ribbon glyphs and tints.
+Entering full-page hides both rows, the left rail and the right file panel. A floating 文件
+button at upper left toggles the temporary panel. The configurable floating quick toolbar
+stays visible at the top, and the exit button remains at upper right. The two corners belong
+to the whole editor even in split view. The temporary panel starts below the tools. Leaving
+full-page restores the regular layout and normal tree preference.
 
-On Android, the four command ribbons, category tabs, floating Notes button, tree toolbar, upper-right
+On Android, the four command ribbons, category tabs, rail, tree toolbar, corner
 actions and both floating strips use independent touch targets at least 48 × 48 dp. The icon and selection
 frame sizes stay compact. The floating quick toolbar moves below the upper-right actions on a
 narrow page, using the active split pane's width when split view is on. The floating quick toolbar
@@ -206,9 +207,8 @@ The `视图` tab is working and follows the same compact, icon-only ribbon langu
 does not add explanatory captions; only functional values such as the current zoom percentage and
 paper-size menu names are visible. Accessibility descriptions and hover tooltips remain present.
 
-- `整页视图` and `普通视图` drive the existing full-page chrome state. Normal view exposes
-  enter-full-page at the paper's top-right; full-page view exposes the floating-toolbar pen and
-  exit-full-page controls. The persistent Notes rail restores the tree in either mode.
+- `整页视图` and `普通视图` use the mode switch in the upper-right corner. Only full-page
+  mode exposes the upper-left floating 文件 shortcut.
 - Zoom uses the shared `ViewportState`: the preset menu contains 50/75/100/125/150/200/400/800/1600/3200/6400%,
   with discrete zoom in/out, 100% reset, and page-width fit. A lock icon directly to the left of
   the percentage disables only finger-pinch scale changes while continuing to allow two-finger
@@ -303,7 +303,7 @@ asset, filter, and export behavior is owned by `docs/design/insert-and-export.md
 
 ## File and options surface
 
-The Settings command in the file-tree toolbar opens the existing Backstage/options surface on Windows and Android. It reuses
+The Settings command on the left rail opens the existing Backstage/options surface on Windows and Android. It reuses
 the workspace, export, print and sync commands. Folder commands live in the file tree. Layered PDF
 and the private `.mjn` folder package keep their existing output formats.
 

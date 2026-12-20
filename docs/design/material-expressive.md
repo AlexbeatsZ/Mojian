@@ -27,11 +27,8 @@ the older two-pane workspace specification where explicitly changed below.
 - The accepted preview established a 34 px tab row, 50 px toolbar and approximately 196 px sidebar.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
-- A single floating Notes button owns the tree toggle in normal and full-page mode. It overlays the
-  workspace and does not reserve a permanent left column. Settings is reached from the file-tree
-  toolbar after opening Notes. The file tree follows Shale's overlay form. See the accepted panel
-  contract below.
-  The tree has no visible scroll bar; full-page quick tools reuse regular ribbon icons exactly.
+- The full-width ribbon sits above a persistent two-button left rail. 文件 toggles the right
+  tree and 设置 opens Backstage. The tree has no visible scroll bar.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
   navigation, permanent tool captions, breadcrumb card in the editor. The 2026-12-06 user request explicitly adds a compact bottom-center
   floating zoom strip (minus/value/plus/lock), available in normal and full-page mode.
@@ -42,11 +39,9 @@ the older two-pane workspace specification where explicitly changed below.
   Never depend on a network icon font or put ligature names into visible elements: the inline
   conversation renderer did not load that font and exposed clipped English names on 2026-12-03.
   Use platform system text fonts in the self-contained preview; no external fonts are required.
-- Full-page mode hides the tab row, regular ribbon and file tree, handing the view to the
-  canvas and content-sized floating quick toolbar. The floating Notes button and small floating
-  toolbar-toggle/exit actions remain; Search and the upper-left restore action are removed. Reopening the tree is transient and does not restore
-  the normal chrome. Leaving full-page restores normal tree state. The quick toolbar measures
-  only its configured buttons and preserves their selected order.
+- Full-page replaces the normal bars with floating 文件 at upper left, the configured quick
+  tools at top center and exit at upper right. The tools keep their selected order and remain
+  visible. The temporary tree starts closed and leaves the controls accessible.
 - Preserve the first-click-select / second-click-parameters tool contract, save barriers,
   conflict review, viewport, undo and platform pointer routing during native implementation.
 
@@ -165,11 +160,9 @@ drill-down with Shale's file-panel form, and asked to reuse existing code wherev
 The native Windows/Android tree and settings implementations are the reuse boundary; Shale's
 React components are a behavioral reference, not a second embedded UI runtime.
 
-- A floating workspace button contains **Notes** and toggles the one file tree. Settings is in the
-  file-tree toolbar, including when the tree is open in full-page mode. There is
-  no Search destination. Clicking Notes while already in Notes toggles the one file tree. Clicking
-  Notes from Settings returns to the existing editor without changing its selected page, tab,
-  expanded folders or normal/full-page state. Repeated Settings clicks keep the current host.
+- The 2026-12-20 correction places 文件 and 设置 on the left below both top rows in normal
+  view. 文件 toggles the right-aligned tree or returns from Settings to the existing editor.
+  Repeated Settings clicks keep the current host. There is no Search destination.
 - Keep the existing expandable, nested folder/page tree and 196 px/dp default width. Every folder
   level may contain pages directly. Preserve manual ordering, creation, context menus, selected page,
   conflict review and all save/loading barriers; do not replace it with a current-folder-only list.
@@ -181,15 +174,13 @@ React components are a behavioral reference, not a second embedded UI runtime.
   registered icon aliases have native Material resources; legacy `Fluent_*` keys are compatibility
   names. Windows image-based space/background commands wrap the same official geometry, and
   Android Material icons use semantic tint. Theme changes update the entire zoom strip.
-- Notes replaces the redundant upper-left restore action, including full-page mode. Retain the
-  upper-right expand/exit-full-page action and floating-toolbar toggle. Remove the canvas Search
-  action. The existing search implementation may remain for compatible commands; do not add a new
-  search destination or placeholder feature.
+- Normal view exposes one upper-right enter action. Full-page hides the rail, tabs and ribbon.
+  Keep a floating 文件 button at upper left and exit at upper right, with no toolbar-hide action.
 - Normal editor tabs remain Start/Insert/Draw/View above a 50 DIP/dp toolbar. File operations,
   export, print, sync and options reuse the existing Settings/Backstage destination. Android tab
   selection uses an underline, matching Windows, rather than a navigation pill.
-- Full-page keeps the floating Notes button and existing content-sized quick toolbar; its temporary file tree
-  closes on entry and is restored through Notes. Exiting retains the normal-view tree preference.
+- The floating quick toolbar stays visible in full-page view. 文件 reopens the temporary tree
+  below the controls. Exiting retains the normal-view tree preference.
 
 复用其他项目代码时，必须重新审查 `docs/design/` 中相关设计，不能直接复制。This implementation
 reviewed Shale's `workspace-sidebars.md`, `FileTree.tsx` and `SidebarDock.tsx`; Mojian keeps its native
@@ -294,10 +285,10 @@ zoom strip use emphasized Material fades when Android animations are enabled.
 
 ## Android editor controls (0.9.9)
 
-The category row uses 48 dp. The floating Notes button uses the same touch target. The regular ribbon is 50 dp and the file tree
+The category row uses 48 dp. The rail and floating 文件 button use the same touch target. The regular ribbon is 50 dp and the file tree
 overlays the canvas at 196 dp. Toolbar buttons keep their small glyphs and compact selection
 frames inside measured touch targets of at least 48 × 48 dp. Each target belongs to its own view.
-Windows retains the floating Notes button, 34 DIP category row, 50 DIP ribbon and 196 DIP overlay. AppKit
+Windows uses a 34 DIP left rail, 34 DIP category row, 50 DIP ribbon and 196 DIP overlay. AppKit
 continues to follow `macos-client.md`.
 
 Full-page actions and quick tools share the top of a wide page. On narrow pages, including a

@@ -165,7 +165,13 @@ class MaterialChromeIntegrationTest {
                     assertEquals(48f, rail.width / density, .8f)
                     assertTouchTargets(rail)
                     assertTouchTargets(field(activity, "ribbonTabs") as LinearLayout)
-                    assertEquals(rail, (field(activity, "sectionPaneToggle") as View).parent)
+                    assertEquals(2, rail.childCount)
+                    assertSame(rail, (field(activity, "sectionPaneToggle") as View).parent)
+                    assertSame(rail, (field(activity, "settingsDestinationButton") as View).parent)
+                    assertEquals(visibleBounds(field(activity, "drawingRibbon") as View).bottom, visibleBounds(rail).top)
+                    assertEquals(visibleBounds(rail).right, visibleBounds(workspace).left)
+                    assertEquals(workspace.height, rail.height)
+                    assertFalse((field(activity, "floatingFileButton") as View).isShown)
                     assertFalse((field(activity, "sectionScroll") as View).isVerticalScrollBarEnabled)
                     val lock = field(activity, "floatingZoomLock") as android.view.ViewGroup
                     assertTrue(lock.getChildAt(0) is android.widget.ImageView)
@@ -188,7 +194,7 @@ class MaterialChromeIntegrationTest {
                     assertEquals(listOf("开始", "插入", "绘图", "视图"),
                         (0 until tabs.childCount).map(tabs::getChildAt).filterIsInstance<android.widget.TextView>().map { it.text.toString() })
                     val notes = field(activity, "sectionPaneToggle") as View
-                    assertEquals("笔记", notes.contentDescription)
+                    assertEquals("文件", notes.contentDescription)
                     val settings = field(activity, "settingsDestinationButton") as View
                     assertTrue(settings.performClick())
                     assertEquals(View.GONE, (field(activity, "rootLayout") as View).visibility)
@@ -205,8 +211,10 @@ class MaterialChromeIntegrationTest {
                     capture(activity, "android-normal-dark.png")
                     call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), true)
                     assertEquals(View.GONE, (field(activity, "ribbonTabs") as View).visibility)
-                    assertEquals(View.VISIBLE, rail.visibility)
-                    assertEquals(View.VISIBLE, (field(activity, "sectionPaneToggle") as View).visibility)
+                    assertEquals(View.GONE, rail.visibility)
+                    assertFalse(notes.isShown)
+                    assertFalse(settings.isShown)
+                    assertTrue((field(activity, "floatingFileButton") as View).isShown)
                     assertEquals(View.GONE, (field(activity, "drawingRibbon") as View).visibility)
                     assertEquals(View.VISIBLE, (field(activity, "floatingToolbox") as View).visibility)
                     call(activity, "applyChromeAppearance", arrayOf(ChromeAppearance::class.java), ChromeAppearance("custom", Color.parseColor("#307B62"), "light"))
@@ -232,17 +240,33 @@ class MaterialChromeIntegrationTest {
                         "Floating tools overlap canvas actions: $floatingBounds / $actionBounds"
                     }
                     capture(activity, "android-fullpage-light.png")
-                    assertTrue((field(activity, "sectionPaneToggle") as View).performClick())
-                    assertTrue((field(activity, "workspaceChrome") as MaterialWorkspaceLayout).drawerOpen)
+                    val file = field(activity, "floatingFileButton") as View
+                    val editor = visibleBounds(field(activity, "rootLayout") as View)
+                    assertEquals("文件", file.contentDescription)
+                    assertEquals("退出整页视图", actions.contentDescription)
+                    assertEquals(visibleBounds(file).top, actionBounds.top)
+                    assertTrue(visibleBounds(file).left - editor.left < 8 * activity.resources.displayMetrics.density)
+                    assertTrue(editor.right - actionBounds.right < 8 * activity.resources.displayMetrics.density)
+                    assertFalse(Rect.intersects(visibleBounds(file), floatingBounds))
+                    tapInsetEdge(activity, file)
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
+                    assertTrue((field(activity, "workspaceChrome") as MaterialWorkspaceLayout).drawerOpen)
+                }
+                Thread.sleep(M3Motion.MEDIUM_MS + 100)
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val panel = visibleBounds(field(activity, "navigationPane") as View)
+                    assertEquals(visibleBounds(field(activity, "rootLayout") as View).right, panel.right)
+                    assertTrue(panel.top >= visibleBounds(field(activity, "floatingToolbox") as View).bottom)
+                    assertTrue(panel.top >= visibleBounds(field(activity, "fullPageToggle") as View).bottom)
                     capture(activity, "android-file-tree-light.png")
                     val addPage = field(activity, "addPageButton") as View
                     val treeToolbar = addPage.parent as ViewGroup
                     val palette = field(activity, "chromePalette") as ChromePalette
                     assertTouchTargets(treeToolbar)
-                    assertEquals(listOf("设置", "新建文件夹", "新建页面", "全部折叠"),
+                    assertEquals(listOf("新建文件夹", "新建页面", "全部折叠"),
                         (0 until treeToolbar.childCount).map { treeToolbar.getChildAt(it).contentDescription })
                     (0 until treeToolbar.childCount).forEach {
                         assertCenteredToolbarIcon(treeToolbar.getChildAt(it), palette.text)
@@ -281,9 +305,6 @@ class MaterialChromeIntegrationTest {
                 scenario.onActivity { activity ->
                     assertFalse(field(activity, "readingViewEnabled") as Boolean)
                     call(activity, "exitSplitView")
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
                     call(activity, "ensurePageLoadingOverlay")
                     call(activity, "renderPageLoading", arrayOf(PageLoadingFeedback.Visual::class.java), PageLoadingFeedback.Visual.PROGRESS)
                     assertTrue(field(activity, "pageLoadingProgress") is com.google.android.material.loadingindicator.LoadingIndicator)
@@ -295,9 +316,18 @@ class MaterialChromeIntegrationTest {
                 assertFalse(File(output, "android-loading-first.png").readBytes().contentEquals(File(output, "android-loading-next.png").readBytes()))
                 scenario.onActivity { activity ->
                     call(activity, "endPageLoading")
+                    tapInsetEdge(activity, field(activity, "fullPageToggle") as View)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertTrue((field(activity, "navigationRail") as View).isShown)
+                    assertFalse((field(activity, "floatingFileButton") as View).isShown)
+                    assertFalse((field(activity, "floatingToolbox") as View).isShown)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
                     val library = field(activity, "notebookLibrary") as NotebookLibrary
                     library.selectManagementFolder(library.activeNotebookId)
-                    call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), false)
                     call(activity, "renderWorkspace")
                     assertTrue((field(activity, "addPageButton") as View).performClick())
                 }

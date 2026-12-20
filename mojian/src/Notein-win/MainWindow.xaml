@@ -180,14 +180,19 @@
     </Window.Resources>
 
     <Grid x:Name="RootLayout">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="0" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-        <Border x:Name="NavigationRail" Grid.Column="1" Width="34" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2,4,0,0" Panel.ZIndex="100" Background="Transparent" BorderThickness="0" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <Border x:Name="NavigationRail" Grid.Row="1" Width="34" Background="{DynamicResource RailBackground}"
+                BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0"
+                Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}"
+                WindowChrome.IsHitTestVisibleInChrome="True">
             <StackPanel Margin="0,6,0,0">
-                <RadioButton GroupName="WorkspaceDestinations" x:Name="NotesDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="笔记 · 显示或隐藏文件栏" AutomationProperties.Name="笔记" AutomationProperties.AutomationId="NotesDestination" IsChecked="{Binding IsNotesDestination, Mode=OneWay}" Command="{Binding ShowNotesCommand}"><Path Data="{StaticResource Fluent_notebook}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="20" Height="20" /></RadioButton>
+                <RadioButton GroupName="WorkspaceDestinations" x:Name="NotesDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="文件" AutomationProperties.Name="文件" AutomationProperties.AutomationId="NotesDestination" IsChecked="{Binding IsNotesDestination, Mode=OneWay}" Command="{Binding ShowNotesCommand}"><Path Data="{StaticResource Fluent_notebook}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="20" Height="20" /></RadioButton>
+                <RadioButton GroupName="WorkspaceDestinations" x:Name="SettingsDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="设置" AutomationProperties.Name="设置" AutomationProperties.AutomationId="SettingsDestination" IsChecked="{Binding IsBackstageOpen, Mode=OneWay}" Command="{Binding OpenBackstageCommand}"><Path Data="{StaticResource Fluent_settings}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="18" Height="18" /></RadioButton>
             </StackPanel>
         </Border>
-        <DockPanel Grid.Column="1" Visibility="{Binding IsBackstageOpen, Converter={StaticResource InverseBoolToVisibility}}">
-            <StackPanel DockPanel.Dock="Top" Background="{DynamicResource RibbonBackground}"
+        <Grid Grid.ColumnSpan="2" Visibility="{Binding IsBackstageOpen, Converter={StaticResource InverseBoolToVisibility}}">
+            <StackPanel x:Name="TopRibbon" Background="{DynamicResource RibbonBackground}"
                         Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}">
                 <Grid Height="34" Background="{DynamicResource RibbonBackground}">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0"
@@ -298,20 +303,23 @@
                     </Grid>
                 </Border>
             </StackPanel>
+        </Grid>
 
-            <Grid x:Name="WorkspaceLayout">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="0" />
-                    <ColumnDefinition Width="0" />
-                    <ColumnDefinition Width="0" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Border x:Name="SectionPane" Grid.Column="1" Grid.ColumnSpan="3" Panel.ZIndex="20" HorizontalAlignment="Left" Width="196" Background="{DynamicResource SectionPaneBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0"
+        <Grid Grid.Row="1" Grid.Column="1" x:Name="WorkspaceLayout"
+              Visibility="{Binding IsBackstageOpen, Converter={StaticResource InverseBoolToVisibility}}">
+                <Border x:Name="SectionPane" Panel.ZIndex="20" HorizontalAlignment="Right" Width="196" Background="{DynamicResource SectionPaneBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1,0,0,0"
                         Visibility="{Binding IsSectionPaneOpen, Converter={StaticResource BoolToVisibility}}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsFullPageMode}" Value="True">
+                                    <Setter Property="Margin" Value="0,60,0,0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Height="40" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,5,0">
-                            <RadioButton GroupName="WorkspaceDestinations" x:Name="SettingsDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="设置" AutomationProperties.Name="设置" AutomationProperties.AutomationId="SettingsDestination" IsChecked="{Binding IsBackstageOpen, Mode=OneWay}" Command="{Binding OpenBackstageCommand}"><Path Data="{StaticResource Fluent_settings}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="18" Height="18" /></RadioButton>
+                        <StackPanel DockPanel.Dock="Top" Height="40" Orientation="Horizontal" HorizontalAlignment="Left" Margin="5,0,0,0">
                             <Button x:Name="AddSectionButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建文件夹" Click="OnAddSectionMenuClick"><Path Data="{StaticResource Fluent_new_folder}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button x:Name="AddPageButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建页面" IsEnabled="{Binding CanAddPage}" Click="OnAddPageClick"><Path Data="{StaticResource Fluent_new_page}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" ToolTip="全部折叠" Click="OnCollapseFileTree"><Path Data="{StaticResource Fluent_collapse}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
@@ -395,7 +403,7 @@
                     </DockPanel>
                 </Border>
 
-                <Grid Grid.Column="3" Background="#0A0A0A">
+                <Grid Background="#0A0A0A">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -423,23 +431,9 @@
                         </StackPanel>
                     </Border>
 
-                    <Grid Grid.ColumnSpan="3" Margin="118,0,118,0">
-                    <Border x:Name="FloatingToolbar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,13,0,0" Padding="4,3" CornerRadius="13" Background="{DynamicResource MaterialHigh}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1"
+                    <Grid Grid.ColumnSpan="3" Margin="50,0,50,0">
+                    <Border x:Name="FloatingToolbar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,6,0,0" Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}" Padding="4,3" CornerRadius="13" Background="{DynamicResource MaterialHigh}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1"
                             WindowChrome.IsHitTestVisibleInChrome="True">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding IsFullPageMode}" Value="True" />
-                                            <Condition Binding="{Binding IsFloatingToolbarVisible}" Value="True" />
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </MultiDataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" PanningMode="HorizontalOnly">
                         <ItemsControl ItemsSource="{Binding FullPageToolbarItems}">
                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -464,22 +458,6 @@
                     </Border>
 
                     </Grid>
-
-                    <StackPanel x:Name="CanvasActions" Grid.ColumnSpan="3" Panel.ZIndex="50" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                WindowChrome.IsHitTestVisibleInChrome="True">
-                        <StackPanel.Style>
-                            <Style TargetType="StackPanel">
-                                <Setter Property="Margin" Value="0,6,7,0" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsFullPageMode}" Value="True"><Setter Property="Margin" Value="0,6,7,0" /></DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </StackPanel.Style>
-                        <ToggleButton Style="{StaticResource RibbonToggleButtonStyle}" ToolTip="显示或隐藏绘图工具栏" IsChecked="{Binding IsFloatingToolbarVisible}"
-                                      Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}"><Path Data="{StaticResource Fluent_pen}" Fill="{DynamicResource TextPrimary}" Width="17" Height="17" /></ToggleButton>
-                        <Button x:Name="EnterFullPageButton" Style="{StaticResource CanvasActionButtonStyle}" ToolTip="进入整页视图" AutomationProperties.AutomationId="EnterFullPageButton" Command="{Binding ToggleFullPageCommand}" Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}"><Grid Width="20" Height="20"><Path Data="{StaticResource Fluent_full_screen_maximize}" Fill="{DynamicResource TextPrimary}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid></Button>
-                        <Button x:Name="ExitFullPageButton" Style="{StaticResource CanvasActionButtonStyle}" ToolTip="退出整页视图" AutomationProperties.AutomationId="ExitFullPageButton" Command="{Binding ToggleFullPageCommand}" Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}"><Grid Width="20" Height="20"><Path Data="{StaticResource Fluent_full_screen_minimize}" Fill="{DynamicResource TextPrimary}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid></Button>
-                    </StackPanel>
 
                     <Border x:Name="SyncConflictBar" Grid.ColumnSpan="3" Panel.ZIndex="45" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="10,4,4,4" CornerRadius="12"
                             Background="#F0232323" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" WindowChrome.IsHitTestVisibleInChrome="True">
@@ -548,8 +526,19 @@
                         <TextBlock Text="{Binding SyncConflictTitle}" Foreground="{DynamicResource ConflictModifyText}" FontSize="{x:Static services:UiTypography.Caption}" FontWeight="SemiBold" />
                     </Border>
                 </Grid>
-            </Grid>
-        </DockPanel>
+
+            <Button x:Name="FloatingFileButton" Style="{StaticResource CanvasActionButtonStyle}" Panel.ZIndex="50"
+                    WindowChrome.IsHitTestVisibleInChrome="True" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="7,6,0,0"
+                    ToolTip="文件" AutomationProperties.Name="文件" AutomationProperties.AutomationId="FloatingFileButton"
+                    Command="{Binding ToggleSectionPaneCommand}" Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}">
+                <Path Data="{StaticResource Fluent_notebook}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" Stretch="Uniform" />
+            </Button>
+            <StackPanel x:Name="CanvasActions" Panel.ZIndex="50" Orientation="Horizontal" Margin="0,6,7,0"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button x:Name="EnterFullPageButton" Margin="0" Style="{StaticResource CanvasActionButtonStyle}" ToolTip="进入整页视图" AutomationProperties.AutomationId="EnterFullPageButton" Command="{Binding ToggleFullPageCommand}" Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}"><Grid Width="20" Height="20"><Path Data="{StaticResource Fluent_full_screen_maximize}" Fill="{DynamicResource TextPrimary}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid></Button>
+                <Button x:Name="ExitFullPageButton" Margin="0" Style="{StaticResource CanvasActionButtonStyle}" ToolTip="退出整页视图" AutomationProperties.AutomationId="ExitFullPageButton" Command="{Binding ToggleFullPageCommand}" Visibility="{Binding IsFullPageMode, Converter={StaticResource BoolToVisibility}}"><Grid Width="20" Height="20"><Path Data="{StaticResource Fluent_full_screen_minimize}" Fill="{DynamicResource TextPrimary}" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid></Button>
+            </StackPanel>
+        </Grid>
 
         <Popup x:Name="ToolFlyoutPopup" AllowsTransparency="True" StaysOpen="True" Placement="Bottom"
                HorizontalOffset="-8" VerticalOffset="2" IsOpen="{Binding IsToolFlyoutOpen, Mode=TwoWay}">
@@ -665,10 +654,10 @@
             </Border>
         </Popup>
 
-        <controls:BackstageView Grid.Column="1" x:Name="Backstage" Visibility="{Binding IsBackstageOpen, Converter={StaticResource BoolToVisibility}}" />
+        <controls:BackstageView Grid.Row="1" Grid.Column="1" x:Name="Backstage" Visibility="{Binding IsBackstageOpen, Converter={StaticResource BoolToVisibility}}" />
 
-        <!-- Caption buttons float above the top row, full-page canvas and Backstage alike. -->
-        <StackPanel Grid.Column="1" x:Name="CaptionButtons" Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}" Panel.ZIndex="100" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+        <!-- Keep the window controls reachable in the editor and Backstage. -->
+        <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" x:Name="CaptionButtons" Visibility="{Binding IsNormalChromeVisible, Converter={StaticResource BoolToVisibility}}" Panel.ZIndex="100" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
                     WindowChrome.IsHitTestVisibleInChrome="True">
             <Button x:Name="MinimizeCaptionButton" Style="{StaticResource CaptionButtonStyle}" Content="&#xE921;" ToolTip="最小化"
                     AutomationProperties.AutomationId="MinimizeCaptionButton" Click="OnMinimizeCaptionClick" />

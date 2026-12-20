@@ -162,16 +162,20 @@ public class UiRenderTests
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
 
-                // The floating Notes button survives settings and full-page mode; the one file tree overlays the canvas.
+                // The two-button rail starts below the ribbon. The right tree overlays the canvas.
                 vm.IsBackstageOpen = false;
                 window.UpdateLayout();
                 var normalLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
-                Assert.Equal(0, normalLayout.ColumnDefinitions[0].ActualWidth);
+                var ribbon = Assert.IsType<StackPanel>(window.FindName("TopRibbon"));
                 var rail = Assert.IsType<Border>(window.FindName("NavigationRail"));
                 Assert.Equal(34, rail.ActualWidth);
+                Assert.Equal(ribbon.TranslatePoint(new Point(0, ribbon.ActualHeight), window).Y, rail.TranslatePoint(new Point(), window).Y);
+                Assert.Equal(ribbon.TranslatePoint(new Point(), window).X, rail.TranslatePoint(new Point(), window).X);
+                Assert.Equal(normalLayout.ActualHeight, rail.ActualHeight);
+                Assert.Equal(2, VisualDescendants(rail).OfType<RadioButton>().Count());
                 Assert.Contains(VisualDescendants(rail).OfType<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "NotesDestination");
                 var settingsDestination = Assert.IsType<RadioButton>(window.FindName("SettingsDestinationButton"));
-                Assert.DoesNotContain(VisualDescendants(rail), element => ReferenceEquals(element, settingsDestination));
+                Assert.Contains(VisualDescendants(rail), element => ReferenceEquals(element, settingsDestination));
                 var treeRows = vm.NotebookTreeRows.ToArray();
                 var tab = vm.ActiveRibbonTab;
                 var viewportWidth = leftCanvas.ActualWidth;
@@ -195,7 +199,7 @@ public class UiRenderTests
                 Assert.DoesNotContain(VisualDescendants(window).OfType<Button>(), button => button.ToolTip?.ToString() == "搜索笔记");
                 Assert.Equal(ScrollBarVisibility.Hidden, Assert.IsType<ScrollViewer>(window.FindName("SectionScroll")).VerticalScrollBarVisibility);
 
-                // 9. Full-page chrome: transient panes start closed; the floating Notes button restores them.
+                // 9. Full-page chrome: transient panes start closed; the floating Files button restores them.
                 vm.IsFullPageMode = true;
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
@@ -207,9 +211,15 @@ public class UiRenderTests
                 var addSection = Assert.IsType<Button>(window.FindName("AddSectionButton"));
                 var addPage = Assert.IsType<Button>(window.FindName("AddPageButton"));
 
-                Assert.Equal(0, workspaceLayout.ColumnDefinitions[0].ActualWidth);
+                var fileButton = Assert.IsType<Button>(window.FindName("FloatingFileButton"));
+                Assert.True(fileButton.IsVisible);
+                Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(fileButton));
+                Assert.False(ribbon.IsVisible);
+                Assert.False(rail.IsVisible);
+                Assert.Equal(7, fileButton.TranslatePoint(new Point(), workspaceLayout).X, 1);
+                Assert.Equal(fileButton.TranslatePoint(new Point(), window).Y, exitFullPage.TranslatePoint(new Point(), window).Y);
+                Assert.Equal(workspaceLayout.ActualWidth - 7, exitFullPage.TranslatePoint(new Point(exitFullPage.ActualWidth, 0), workspaceLayout).X, 1);
                 Assert.False(sectionPane.IsVisible);
-                Assert.True(rail.IsVisible);
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(canvasActions));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addSection));
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(addPage));
@@ -221,14 +231,19 @@ public class UiRenderTests
                 Assert.False(captionButtons.IsVisible);
                 Assert.Equal(new Thickness(0, 6, 7, 0), canvasActions.Margin);
                 var floatingToolbar = Assert.IsType<Border>(window.FindName("FloatingToolbar"));
+                Assert.True(floatingToolbar.IsVisible);
                 Assert.True(floatingToolbar.ActualHeight <= 40);
+                Assert.True(fileButton.TranslatePoint(new Point(fileButton.ActualWidth, 0), window).X
+                    < floatingToolbar.TranslatePoint(new Point(), window).X);
                 Assert.True(floatingToolbar.TranslatePoint(new Point(floatingToolbar.ActualWidth, 0), window).X
                     < canvasActions.TranslatePoint(new Point(0, 0), window).X);
 
-                vm.ShowNotesCommand.Execute(null);
+                fileButton.Command.Execute(null);
                 CaptureVisual(window, 1440, 900, "win_10_fullpage_panes.png");
                 Assert.Equal(196, sectionPane.ActualWidth);
-                Assert.Equal(0, workspaceLayout.ColumnDefinitions[1].ActualWidth);
+                Assert.True(sectionPane.TranslatePoint(new Point(), window).Y > exitFullPage.TranslatePoint(new Point(0, exitFullPage.ActualHeight), window).Y);
+                fileButton.Command.Execute(null);
+                Assert.False(vm.IsSectionPaneOpen);
                 var eraserSlider = Assert.IsType<Slider>(window.FindName("EraserSlider"));
                 Assert.Equal(ToolPreset.MinimumEraserRadiusMm, eraserSlider.Minimum);
                 Assert.Equal(ToolPreset.MaximumEraserRadiusMm, eraserSlider.Maximum);
@@ -238,6 +253,9 @@ public class UiRenderTests
 
                 // Exercise the real notebook template's routed right-click, including an inactive row.
                 vm.IsFullPageMode = false;
+                window.UpdateLayout();
+                Assert.True(rail.IsVisible && ribbon.IsVisible && sectionPane.IsVisible);
+                Assert.False(fileButton.IsVisible || floatingToolbar.IsVisible);
                 var inactiveId = vm.ActiveWorkspace.Id;
                 vm.AddNotebook("Context menu target");
                 var activeId = vm.ActiveWorkspace.Id;
