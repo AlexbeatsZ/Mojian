@@ -9,6 +9,12 @@
 
 # Current State
 
+- **Android 0.9.11/code62** installed in place on liuqin and K70. The three-second shared
+  library check and resume probe run off the UI thread. Keep the idle and session checks before
+  applying results. Whole-stroke erasing retains unaffected bounds and brush widths. The tablet
+  saved and synced after reopen without the periodic long-frame warnings during observation.
+  Physical cold-start erasing still needs confirmation. See writing-performance-and-durability.md.
+
 - **Windows/Android 0.9.10 (Android code61)** supersedes prior rail layouts. Top rows span the
   window above the persistent left 文件/设置 rail. 文件 toggles the right overlay. Full-page keeps
   floating 文件 at upper left, quick tools visible and exit at upper right. The temporary tree starts

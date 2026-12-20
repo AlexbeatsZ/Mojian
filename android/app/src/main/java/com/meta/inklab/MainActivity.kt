@@ -495,10 +495,42 @@ class MainActivity : Activity() {
             mainHandler.postDelayed(saveSharedContent, PageSavePolicy.ACTIVE_STROKE_RETRY_MS)
         } else persistGeneratedShapes(flush=false)
     }
+    private var checkingWorkspace = false
+
+    private fun canPollWorkspace() =
+        workspaceLoaded && nativeSyncForeground && !isDestroyed && !isFinishing &&
+            !contentDirty && currentFocus !is EditText && navigationMutation == null &&
+            pageWrites.isIdle && !pageWrites.hasFailures && !editorPages.isLoading &&
+            activeStrokes.isEmpty() && !(::paperContainer.isInitialized && paperContainer.hasActivePointerSequence) &&
+            pressurePointerId == null && shapePointerId == null && !insertSpaceActive && !pageNavigationBlocksSecondary()
+
     private val syncRefresh = object : Runnable {
         override fun run() {
-            if (workspaceLoaded && !contentDirty && currentFocus !is EditText) refreshSharedWorkspace()
-            if (workspaceLoaded) mainHandler.postDelayed(this,3000)
+            if (!workspaceLoaded || !nativeSyncForeground) return
+            mainHandler.postDelayed(this, 3000)
+            if (checkingWorkspace || !canPollWorkspace()) return
+            val repository = pageContentRepository
+            val library = notebookLibrary
+            val key = boundPageKey
+            val notebookId = key?.let { workspace.id }
+            val edit = pageEditRevision
+            checkingWorkspace = true
+            // A full folder walk on shared storage can block the UI for hundreds of ms.
+            // Probe only. A positive hint must pass the normal reload checks again on the UI.
+            ioExecutor.execute {
+                val result = runCatching {
+                    if (!repository.isShared) return@runCatching false
+                    FolderMutationJournal.requireReady(repository.root)
+                    repository.libraryChanged() ||
+                        (key != null && notebookId != null && repository.pageChanged(notebookId, key.pageId))
+                }
+                mainHandler.post {
+                    checkingWorkspace = false
+                    if (repository !== pageContentRepository || library !== notebookLibrary ||
+                        key != boundPageKey || edit != pageEditRevision || !canPollWorkspace()) return@post
+                    if (result.getOrDefault(true)) refreshSharedWorkspace()
+                }
+            }
         }
     }
 
@@ -709,7 +741,8 @@ class MainActivity : Activity() {
             else Toast.makeText(this, "尚未授予文件夹访问权限，原笔记保持不变", Toast.LENGTH_LONG).show()
         }
         if (workspaceLoaded) nativeSyncController.resume(pageContentRepository.root)
-        if(workspaceLoaded) { refreshSharedWorkspace();mainHandler.removeCallbacks(syncRefresh);mainHandler.postDelayed(syncRefresh,3000) }
+        mainHandler.removeCallbacks(syncRefresh)
+        if (workspaceLoaded) mainHandler.post(syncRefresh)
     }
 
     private fun pageEdited(part: HistoryPart) {

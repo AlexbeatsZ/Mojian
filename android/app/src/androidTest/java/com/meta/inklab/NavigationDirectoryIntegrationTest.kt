@@ -757,6 +757,20 @@ class NavigationDirectoryIntegrationTest {
     }
 
     @Test
+    fun periodicRefreshReturnsWithoutWaitingForThePageMonitor() = withLibrary { scenario, _ ->
+        waitUntil(scenario) { field(it, "checkingWorkspace") == false }
+        withBlockedPageWrite(scenario) { activity ->
+            val refresh = field(activity, "syncRefresh") as Runnable
+            (call(activity, "getMainHandler", emptyArray()) as android.os.Handler).removeCallbacks(refresh)
+            val started = SystemClock.uptimeMillis()
+            refresh.run()
+            assertTrue("Polling blocked the UI", SystemClock.uptimeMillis() - started < 500)
+            assertEquals(true, field(activity, "checkingWorkspace"))
+        }
+        waitUntil(scenario) { field(it, "checkingWorkspace") == false }
+    }
+
+    @Test
     fun backgroundRefreshLocksEditorWhenTheStructureJournalIsPending() = withLibrary { scenario, root ->
         scenario.onActivity { activity ->
             File(root, ".mojian/structure-transaction/pending").mkdirs()

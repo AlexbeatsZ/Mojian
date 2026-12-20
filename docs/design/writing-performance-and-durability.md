@@ -1,6 +1,23 @@
-# Windows writing performance and durability
+# Writing performance and durability
 
-Last verified: 2026-11-07
+## Android foreground polling and whole-stroke erasing (0.9.11, 2026-12-20)
+
+On Xiaomi Pad 6 Pro the old three-second foreground poll repeatedly skipped 31–60 frames.
+Main-thread sampling traced almost all refresh CPU time to the recursive folder signature.
+Test with the real directory scale. A tiny fixture can hide this cost.
+
+Schedule a single background probe on resume and at the usual interval while idle. Recheck
+foreground state, repository, library, page, edit revision, active input and pending writes
+when it returns. A change or probe failure goes through the guarded reload path, which checks
+the journal and current files again. Discard stale results. Explicit sync recovery keeps its
+existing reload and editing lock.
+
+Cache the immutable stroke's brush half-width with its bounds. Check those scalars before
+the exact circle test to avoid a native brush call per stroke per move. Evict hits only,
+recompute the page bottom from retained bounds if needed, and invalidate affected tiles.
+Preserve the edit notification and gesture history.
+
+## Windows scope (2026-11-07)
 
 Read before changing Windows wet/dry rendering, pointer feedback, undo history,
 autosave scheduling, recovery, or same-page split document ownership.

@@ -53,7 +53,8 @@ class DryInkView(context: Context) : View(context) {
     private val strokes = mutableListOf<Stroke>()
     var contentRevision = 0L
         private set
-    private val strokeBounds = IdentityHashMap<Stroke, StrokeViewportBounds>()
+    private class StrokeMetrics(val bounds: StrokeViewportBounds, val halfWidth: Float)
+    private val strokeMetrics = IdentityHashMap<Stroke, StrokeMetrics>()
     private var cachedContentBottom = 0f
     var documentHistoryManaged = false
     private val editHistory = ReversibleEditHistory()
@@ -193,7 +194,7 @@ class DryInkView(context: Context) : View(context) {
     fun clear() {
         contentRevision++
         strokes.clear()
-        strokeBounds.clear()
+        strokeMetrics.clear()
         cachedContentBottom = 0f
         editHistory.clear()
         selectedStrokes.clear()
@@ -385,14 +386,14 @@ class DryInkView(context: Context) : View(context) {
     }
 
     fun isSelectedAtDocument(x: Float, y: Float, radius: Float): Boolean =
-        selectedStrokes.any { stroke -> strokeMayTouchCircle(stroke, x, y, radius) && strokeTouchesCircle(stroke, x, y, radius + stroke.brush.size * 0.5f) }
+        selectedStrokes.any { stroke -> touchesCircle(stroke, x, y, radius) }
 
     fun hasStrokeAtDocument(x: Float, y: Float, radius: Float): Boolean =
-        strokes.any { stroke -> strokeMayTouchCircle(stroke, x, y, radius) && strokeTouchesCircle(stroke, x, y, radius + stroke.brush.size * 0.5f) }
+        strokes.any { stroke -> touchesCircle(stroke, x, y, radius) }
 
     fun selectAtDocument(x: Float, y: Float, radius: Float): Boolean {
         val hit = strokes.asReversed().firstOrNull { stroke ->
-            strokeMayTouchCircle(stroke, x, y, radius) && strokeTouchesCircle(stroke, x, y, radius + stroke.brush.size * 0.5f)
+            touchesCircle(stroke, x, y, radius)
         }
             ?: return false
         selectedStrokes.clear()
@@ -455,17 +456,24 @@ class DryInkView(context: Context) : View(context) {
         val iterator = strokes.iterator()
         while (iterator.hasNext()) {
             val stroke = iterator.next()
-            if (strokeMayTouchCircle(stroke, x, y, radius) && strokeTouchesCircle(stroke, x, y, radius + stroke.brush.size * 0.5f)) {
+            if (touchesCircle(stroke, x, y, radius)) {
                 val bounds = boundsFor(stroke)
                 erasedBounds = erasedBounds?.let { ViewportSceneCache.union(it, bounds) } ?: bounds
                 iterator.remove()
+                strokeMetrics.remove(stroke)
                 selectedStrokes.remove(stroke)
                 removed++
             }
         }
         if (removed > 0) {
             val before = contentRevision
-            inkDrivenSceneChange { rebuildStrokeMetrics() }
+            inkDrivenSceneChange {
+                contentRevision++
+                if ((erasedBounds?.bottom ?: 0f) >= cachedContentBottom) {
+                    cachedContentBottom = strokes.maxOfOrNull { boundsFor(it).bottom }?.coerceAtLeast(0f) ?: 0f
+                }
+                onContentChanged?.invoke()
+            }
             erasedBounds?.let { tileContent.markLocal(before, contentRevision, it) }
             invalidate()
         }
@@ -951,24 +959,26 @@ class DryInkView(context: Context) : View(context) {
 
     private fun registerStroke(stroke: Stroke) {
         contentRevision++
-        val bounds = computeStrokeBounds(stroke)
-        strokeBounds[stroke] = bounds
-        cachedContentBottom = maxOf(cachedContentBottom, bounds.bottom)
+        cacheMetrics(stroke)
     }
 
     private fun rebuildStrokeMetrics(notify: Boolean = true) {
         contentRevision++
-        strokeBounds.clear()
+        strokeMetrics.clear()
         cachedContentBottom = 0f
         strokes.forEach(::registerStroke)
         if(notify) onContentChanged?.invoke()
     }
 
+    private fun cacheMetrics(stroke: Stroke): StrokeMetrics {
+        val metrics = StrokeMetrics(computeStrokeBounds(stroke), stroke.brush.size * 0.5f)
+        strokeMetrics[stroke] = metrics
+        cachedContentBottom = maxOf(cachedContentBottom, metrics.bounds.bottom)
+        return metrics
+    }
+
     private fun boundsFor(stroke: Stroke): StrokeViewportBounds =
-        strokeBounds[stroke] ?: computeStrokeBounds(stroke).also {
-            strokeBounds[stroke] = it
-            cachedContentBottom = maxOf(cachedContentBottom, it.bottom)
-        }
+        (strokeMetrics[stroke] ?: cacheMetrics(stroke)).bounds
 
     private fun computeStrokeBounds(stroke: Stroke): StrokeViewportBounds {
         SharedStrokeCodec.bounds(stroke)?.let { return it }
@@ -993,9 +1003,14 @@ class DryInkView(context: Context) : View(context) {
         return StrokeViewportBounds(left - margin, top - margin, right + margin, bottom + margin)
     }
 
-    private fun strokeMayTouchCircle(stroke: Stroke, x: Float, y: Float, radius: Float): Boolean {
-        val margin = radius + stroke.brush.size * 0.5f
-        return boundsFor(stroke).intersects(StrokeViewportBounds(x - margin, y - margin, x + margin, y + margin))
+    // AndroidX Brush.size crosses JNI. Cache it once with the immutable stroke's bounds.
+    private fun touchesCircle(stroke: Stroke, x: Float, y: Float, radius: Float): Boolean {
+        val metrics = strokeMetrics[stroke] ?: cacheMetrics(stroke)
+        val margin = radius + metrics.halfWidth
+        val bounds = metrics.bounds
+        return bounds.right >= x - margin && bounds.left <= x + margin &&
+            bounds.bottom >= y - margin && bounds.top <= y + margin &&
+            strokeTouchesCircle(stroke, x, y, margin)
     }
 
     private fun invalidateBackground() {

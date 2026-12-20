@@ -12,6 +12,24 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ShapeStrokeIntegrationTest {
+    @Test fun erasingRetainsUnchangedBoundsAndShrinksPageBottom() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val view = DryInkView(ApplicationProvider.getApplicationContext())
+            fun line(y: Float) = ShapeStrokeCodec.create(listOf(ShapePoint(50f,y), ShapePoint(200f,y)),
+                InkPalette.BLACK, .4f, 100, InkPalette.BLACK.argb)
+            val top = line(50f)
+            val bottom = line(600f)
+            view.replaceStrokes(listOf(top, bottom))
+            val original = view.contentBounds().toList()
+            assertEquals(0, view.eraseAtDocument(500f,500f,10f))
+            assertEquals(1, view.eraseAtDocument(50f,600f,10f))
+            assertSame(original.first(), view.contentBounds().single())
+            assertEquals(original.first().bottom, view.contentBottom(), .001f)
+            assertEquals(1, view.eraseAtDocument(50f,50f,10f))
+            assertEquals(0f, view.contentBottom(), .001f)
+        }
+    }
+
     @Test fun nativeShapeRoundTripRenderMoveEraseAndUndo() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val context=ApplicationProvider.getApplicationContext<android.content.Context>()
