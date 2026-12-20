@@ -32,7 +32,7 @@ document. Read `writing-performance-and-durability.md` before changing these pat
 
 ## Desktop information architecture
 
-- The persistent left rail sits below the ribbon. 文件 opens the right tree and 设置 opens Backstage.
+- The persistent left rail sits below the ribbon. 文件 opens the left tree beside the rail and 设置 opens Backstage.
   `workspace-ui.md` owns selection, expansion, management menus and creation destinations.
 - Each split slot retains its own selected folder and bound page. Clicking a folder leaves both
   canvases alone. Leaving split view keeps the right slot.

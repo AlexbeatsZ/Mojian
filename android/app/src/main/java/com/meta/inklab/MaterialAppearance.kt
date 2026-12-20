@@ -168,7 +168,7 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
     fun dismissDrawer() { if (drawerOpen) { drawerOpen = false; requestLayout() } }
     override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
         if (drawerOpen && event.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
-            (event.x < tree.left || event.y < tree.top)) {
+            (event.x >= tree.right || event.y < tree.top)) {
             dismissDrawer()
             return true
         }
@@ -191,7 +191,7 @@ internal class MaterialWorkspaceLayout(context: Context, private var tree: View,
         canvas.layout(0, 0, width, height)
         val visible = tree.visibility == VISIBLE
         val wasLaidOut = tree.isLaidOut
-        tree.layout(width - tree.measuredWidth, height - tree.measuredHeight, width, height)
+        tree.layout(0, height - tree.measuredHeight, tree.measuredWidth, height)
         tree.elevation = 0f
         if (visible != treeWasVisible) {
             treeWasVisible = visible

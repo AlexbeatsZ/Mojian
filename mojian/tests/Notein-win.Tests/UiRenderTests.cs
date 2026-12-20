@@ -162,12 +162,13 @@ public class UiRenderTests
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
 
-                // The two-button rail starts below the ribbon. The right tree overlays the canvas.
+                // The two-button rail starts below the ribbon. The tree overlays the left edge of the canvas.
                 vm.IsBackstageOpen = false;
                 window.UpdateLayout();
                 var normalLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
                 var ribbon = Assert.IsType<StackPanel>(window.FindName("TopRibbon"));
                 var rail = Assert.IsType<Border>(window.FindName("NavigationRail"));
+                var sectionPane = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("SectionPane"));
                 Assert.Equal(34, rail.ActualWidth);
                 Assert.Equal(ribbon.TranslatePoint(new Point(0, ribbon.ActualHeight), window).Y, rail.TranslatePoint(new Point(), window).Y);
                 Assert.Equal(ribbon.TranslatePoint(new Point(), window).X, rail.TranslatePoint(new Point(), window).X);
@@ -195,6 +196,8 @@ public class UiRenderTests
                 vm.ShowNotesCommand.Execute(null);
                 window.UpdateLayout();
                 Assert.True(vm.IsSectionPaneOpen);
+                Assert.True(rail.IsVisible);
+                Assert.Equal(rail.TranslatePoint(new Point(rail.ActualWidth, 0), window), sectionPane.TranslatePoint(new Point(), window));
                 Assert.Equal(viewportWidth, leftCanvas.ActualWidth);
                 Assert.DoesNotContain(VisualDescendants(window).OfType<Button>(), button => button.ToolTip?.ToString() == "搜索笔记");
                 Assert.Equal(ScrollBarVisibility.Hidden, Assert.IsType<ScrollViewer>(window.FindName("SectionScroll")).VerticalScrollBarVisibility);
@@ -203,7 +206,6 @@ public class UiRenderTests
                 vm.IsFullPageMode = true;
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
-                var sectionPane = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("SectionPane"));
                 Assert.Null(window.FindName("PagePane"));
                 var canvasActions = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("CanvasActions"));
                 var enterFullPage = Assert.IsType<Button>(window.FindName("EnterFullPageButton"));
@@ -241,6 +243,9 @@ public class UiRenderTests
                 fileButton.Command.Execute(null);
                 CaptureVisual(window, 1440, 900, "win_10_fullpage_panes.png");
                 Assert.Equal(196, sectionPane.ActualWidth);
+                Assert.False(rail.IsVisible);
+                Assert.Equal(0, sectionPane.TranslatePoint(new Point(), workspaceLayout).X, 1);
+                Assert.True(floatingToolbar.IsVisible);
                 Assert.True(sectionPane.TranslatePoint(new Point(), window).Y > exitFullPage.TranslatePoint(new Point(0, exitFullPage.ActualHeight), window).Y);
                 fileButton.Command.Execute(null);
                 Assert.False(vm.IsSectionPaneOpen);

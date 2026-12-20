@@ -3354,8 +3354,8 @@ class MainActivity : Activity() {
             setBackgroundColor(NAV_BACKGROUND)
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                // Leave the fourth position free for the editor's upper-right action.
-                gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(dp(5), 0, dp(5), 0)
                 addView(commandButton("new_folder", "新建文件夹", false) { showNavigationAddMenu(it) }, toolbarTarget())
                 addPageButton = commandButton("new_page", "新建页面", false) {
                     if (notebookLibrary.managementFolder() != null) showNewPageTemplateDialog()

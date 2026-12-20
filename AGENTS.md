@@ -15,10 +15,11 @@
   saved and synced after reopen without the periodic long-frame warnings during observation.
   Physical cold-start erasing still needs confirmation. See writing-performance-and-durability.md.
 
-- **Windows/Android 0.9.10 (Android code61)** supersedes prior rail layouts. Top rows span the
-  window above the persistent left 文件/设置 rail. 文件 toggles the right overlay. Full-page keeps
-  floating 文件 at upper left, quick tools visible and exit at upper right. The temporary tree starts
-  closed. OMEN, liuqin and K70 updated in place. Read workspace-ui.md and material-expressive.md.
+- **Windows/Android 0.9.12 (Android code63)** installed in place on OMEN, liuqin and K70.
+  Top rows span the window above the persistent left 文件/设置 rail. The tree overlays the left
+  side beside the visible rail. Full-page hides the rail even with the tree open and keeps floating
+  文件 at upper left, quick tools visible and exit at upper right. The temporary tree opens on the
+  left below those controls. Read workspace-ui.md and material-expressive.md.
 
 - **Android 0.9.9/code60**: category tabs, tool ribbons, Notes/Settings rail, tree toolbar, canvas
   actions, floating tools and zoom use 48 dp targets. The ribbon is 50 dp and the overlay tree 196 dp.

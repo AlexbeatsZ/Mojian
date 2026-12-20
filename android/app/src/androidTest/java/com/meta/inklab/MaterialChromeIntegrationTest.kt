@@ -86,7 +86,7 @@ class MaterialChromeIntegrationTest {
         fun visibleBounds(view: View): Rect = Rect().also {
             assertTrue("${view.contentDescription}: expected visible bounds", view.getGlobalVisibleRect(it))
         }
-        fun tapInsetEdge(activity: MainActivity, target: View) {
+        fun tapInsetEdge(activity: MainActivity, target: View, offsetX: Int = 1, offsetY: Int = 1) {
             val location = IntArray(2)
             target.getLocationInWindow(location)
             val now = SystemClock.uptimeMillis()
@@ -95,8 +95,8 @@ class MaterialChromeIntegrationTest {
                 toolType = MotionEvent.TOOL_TYPE_FINGER
             }
             val coordinates = MotionEvent.PointerCoords().apply {
-                x = location[0] + 1f
-                y = location[1] + 1f
+                x = location[0].toFloat() + offsetX
+                y = location[1].toFloat() + offsetY
                 pressure = 1f
                 size = 1f
             }
@@ -128,6 +128,26 @@ class MaterialChromeIntegrationTest {
                     if (!pageReady) Thread.sleep(100)
                 }
                 check(pageReady) { "Fixture page did not finish loading" }
+                // Start closed on both tablet and phone, then open through the regular rail.
+                scenario.onActivity { activity ->
+                    if ((field(activity, "navigationPane") as View).isShown)
+                        assertTrue((field(activity, "sectionPaneToggle") as View).performClick())
+                }
+                instrumentation.waitForIdleSync()
+                var canvasWidth = 0
+                scenario.onActivity { activity ->
+                    assertFalse((field(activity, "navigationPane") as View).isShown)
+                    canvasWidth = (field(activity, "workspaceChrome") as ViewGroup).getChildAt(0).width
+                    tapInsetEdge(activity, field(activity, "sectionPaneToggle") as View)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val rail = visibleBounds(field(activity, "navigationRail") as View)
+                    val panel = visibleBounds(field(activity, "navigationPane") as View)
+                    assertEquals(rail.right, panel.left)
+                    assertEquals(rail.top, panel.top)
+                    assertEquals(canvasWidth, (field(activity, "workspaceChrome") as ViewGroup).getChildAt(0).width)
+                }
                 for (tab in listOf("开始", "插入", "视图", "绘图")) {
                     scenario.onActivity { activity ->
                         val tabs = field(activity, "ribbonTabs") as LinearLayout
@@ -258,7 +278,9 @@ class MaterialChromeIntegrationTest {
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     val panel = visibleBounds(field(activity, "navigationPane") as View)
-                    assertEquals(visibleBounds(field(activity, "rootLayout") as View).right, panel.right)
+                    assertEquals(visibleBounds(field(activity, "rootLayout") as View).left, panel.left)
+                    assertFalse((field(activity, "navigationRail") as View).isShown)
+                    assertTrue(panel.top >= visibleBounds(field(activity, "floatingFileButton") as View).bottom)
                     assertTrue(panel.top >= visibleBounds(field(activity, "floatingToolbox") as View).bottom)
                     assertTrue(panel.top >= visibleBounds(field(activity, "fullPageToggle") as View).bottom)
                     capture(activity, "android-file-tree-light.png")
@@ -271,7 +293,10 @@ class MaterialChromeIntegrationTest {
                     (0 until treeToolbar.childCount).forEach {
                         assertCenteredToolbarIcon(treeToolbar.getChildAt(it), palette.text)
                     }
-                    (field(activity, "workspaceChrome") as MaterialWorkspaceLayout).dismissDrawer()
+                    val workspace = field(activity, "workspaceChrome") as MaterialWorkspaceLayout
+                    val pane = field(activity, "navigationPane") as View
+                    tapInsetEdge(activity, workspace, pane.right + 1, pane.top + 1)
+                    assertFalse(workspace.drawerOpen)
                     call(activity, "enterSplitView")
                     call(activity, "toggleReadingView")
                     call(activity, "revealFloatingZoom")

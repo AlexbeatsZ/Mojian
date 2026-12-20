@@ -307,7 +307,7 @@
 
         <Grid Grid.Row="1" Grid.Column="1" x:Name="WorkspaceLayout"
               Visibility="{Binding IsBackstageOpen, Converter={StaticResource InverseBoolToVisibility}}">
-                <Border x:Name="SectionPane" Panel.ZIndex="20" HorizontalAlignment="Right" Width="196" Background="{DynamicResource SectionPaneBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1,0,0,0"
+                <Border x:Name="SectionPane" Panel.ZIndex="20" HorizontalAlignment="Left" Width="196" Background="{DynamicResource SectionPaneBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0"
                         Visibility="{Binding IsSectionPaneOpen, Converter={StaticResource BoolToVisibility}}">
                     <Border.Style>
                         <Style TargetType="Border">
@@ -319,7 +319,7 @@
                         </Style>
                     </Border.Style>
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Height="40" Orientation="Horizontal" HorizontalAlignment="Left" Margin="5,0,0,0">
+                        <StackPanel DockPanel.Dock="Top" Height="40" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,5,0">
                             <Button x:Name="AddSectionButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建文件夹" Click="OnAddSectionMenuClick"><Path Data="{StaticResource Fluent_new_folder}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button x:Name="AddPageButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建页面" IsEnabled="{Binding CanAddPage}" Click="OnAddPageClick"><Path Data="{StaticResource Fluent_new_page}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" ToolTip="全部折叠" Click="OnCollapseFileTree"><Path Data="{StaticResource Fluent_collapse}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>

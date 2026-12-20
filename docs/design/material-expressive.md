@@ -27,8 +27,8 @@ the older two-pane workspace specification where explicitly changed below.
 - The accepted preview established a 34 px tab row, 50 px toolbar and approximately 196 px sidebar.
   These are the custom dense editor's preview dimensions, not claims about Google's stock
   mobile component dimensions. The sidebar can be hidden without losing its restore action.
-- The full-width ribbon sits above a persistent two-button left rail. 文件 toggles the right
-  tree and 设置 opens Backstage. The tree has no visible scroll bar.
+- The full-width ribbon sits above a persistent two-button left rail. 文件 toggles the adjacent
+  left tree and 设置 opens Backstage. The tree has no visible scroll bar.
 - No extra app-brand/title row, pane headings, decorative folder footer, labeled bottom
   navigation, permanent tool captions, breadcrumb card in the editor. The 2026-12-06 user request explicitly adds a compact bottom-center
   floating zoom strip (minus/value/plus/lock), available in normal and full-page mode.
@@ -161,7 +161,8 @@ The native Windows/Android tree and settings implementations are the reuse bound
 React components are a behavioral reference, not a second embedded UI runtime.
 
 - The 2026-12-20 correction places 文件 and 设置 on the left below both top rows in normal
-  view. 文件 toggles the right-aligned tree or returns from Settings to the existing editor.
+  view. 文件 toggles the tree at the left edge of the canvas or returns from Settings to the existing editor.
+  Keep the rail visible beside the open tree in normal view.
   Repeated Settings clicks keep the current host. There is no Search destination.
 - Keep the existing expandable, nested folder/page tree and 196 px/dp default width. Every folder
   level may contain pages directly. Preserve manual ordering, creation, context menus, selected page,
@@ -179,8 +180,8 @@ React components are a behavioral reference, not a second embedded UI runtime.
 - Normal editor tabs remain Start/Insert/Draw/View above a 50 DIP/dp toolbar. File operations,
   export, print, sync and options reuse the existing Settings/Backstage destination. Android tab
   selection uses an underline, matching Windows, rather than a navigation pill.
-- The floating quick toolbar stays visible in full-page view. 文件 reopens the temporary tree
-  below the controls. Exiting retains the normal-view tree preference.
+- The floating quick toolbar stays visible in full-page view. 文件 opens the temporary tree
+  on the left below the controls without restoring the rail. Exiting retains the normal-view tree preference.
 
 复用其他项目代码时，必须重新审查 `docs/design/` 中相关设计，不能直接复制。This implementation
 reviewed Shale's `workspace-sidebars.md`, `FileTree.tsx` and `SidebarDock.tsx`; Mojian keeps its native

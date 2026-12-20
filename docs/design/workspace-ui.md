@@ -11,20 +11,21 @@ Android explicit folder opening/creation and first-run selection follow `android
 
 In normal mode the category row and ribbon span the window. A persistent left rail starts
 immediately below them and runs to the bottom of the editor. It contains only 文件 and 设置.
-文件 toggles the right file panel or returns from Settings with the page, tab, expansion and
+文件 toggles the left file panel or returns from Settings with the page, tab, expansion and
 scroll position intact. 设置 opens Backstage directly even with the panel closed.
 
-The one opaque 196 px/dp tree is right-aligned and overlays the canvas, with a thin inner border
+The opaque 196 px/dp tree opens against the left edge of the canvas, immediately beside the
+still-visible rail. It overlays the canvas with a thin inner border
 and no visible scroll bar. Opening/closing it leaves the canvas dimensions and viewport unchanged.
 The native tree, manual ordering, context menus and save/loading/conflict barriers remain the owners
 of all file operations. Read `material-expressive.md` for the accepted continuation and Shale reuse
 boundary.
 
 The normal category row is 34 DIP on Windows and 48 dp on Android. The ribbon is 50 DIP/dp.
-Entering full-page hides both rows, the left rail and the right file panel. A floating 文件
+Entering full-page hides both rows, the left rail and the normal file panel. A floating 文件
 button at upper left toggles the temporary panel. The configurable floating quick toolbar
 stays visible at the top, and the exit button remains at upper right. The two corners belong
-to the whole editor even in split view. The temporary panel starts below the tools. Leaving
+to the whole editor even in split view. The temporary panel opens at the left edge below the tools, with the rail still hidden. Leaving
 full-page restores the regular layout and normal tree preference.
 
 On Android, the four command ribbons, category tabs, rail, tree toolbar, corner
