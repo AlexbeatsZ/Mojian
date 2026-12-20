@@ -7,13 +7,14 @@ the dark workspace chrome.
 
 Android explicit folder opening/creation and first-run selection follow `android-folder-selection.md`.
 
-## Current navigation and appearance (2026-12-10)
+## Current navigation and appearance (2026-12-20)
 
-The user's 2026-12-10 correction adopts Shale's expandable multi-level file panel. One persistent
-rail contains Notes and Settings. It measures 32 DIP on Windows and 48 dp on Android.
-Notes toggles the file tree when already in the editor, or returns from Settings while preserving
+The user's 2026-12-20 correction adopts Shale's expandable multi-level file panel with one
+floating Notes button. The button overlays the workspace and does not reserve a permanent left
+column. Notes toggles the file tree when already in the editor, or returns from Settings while preserving
 selection, expansion, scroll, active tool tab and full-page mode. Settings reuses Backstage's
-existing file/export/print/sync/options content; it is no longer a tab among tool categories.
+existing file/export/print/sync/options content and is available in the file-tree toolbar; it is no
+longer a tab among tool categories.
 
 The one opaque 196 px/dp tree overlays the canvas, with a thin inner border and no visible scroll
 bar. Opening/closing it leaves the canvas dimensions and viewport unchanged. The native tree,
@@ -21,11 +22,11 @@ manual ordering, context menus and save/loading/conflict barriers remain the own
 operations. Read `material-expressive.md` for the accepted continuation and Shale reuse boundary.
 
 The normal category row is 34 DIP on Windows and 48 dp on Android. The ribbon is 50 DIP/dp.
-Full-page hides both rows and keeps the Notes/Settings rail, content-sized floating tools and
+Full-page hides both rows and keeps the floating Notes button, content-sized floating tools and
 the upper-right expand/exit action. Notes restores the temporary tree. Both clients mark the
 selected category with an underline. Full-page quick tools reuse normal ribbon glyphs and tints.
 
-On Android, the four command ribbons, category tabs, Notes/Settings rail, tree toolbar, upper-right
+On Android, the four command ribbons, category tabs, floating Notes button, tree toolbar, upper-right
 actions and both floating strips use independent touch targets at least 48 × 48 dp. The icon and selection
 frame sizes stay compact. The floating quick toolbar moves below the upper-right actions on a
 narrow page, using the active split pane's width when split view is on. The floating quick toolbar
@@ -302,7 +303,7 @@ asset, filter, and export behavior is owned by `docs/design/insert-and-export.md
 
 ## File and options surface
 
-The Settings rail opens the existing Backstage/options surface on Windows and Android. It reuses
+The Settings command in the file-tree toolbar opens the existing Backstage/options surface on Windows and Android. It reuses
 the workspace, export, print and sync commands. Folder commands live in the file tree. Layered PDF
 and the private `.mjn` folder package keep their existing output formats.
 

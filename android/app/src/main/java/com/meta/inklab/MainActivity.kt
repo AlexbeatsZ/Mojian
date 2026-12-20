@@ -1707,8 +1707,7 @@ class MainActivity : Activity() {
         }
 
         navigationPane = buildNavigationPane()
-        // Legacy navigation bindings remain adapters for shortcuts/settings; there is one visible tree.
-        // Keep one destination rail outside the notes/settings hosts, including full-page mode.
+        // The notes action is a floating overlay. It must not reserve a permanent left column.
         navigationRail = buildNavigationRail()
         val canvasArea = FrameLayout(this).apply {
             addView(buildSplitCanvasHost(), FrameLayout.LayoutParams(MATCH, MATCH))
@@ -1739,9 +1738,12 @@ class MainActivity : Activity() {
         rootLayout.addView(workspaceChrome, LinearLayout.LayoutParams(MATCH, 0, 1f))
         workspaceDestinations = FrameLayout(this).apply {
             addView(rootLayout, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(navigationRail, FrameLayout.LayoutParams(toolbarTargetSize, toolbarTargetSize, Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(2)
+                topMargin = dp(4)
+            })
         }
-        shell.addView(navigationRail, LinearLayout.LayoutParams(toolbarTargetSize, MATCH))
-        shell.addView(workspaceDestinations, LinearLayout.LayoutParams(0, MATCH, 1f))
+        shell.addView(workspaceDestinations, LinearLayout.LayoutParams(MATCH, MATCH))
 
         applyChromeVisibility()
         return shell
@@ -1866,6 +1868,7 @@ class MainActivity : Activity() {
                 it.animate().alpha(1f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
             }
         }
+        navigationRail.bringToFront()
         rootLayout.visibility = View.GONE
         settingsPane?.apply {
             isFocusableInTouchMode = true
@@ -2446,13 +2449,11 @@ class MainActivity : Activity() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(TITLE_PURPLE)
+            setBackgroundColor(Color.TRANSPARENT)
             setPadding(0, dp(4), 0, 0)
             sectionPaneToggle = railToggleButton("notebook", "笔记") { showNotes() }
             addView(sectionPaneToggle)
-            settingsDestinationButton = railToggleButton("settings", "设置") { showBackstage() }
-            addView(settingsDestinationButton)
-        }.also { it.background = bordered(TITLE_PURPLE, BORDER_COLOR, 0f) }
+        }
 
     private fun buildDrawingRibbon(): View =
         LinearLayout(this).apply {
@@ -3319,6 +3320,8 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 setPadding(dp(5), 0, dp(5), 0)
+                settingsDestinationButton = commandButton("settings", "设置", false) { showBackstage() }
+                addView(settingsDestinationButton, toolbarTarget())
                 addView(commandButton("new_folder", "新建文件夹", false) { showNavigationAddMenu(it) }, toolbarTarget())
                 addPageButton = commandButton("new_page", "新建页面", false) {
                     if (notebookLibrary.managementFolder() != null) showNewPageTemplateDialog()

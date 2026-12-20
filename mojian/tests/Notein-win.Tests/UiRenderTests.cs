@@ -162,14 +162,16 @@ public class UiRenderTests
                 vm.SelectBackstageTabCommand.Execute("Shortcuts");
                 CaptureVisual(window, 1440, 900, "win_8_backstage_shortcuts.png");
 
-                // The destination rail survives settings and full-page mode; the one file tree overlays the canvas.
+                // The floating Notes button survives settings and full-page mode; the one file tree overlays the canvas.
                 vm.IsBackstageOpen = false;
                 window.UpdateLayout();
                 var normalLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));
                 Assert.Equal(0, normalLayout.ColumnDefinitions[0].ActualWidth);
                 var rail = Assert.IsType<Border>(window.FindName("NavigationRail"));
-                Assert.Equal(32, rail.ActualWidth);
+                Assert.Equal(34, rail.ActualWidth);
                 Assert.Contains(VisualDescendants(rail).OfType<ToggleButton>(), toggle => AutomationProperties.GetAutomationId(toggle) == "NotesDestination");
+                var settingsDestination = Assert.IsType<RadioButton>(window.FindName("SettingsDestinationButton"));
+                Assert.DoesNotContain(VisualDescendants(rail), element => ReferenceEquals(element, settingsDestination));
                 var treeRows = vm.NotebookTreeRows.ToArray();
                 var tab = vm.ActiveRibbonTab;
                 var viewportWidth = leftCanvas.ActualWidth;
@@ -193,7 +195,7 @@ public class UiRenderTests
                 Assert.DoesNotContain(VisualDescendants(window).OfType<Button>(), button => button.ToolTip?.ToString() == "搜索笔记");
                 Assert.Equal(ScrollBarVisibility.Hidden, Assert.IsType<ScrollViewer>(window.FindName("SectionScroll")).VerticalScrollBarVisibility);
 
-                // 9. Full-page chrome: transient panes start closed; Notes in the persistent rail restores them.
+                // 9. Full-page chrome: transient panes start closed; the floating Notes button restores them.
                 vm.IsFullPageMode = true;
                 CaptureVisual(window, 1440, 900, "win_9_fullpage.png");
                 var workspaceLayout = Assert.IsType<Grid>(window.FindName("WorkspaceLayout"));

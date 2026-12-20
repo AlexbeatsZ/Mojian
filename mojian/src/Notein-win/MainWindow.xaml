@@ -180,11 +180,10 @@
     </Window.Resources>
 
     <Grid x:Name="RootLayout">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-        <Border x:Name="NavigationRail" Grid.Column="0" Background="{DynamicResource RailBackground}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,1,0" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="0" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <Border x:Name="NavigationRail" Grid.Column="1" Width="34" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2,4,0,0" Panel.ZIndex="100" Background="Transparent" BorderThickness="0" WindowChrome.IsHitTestVisibleInChrome="True">
             <StackPanel Margin="0,6,0,0">
                 <RadioButton GroupName="WorkspaceDestinations" x:Name="NotesDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="笔记 · 显示或隐藏文件栏" AutomationProperties.Name="笔记" AutomationProperties.AutomationId="NotesDestination" IsChecked="{Binding IsNotesDestination, Mode=OneWay}" Command="{Binding ShowNotesCommand}"><Path Data="{StaticResource Fluent_notebook}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="20" Height="20" /></RadioButton>
-                <RadioButton GroupName="WorkspaceDestinations" x:Name="SettingsDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="设置" AutomationProperties.Name="设置" AutomationProperties.AutomationId="SettingsDestination" IsChecked="{Binding IsBackstageOpen, Mode=OneWay}" Command="{Binding OpenBackstageCommand}"><Path Data="{StaticResource Fluent_settings}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="20" Height="20" /></RadioButton>
             </StackPanel>
         </Border>
         <DockPanel Grid.Column="1" Visibility="{Binding IsBackstageOpen, Converter={StaticResource InverseBoolToVisibility}}">
@@ -312,6 +311,7 @@
                         Visibility="{Binding IsSectionPaneOpen, Converter={StaticResource BoolToVisibility}}">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Top" Height="40" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,5,0">
+                            <RadioButton GroupName="WorkspaceDestinations" x:Name="SettingsDestinationButton" Style="{StaticResource RailToggleButtonStyle}" ToolTip="设置" AutomationProperties.Name="设置" AutomationProperties.AutomationId="SettingsDestination" IsChecked="{Binding IsBackstageOpen, Mode=OneWay}" Command="{Binding OpenBackstageCommand}"><Path Data="{StaticResource Fluent_settings}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Width="18" Height="18" /></RadioButton>
                             <Button x:Name="AddSectionButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建文件夹" Click="OnAddSectionMenuClick"><Path Data="{StaticResource Fluent_new_folder}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button x:Name="AddPageButton" Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="新建页面" IsEnabled="{Binding CanAddPage}" Click="OnAddPageClick"><Path Data="{StaticResource Fluent_new_page}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>
                             <Button Style="{StaticResource RibbonIconButtonStyle}" Width="30" MinWidth="30" Height="30" Margin="0" ToolTip="全部折叠" Click="OnCollapseFileTree"><Path Data="{StaticResource Fluent_collapse}" Fill="{DynamicResource TextPrimary}" Width="18" Height="18" /></Button>

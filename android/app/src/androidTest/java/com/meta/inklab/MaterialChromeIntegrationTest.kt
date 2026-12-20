@@ -206,6 +206,7 @@ class MaterialChromeIntegrationTest {
                     call(activity, "setFullPageMode", arrayOf(Boolean::class.javaPrimitiveType!!), true)
                     assertEquals(View.GONE, (field(activity, "ribbonTabs") as View).visibility)
                     assertEquals(View.VISIBLE, rail.visibility)
+                    assertEquals(View.VISIBLE, (field(activity, "sectionPaneToggle") as View).visibility)
                     assertEquals(View.GONE, (field(activity, "drawingRibbon") as View).visibility)
                     assertEquals(View.VISIBLE, (field(activity, "floatingToolbox") as View).visibility)
                     call(activity, "applyChromeAppearance", arrayOf(ChromeAppearance::class.java), ChromeAppearance("custom", Color.parseColor("#307B62"), "light"))
@@ -241,7 +242,7 @@ class MaterialChromeIntegrationTest {
                     val treeToolbar = addPage.parent as ViewGroup
                     val palette = field(activity, "chromePalette") as ChromePalette
                     assertTouchTargets(treeToolbar)
-                    assertEquals(listOf("新建文件夹", "新建页面", "全部折叠"),
+                    assertEquals(listOf("设置", "新建文件夹", "新建页面", "全部折叠"),
                         (0 until treeToolbar.childCount).map { treeToolbar.getChildAt(it).contentDescription })
                     (0 until treeToolbar.childCount).forEach {
                         assertCenteredToolbarIcon(treeToolbar.getChildAt(it), palette.text)
