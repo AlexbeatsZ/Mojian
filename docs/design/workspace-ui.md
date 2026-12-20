@@ -23,7 +23,7 @@ operations. Read `material-expressive.md` for the accepted continuation and Shal
 
 The normal category row is 34 DIP on Windows and 48 dp on Android. The ribbon is 50 DIP/dp.
 Full-page hides both rows and keeps the floating Notes button, content-sized floating tools and
-the upper-right expand/exit action. Notes restores the temporary tree. Both clients mark the
+the upper-right expand/exit action. The floating Notes button restores the temporary tree. Both clients mark the
 selected category with an underline. Full-page quick tools reuse normal ribbon glyphs and tints.
 
 On Android, the four command ribbons, category tabs, floating Notes button, tree toolbar, upper-right
