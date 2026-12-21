@@ -9,6 +9,11 @@
 
 # Current State
 
+- **Android 0.9.13/code64** installed in place on liuqin. Single-device online writing across A4
+  sheet additions and page creation must produce zero editor and sync conflicts. Keep the saved
+  content fingerprint through verified local head rewrites. See folder-library.md and December log.
+  K70 and Windows remain on 0.9.12.
+
 - **Android 0.9.11/code62** installed in place on liuqin and K70. The three-second shared
   library check and resume probe run off the UI thread. Keep the idle and session checks before
   applying results. Whole-stroke erasing retains unaffected bounds and brush widths. The tablet

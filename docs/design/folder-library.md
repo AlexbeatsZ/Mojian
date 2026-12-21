@@ -209,6 +209,27 @@ every later save was refused and the strokes stayed only in memory; the refusal 
 Second failure (2026-11-29, tablet 0.8.1): a new page was opened before its first stroke, the library then wrote the
 blank `作业 7.mojian`, the move was skipped because no staged file existed, and every save was refused.
 
+### Android single-device editing during sync (0.9.13)
+
+A single online writer must be able to create pages, grow A4 sheets and keep writing while uploads
+complete without producing editor or transport conflicts. The write queue saves detached snapshots.
+After a metadata-only timestamp change, a background poll can advance the observed stamp while the
+live editor retains its original stamp. A local sheet-count rewrite then replaces the file and can
+drop that original stamp. Comparing the newly edited JSON against the re-parsed previous save can
+produce a false conflict, including when float coordinates have been serialized.
+
+Keep the last loaded or saved content fingerprint with the repository's file identity. Carry it
+through local header rewrites only after checking the journal's previous file against the known
+identity. For a pure move check the moved file. Use the repository stamp for a matching snapshot
+baseline and still verify the physical file or its digest. Preserve a genuinely displaced version
+for review. Never infer ownership from network availability or suppress conflict notifications.
+
+Run `NativeSyncWireContractTest.singleOnlineWriterGrowsSheetsAndCreatesPagesWithoutConflicts`
+and `SharedWorkspaceTest.sheetGrowthDoesNotAdoptAnotherWritersInkAsTheEditorBaseline` with the
+regular JVM suite. The former saves ink before the header upload receipt reaches the client and
+checks alerts, both conflict stores, reopened ink, sheet counts and server hashes. The latter
+replaces the file with different ink of the same size and timestamp just before growth.
+
 ## Inline page title (2026-12-06)
 
 Clicking the visible page title opens a single-line native text field at the title's document position. Enter or

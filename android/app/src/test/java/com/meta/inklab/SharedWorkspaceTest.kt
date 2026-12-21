@@ -170,6 +170,32 @@ class SharedWorkspaceTest {
         assertEquals(normalized(source),normalized(SharedWorkspaceCodec.encodeLibrary(SharedWorkspaceCodec.decodeLibrary(source),source)))
     }
 
+    @Test fun sheetGrowthDoesNotAdoptAnotherWritersInkAsTheEditorBaseline() {
+        val root = Files.createTempDirectory("mojian-growth-external").toFile()
+        val queue = PageWriteQueue()
+        try {
+            val file = folderLibrary(root, page())
+            val repository = PageContentRepository(root)
+            val library = repository.loadLibrary()
+            val live = repository.load("book", "page")
+            val modified = file.lastModified()
+            val replacement = File(root, "external.tmp")
+            replacement.writeText(file.readText().replace("\"stroke\"", "\"remote\""))
+            assertEquals(file.length(), replacement.length())
+            Files.move(replacement.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            assertTrue(file.setLastModified(modified))
+            library.findPage("page")!!.page.viewSettings.a4PageCount++
+            assertTrue(repository.saveLibrary(library))
+
+            live.strokes.put(JSONObject().put("id", "mine"))
+            queue.submit(repository, live, live.copy()) {}
+            queue.flush()
+            assertEquals("mine", contentOf(file).getJSONArray("strokes").getJSONObject(1).getString("id"))
+            val other = repository.editorConflicts.records().single().other
+            assertEquals("remote", contentOf(other).getJSONArray("strokes").getJSONObject(0).getString("id"))
+        } finally { queue.close(); root.deleteRecursively() }
+    }
+
     @Test fun serialPageWritesRetainLatestContentAndRevisionAndRefuseExternalOverwrite() {
         val root=Files.createTempDirectory(File(System.getProperty("java.io.tmpdir"),".agents").apply{mkdirs()}.toPath(),"mojian-queue-test").toFile()
         val queue=PageWriteQueue()

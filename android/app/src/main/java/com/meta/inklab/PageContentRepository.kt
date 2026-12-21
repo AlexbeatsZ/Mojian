@@ -21,7 +21,11 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     // is only a hint; the content digest decides whether another writer actually changed it.
     // `physical` (size + inode) of the bytes we read/wrote: Mojian and native sync publish by rename,
     // so while it is unchanged the bytes are ours and a 6.5 MB re-read per save can be skipped.
-    private class DiskIdentity(val hash: String, val stamps: MutableSet<String>, val physical: String?)
+    private class DiskIdentity(
+        val hash: String, val stamps: MutableSet<String>, val physical: String?,
+        // The editor baseline survives local header changes even when the queued snapshot is gone.
+        val contentFingerprint: String?,
+    )
     private val identities = mutableMapOf<String, DiskIdentity>()
     // Serialized stroke text of the page saved most recently (dense pages are rewritten whole).
     private var strokeTextPath: String? = null
@@ -69,6 +73,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                     FolderMutationJournal.requireReady(root)
                     check(!libraryChanged()) { "笔记库已在另一台设备更新，请重新加载后编辑" }
                     val writes = linkedMapOf<File, String?>()
+                    val rewrittenHeads = mutableSetOf<File>()
                     folder.apply(next, beforeDelete = { file ->
                         // Preserve a displaced version for conflict review.
                         if (observed.containsKey(file.path) && !unchanged(file, observed[file.path], verifyContent = true)) {
@@ -76,6 +81,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                             onEditorConflict?.invoke()
                         }
                     }, afterWrite = { file, movedFrom ->
+                        if (movedFrom == null) rewrittenHeads += file
                         if (movedFrom != null || file !in writes) writes[file] = movedFrom
                     }, stagedCopyAssets = stagedCopyAssets)
                     // Snapshot the old map keys before remapping the whole batch. Two pages can swap paths.
@@ -95,9 +101,17 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                         val stamp = stamp(file)
                         val physical = physical(file)
                         val old = identities[path]
+                        // A header rewrite wraps the content actually on disk. Only carry forward the
+                        // editor baseline if the journal moved our own bytes to .previous. An external
+                        // edit just before growth must remain visible to the next poll/save.
+                        if (old != null) {
+                            val original = if (file in rewrittenHeads) folder.previousFile(file) else file
+                            if ((old.physical == null || physical(original) != old.physical) &&
+                                runCatching { hashFile(original) }.getOrNull() != old.hash) continue
+                        }
                         val hash = if (physical != null && physical == old?.physical) old.hash
                             else runCatching { hashFile(file) }.getOrNull()
-                        if (hash != null) remember(file, hash, physical, stamp, observed[path])
+                        if (hash != null) remember(file, hash, physical, old?.contentFingerprint, stamp, observed[path])
                         observed[path] = stamp
                         loadedPages[path]?.get()?.diskStamp = stamp
                     }
@@ -152,8 +166,8 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         return true
     }
 
-    private fun remember(file: File, hash: String, physical: String?, vararg stamps: String?) {
-        identities[file.path] = DiskIdentity(hash, stamps.filterNotNullTo(mutableSetOf()), physical)
+    private fun remember(file: File, hash: String, physical: String?, contentFingerprint: String?, vararg stamps: String?) {
+        identities[file.path] = DiskIdentity(hash, stamps.filterNotNullTo(mutableSetOf()), physical, contentFingerprint)
     }
 
     @Synchronized
@@ -182,7 +196,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         check(after==generation || (readHash != null && after != null && hashFile(file) == readHash && physical(file) == afterPhysical)) {
             "页面正在同步更新，请稍后重新加载"
         }
-        if (readHash != null) remember(file, readHash, afterPhysical, generation, after) else identities.remove(file.path)
+        if (readHash != null) remember(file, readHash, afterPhysical, document.diskFingerprint, generation, after) else identities.remove(file.path)
         observed[file.path] = generation
         document.diskStamp = generation
         loadedPages[file.path]=java.lang.ref.WeakReference(document)
@@ -215,7 +229,13 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         // editor, keep the disk head, and if its content differs from what the editor loaded, keep that version for review.
         var diskHead: JSONObject? = null
         var conflicted = false
-        if (!unchanged(file, document.diskStamp, verifyContent = true) && file.isFile) {
+        // The queue saves a detached snapshot. Its live editor can still have a pre-growth
+        // stamp after a poll or several sheet additions. Match the last saved content first,
+        // then verify the current file against that baseline, never against the new edits.
+        val baseline = document.diskFingerprint
+        val expected = if (baseline != null && identities[file.path]?.contentFingerprint == baseline)
+            observed[file.path] else document.diskStamp
+        if (!unchanged(file, expected, verifyContent = true) && file.isFile) {
             val disk = file.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
             diskHead = disk.optJSONObject("page")
             val diskContent = contentOf(disk, document.notebookId, document.pageId)
@@ -249,7 +269,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
             "fingerprint ${ms(written, System.nanoTime())} ms, ${file.length()} bytes"
         val savedStamp = stamp(file)
         observed[file.path] = savedStamp; document.diskStamp = savedStamp
-        remember(file, writtenHash, physical(file), savedStamp)
+        remember(file, writtenHash, physical(file), document.diskFingerprint, savedStamp)
         loadedPages[file.path]=java.lang.ref.WeakReference(document)
         if (conflicted) onEditorConflict?.invoke()
     }
