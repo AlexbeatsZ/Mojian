@@ -48,25 +48,37 @@ data class NativeSyncConfiguration(val endpoint: String = DEFAULT_ENDPOINT, val 
         }
 
         fun requireDedicatedWorkspace(root: File) {
-            requireDedicatedBoundary(root)
-            rejectLinks(root, rejectSyncthing = true)
+            val normalized = canonicalBoundary(root)
+            requireDedicatedBoundary(normalized)
+            rejectLinks(normalized, rejectSyncthing = true)
         }
 
         internal fun requireDedicatedBoundary(root: File) {
-            rejectSyncthingAncestors(root)
-            require(File(root, ".mojian-native-workspace").isFile) { "请先创建原生同步专用副本" }
-            require(!Files.isSymbolicLink(File(root, ".mojian-native-workspace").toPath()))
+            val normalized = canonicalBoundary(root)
+            rejectSyncthingAncestors(normalized)
+            require(File(normalized, ".mojian-native-workspace").isFile) { "请先创建原生同步专用副本" }
+            require(!Files.isSymbolicLink(File(normalized, ".mojian-native-workspace").toPath()))
             listOf(".mojian-sync", ".mojian-sync/transfer", ".mojian-sync/state.json", ".mojian-sync/outbox.json",
                 ".mojian-sync/incoming.json", ".mojian-sync/deferred-incoming.json", ".mojian-sync/remote-view.json",
                 ".mojian-sync/remote-pages.json", ".mojian-sync/client.lock", ".mojian-sync/conflicts", ".mojian-sync/conflict.json").forEach {
-                require(!Files.isSymbolicLink(File(root, it).toPath())) { "同步状态不能使用符号链接" }
+                require(!Files.isSymbolicLink(File(normalized, it).toPath())) { "同步状态不能使用符号链接" }
             }
         }
 
+        /**
+         * Resolve platform aliases such as macOS `/tmp` and `/var` before walking ancestors.
+         * The selected workspace itself may not be a link. A canonical root keeps the
+         * containment and Syncthing checks stable without rejecting harmless system aliases.
+         */
+        private fun canonicalBoundary(root: File): File {
+            val absolute = root.absoluteFile
+            require(!Files.isSymbolicLink(absolute.toPath())) { "同步路径不允许符号链接" }
+            return absolute.canonicalFile
+        }
+
         private fun rejectSyncthingAncestors(root: File) {
-            var parent: File? = root.absoluteFile
+            var parent: File? = canonicalBoundary(root)
             while (parent != null) {
-                require(!Files.isSymbolicLink(parent.toPath())) { "同步路径不允许符号链接" }
                 require(!File(parent, ".stfolder").exists()) { "请在 Syncthing 文件夹之外创建专用副本" }
                 parent = parent.parentFile
             }
@@ -83,24 +95,20 @@ data class NativeSyncConfiguration(val endpoint: String = DEFAULT_ENDPOINT, val 
         }
 
         fun cloneWorkspace(source: File, target: File) {
-            rejectSyncthingAncestors(target)
-            var ancestor: File? = source.absoluteFile
-            while (ancestor != null) {
-                require(!Files.isSymbolicLink(ancestor.toPath())) { "源路径不允许符号链接" }
-                ancestor = ancestor.parentFile
-            }
-            rejectLinks(source)
-            val origin = source.canonicalFile
-            val destination = target.canonicalFile
-            require(!destination.exists() && !destination.toPath().startsWith(origin.toPath())) { "请选择原笔记库之外尚不存在的新目录" }
-            require(FolderLibrary(origin).isLibrary()) { "原笔记库必须使用共享文件夹格式" }
+            val destination = canonicalBoundary(target)
+            rejectSyncthingAncestors(destination)
+            val origin = canonicalBoundary(source)
+            rejectLinks(origin)
             val scanner = NativeSyncHashCache()
             val before = scanner.scan(origin)
-            // A copy that silently left items behind would look complete; name what cannot be copied instead.
+            // Report unsupported items before the library-shape check so callers can fix the
+            // exact file that would otherwise be silently omitted from a clone.
             require(scanner.failures.isEmpty()) {
                 "原笔记库有 ${scanner.failures.size} 项无法同步，未复制：" +
                     scanner.failures.entries.take(3).joinToString("；") { (path, reason) -> "$path（$reason）" }
             }
+            require(!destination.exists() && !destination.toPath().startsWith(origin.toPath())) { "请选择原笔记库之外尚不存在的新目录" }
+            require(FolderLibrary(origin).isLibrary()) { "原笔记库必须使用共享文件夹格式" }
             check(destination.mkdirs()) { "无法创建副本目录" }
             // Folders are items of their own, so an empty section survives the copy (shallow paths sort first).
             before.toSortedMap().forEach { (path, hash) ->
