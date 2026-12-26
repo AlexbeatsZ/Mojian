@@ -2,7 +2,7 @@
 
 ## Scope and platform boundary
 
-Native AppKit desktop client, version 0.3.3, Apple Silicon arm64, deployment target macOS 13.
+Native AppKit desktop client, source version 0.3.4 (installed 0.3.3), Apple Silicon arm64, deployment target macOS 13.
 Reuse `MojianCore` JSON/geometry/InkPath/archive/output algorithms. Native menus, NSWindow,
 NSToolbar, NSTableView, NSPopover/NSMenu and NSView event routing remain macOS-owned.
 Do not use the simulator, Catalyst or old iOS output as a desktop deliverable.
@@ -104,6 +104,16 @@ manifest and retains canonical native page content and assets. Native PDF output
 A4 uses current 32-unit gaps, boundless/legacy output includes negative coordinates. System printing
 uses PDFKit. Full export scopes/ranges, layer UI, split slots, advanced rich
 text/table/attachment/PDF authoring and physical stylus validation remain parity work.
+
+## Read-only external page rendering
+
+The signed application binary accepts `--export-page-pdf <absolute .mojian path>`;
+it emits the PDF bytes on stdout and reports failures on stderr. It resolves the
+exact canonical library page in read-only mode, including page-owned images and
+PDF backgrounds, with the same MacRenderer/ExportPlan as the editor. It does not
+open windows, change settings, save pages, or connect to synchronization. Consumers
+must enforce their own file access permissions before invoking it. Physical output
+sheets use the existing PDF pagination rules.
 
 ## Verification
 

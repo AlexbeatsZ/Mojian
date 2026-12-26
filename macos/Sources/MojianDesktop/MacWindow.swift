@@ -649,24 +649,7 @@ enum RibbonTab: Int, CaseIterable {
     func pdfData(printing: Bool = false) throws -> Data {
         try session.flush()
         guard let page = session.displayPage, let d = session.document else { throw MojianError.invalid("请先选择一个页面") }
-        let result = NSMutableData(), consumer = CGDataConsumer(data: result)!
-        guard let c = CGContext(consumer: consumer, mediaBox: nil, nil) else { throw MojianError.invalid("无法创建 PDF") }
-        let legacy = page.id.hasPrefix("page-notein-") || page.id.hasPrefix("page-onenote-")
-        let outputPage = Page(page.json)
-        if legacy && page.paper != "PDF" { var v = outputPage.view; v["paperSize"] = .string("BOUNDLESS"); outputPage.view = v }
-        for sheet in ExportPlan.sheets(page: outputPage, document: d, a4Gap: 32) {
-            let media = CGRect(x: 0, y: 0, width: sheet.widthPoints, height: sheet.heightPoints)
-            var box = media
-            let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
-            c.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
-            c.setFillColor(canvas.renderer.paperColor(page, printing: printing).cgColor); c.fill(media)
-            c.saveGState(); c.translateBy(x: 0, y: media.height); c.scaleBy(x: sheet.scale, y: -sheet.scale); c.translateBy(x: -sheet.source.minX, y: -sheet.source.minY); c.clip(to: sheet.source)
-            let prior = NSGraphicsContext.current; NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-            canvas.renderer.drawPaper(page, in: c, visible: sheet.source, printing: printing)
-            canvas.renderer.draw(d, page: page, in: c, visible: sheet.source, printing: printing)
-            NSGraphicsContext.current = prior; c.restoreGState(); c.endPDFPage()
-        }
-        c.closePDF(); return result as Data
+        return try MacPDFExport.data(renderer: canvas.renderer, page: page, document: d, printing: printing)
     }
     @objc func printPage(_ sender: Any?) {
         guard focus(sender) else { return }

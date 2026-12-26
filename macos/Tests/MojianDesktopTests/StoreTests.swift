@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import PDFKit
 import MojianCore
 @testable import MojianDesktop
 
@@ -28,6 +29,24 @@ final class StoreTests: XCTestCase {
         _ = try store.writePage(d); d.json["secondEdit"] = .bool(true); _ = try store.writePage(d)
         let reread = try store.loadPage(notebook: books[0].id, page: page.id)
         XCTAssertEqual(reread.json["revision"], .number(2)); XCTAssertEqual(reread.json["future"]["retain"], .bool(true))
+    }
+    @MainActor func testHeadlessPDFIsReadableAndLeavesCanonicalLibraryUntouched() throws {
+        _ = NSApplication.shared
+        let store = try create(), book = try store.loadLibrary()[0], page = book.pages[0]
+        var d = try store.loadPage(notebook: book.id, page: page.id)
+        d.strokes = [Settings().stroke([InkSample(x: 20, y: 20), InkSample(x: 160, y: 100)])]
+        d.texts = [.object(["id": .string("text-fixture"), "text": .string("Mojian PDF fixture"),
+            "x": .number(20), "y": .number(120), "width": .number(350), "height": .number(50),
+            "fontSize": .number(18)])]
+        _ = try store.writePage(d)
+        let input = try store.pageURL(notebook: book.id, page: page.id)
+        let before = librarySnapshot(store.root)
+        let data = try MacPDFExport.readOnlyPage(at: input)
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertEqual(pdf.pageCount, 1)
+        XCTAssertTrue(pdf.page(at: 0)?.string?.contains("Mojian PDF fixture") == true)
+        XCTAssertEqual(before, librarySnapshot(store.root))
+        XCTAssertThrowsError(try MacPDFExport.readOnlyPage(at: store.root.appendingPathComponent("missing.mojian")))
     }
     func testExternalLibraryOpenIsBytePreservingAndRejectsWrites() throws {
         let writer = try create(), books = try writer.loadLibrary(), root = writer.root

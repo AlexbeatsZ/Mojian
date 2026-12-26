@@ -9,6 +9,8 @@
 
 # Current State
 
+- **macOS 0.3.4/code10 源码（2026-12-25，未部署）**：只读 `--export-page-pdf` 复用原生渲染及物理分页，供 Shale 的现有 `view_document` 模型工具读取；28 项 Mac 回归和真实页面导出通过。日用仍为 0.3.3，见 macos-client.md。
+
 - **Android 0.9.13/code64** installed in place on liuqin. Single-device online writing across A4
   sheet additions and page creation must produce zero editor and sync conflicts. Keep the saved
   content fingerprint through verified local head rewrites. See folder-library.md and December log.

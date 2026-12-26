@@ -9,6 +9,22 @@ import UniformTypeIdentifiers
     private var opening = Set<String>()
     private static var retained: MacApplication?
     public static func run() {
+        if let index = CommandLine.arguments.firstIndex(of: "--export-page-pdf") {
+            do {
+                guard index + 1 == CommandLine.arguments.count - 1 else {
+                    throw MojianError.invalid("用法：Mojian --export-page-pdf <页面路径>")
+                }
+                // AppKit font/image drawing is offscreen; never open or activate a window.
+                NSApplication.shared.setActivationPolicy(.prohibited)
+                let input = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+                let pdf = try MacPDFExport.readOnlyPage(at: input)
+                FileHandle.standardOutput.write(pdf)
+                exit(0)
+            } catch {
+                fputs("墨笺导出失败：\(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--mac-sync-once"), index + 1 < CommandLine.arguments.count {
             let root = URL(fileURLWithPath: CommandLine.arguments[index + 1]).standardizedFileURL
             Task {
