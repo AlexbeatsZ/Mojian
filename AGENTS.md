@@ -9,7 +9,7 @@
 
 # Current State
 
-- **macOS 0.3.4/code10 源码（2026-12-25，未部署）**：只读 `--export-page-pdf` 复用原生渲染及物理分页，供 Shale 的现有 `view_document` 模型工具读取；28 项 Mac 回归和真实页面导出通过。日用仍为 0.3.3，见 macos-client.md。
+- **macOS 0.3.4/code10（2026-12-25，Mac 已原位部署）**：只读 `--export-page-pdf` 复用原生渲染及物理分页，供 Shale 的现有 `view_document` 模型工具读取；Swift core 38、Mac 40 项全通过，签名、隔离库 smoke/新进程重开及 CLI PDF 核验通过。经用户明确授权，真实库已激活双向同步，检查点从 rev2561 到 rev3118，手动同步显示笔记已同步，无待处理事务或冲突；验证未在真实库制造测试写入。见 macos-client.md、macos-sync.md 与十二月日志。
 
 - **Android 0.9.13/code64** installed in place on liuqin. Single-device online writing across A4
   sheet additions and page creation must produce zero editor and sync conflicts. Keep the saved
@@ -152,7 +152,7 @@
 # Active Work
 
 - v3 遗留验收包括实际设备导航和冲突审阅。隔离库可以验证本地恢复、写入和回环传输。
-  Mac 真实库双向启用及跨设备收敛需用户明确授权，安装与隔离验收见月度日志。
+  Mac 真实库已于 2026-12-25 经用户明确授权启用双向同步；实际跨设备新增/编辑/删除往返未注入测试，安装及同步验收见月度日志。
 
 - Material 0.9.0 and all-level direct pages are integrated and released. Physical pen feel and
   real-device wallpaper/accent changes remain separate acceptance work. Client installation receipts
