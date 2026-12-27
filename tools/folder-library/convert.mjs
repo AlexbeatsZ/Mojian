@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { keysAfter } from './fractional-index.mjs';
 
 const FULL_WIDTH = { '\\': '＼', '/': '／', ':': '：', '*': '＊', '?': '？', '"': '＂', '<': '＜', '>': '＞', '|': '｜' };
@@ -184,7 +185,7 @@ async function verify(source, output, library, report) {
     if (sha256(await fs.readFile(path.join(output, asset.path))) !== asset.sha256) throw new Error(`asset changed: ${asset.path}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [source, output] = process.argv.slice(2);
   if (!source || !output) { console.error('usage: convert.mjs <v2-root> <empty-output>'); process.exit(2); }
   const report = await convert(path.resolve(source), path.resolve(output));

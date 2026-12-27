@@ -26,6 +26,7 @@ public sealed class NativeSyncClient : IDisposable
     public string Status => Snapshot.Message;
     public event Action<string>? StatusChanged;
     public event Action<NativeSyncStatus>? SnapshotChanged;
+    public event Action? ConflictsChanged;
     public string RecoveryDirectory => Path.Combine(_directory, "conflicts");
     public bool HasPendingIncoming => File.Exists(IncomingPath);
     private string StatePath => Path.Combine(_directory, "state.json");
@@ -34,7 +35,7 @@ public sealed class NativeSyncClient : IDisposable
     private string DeferredPath => Path.Combine(_directory, "deferred-incoming.json");
     private NativeSyncIncoming? ResumeIncoming()
     {
-        if (File.Exists(DeferredPath)) File.Move(DeferredPath, IncomingPath);
+        if (File.Exists(DeferredPath)) NativeSyncStorage.RetryLock(() => File.Move(DeferredPath, IncomingPath, overwrite: true));
         return HasPendingIncoming ? NativeSyncStorage.Read<NativeSyncIncoming>(IncomingPath) : null;
     }
     private string BlobPath(string hash) => Path.Combine(_directory, "blobs", hash);
@@ -117,12 +118,17 @@ public sealed class NativeSyncClient : IDisposable
     {
         root = Path.GetFullPath(root);
         NativeSyncStorage.NoLinks(root);
-        if (!File.Exists(Path.Combine(root, ".mojian-native-workspace"))) throw new IOException("请先创建原生同步专用副本");
+        var marker = Path.Combine(root, ".mojian-native-workspace");
+        if (!File.Exists(marker)) throw new IOException("请先创建原生同步专用副本");
+        if ((File.GetAttributes(marker) & FileAttributes.ReparsePoint) != 0) throw new IOException("同步标记不能为符号链接");
         RejectSyncthingAncestors(root);
         var privateDirectory = Path.Combine(root, ".mojian-sync");
         if (Directory.Exists(privateDirectory))
+        {
+            if ((File.GetAttributes(privateDirectory) & FileAttributes.ReparsePoint) != 0) throw new IOException("同步恢复目录包含链接");
             foreach (var entry in Directory.EnumerateFileSystemEntries(privateDirectory, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }))
                 if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0) throw new IOException("同步恢复目录包含链接");
+        }
     }
 
     private static void RejectSyncthingAncestors(string root)
@@ -139,12 +145,15 @@ public sealed class NativeSyncClient : IDisposable
         NativeSyncStorage.NoLinks(source);
         NativeSyncStorage.NoLinks(target);
         RejectSyncthingAncestors(target);
-        if (Directory.Exists(target) || File.Exists(target) || target.Equals(source, StringComparison.OrdinalIgnoreCase) ||
+        if (Path.Exists(target) || target.Equals(source, StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith(source.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new IOException("副本路径必须是原笔记库之外尚不存在的新目录");
         var mutations = NativeSyncMutationEpoch.ForRoot(source);
         var epoch = mutations.Capture() ?? throw new IOException("源笔记库正在修改，请稍后重试");
-        var items = NativeSyncStorage.EnumerateItems(source).Where(item => item.Failure == null).ToArray();
+        var allItems = NativeSyncStorage.EnumerateItems(source).ToArray();
+        var failedItem = allItems.FirstOrDefault(item => item.Failure != null);
+        if (failedItem != null) throw new IOException($"存在无法同步的项目，未创建副本：{failedItem.Path}（{failedItem.Failure}）");
+        var items = allItems;
         if (!items.Any(item => item.Directory && !item.Path.Contains('/') && !item.Path.StartsWith('.')))
             throw new IOException("源目录没有墨笺文件夹");
         var files = items.Where(item => !item.Directory).ToDictionary(item => item.Path, item => NativeSyncStorage.Hash(Path.Combine(source, item.Path)), StringComparer.Ordinal);
@@ -463,6 +472,19 @@ public sealed class NativeSyncClient : IDisposable
             var outgoingCount = outbox.Changes.Count;
             SetStatus(NativeSyncPhase.Pending, $"本地已保存，待上传 {outgoingCount} 项", outgoingCount);
             var remote = await Manifest(cancellation).ConfigureAwait(false);
+            // If an active conflict's local file was modified after the conflict snapshot (for example
+            // between PreserveConflicts and UI lock), refresh its snapshot so resolution cannot deadlock.
+            if (activeConflicts.Count > 0 && _state.ConflictDirectory is { } conflictFolder)
+            {
+                var staleConflicts = activeConflicts.Where(path =>
+                {
+                    var preserved = Path.Combine(conflictFolder, "local", path);
+                    var preservedHash = File.Exists(preserved) ? NativeSyncStorage.Hash(preserved) : null;
+                    return local.GetValueOrDefault(path)?.Hash != preservedHash;
+                }).ToList();
+                if (staleConflicts.Count > 0)
+                    await PreserveConflicts(staleConflicts, remote, cancellation, expectedLocal: local).ConfigureAwait(false);
+            }
             var incoming = new Dictionary<string, NativeSyncIncomingFile>(StringComparer.Ordinal);
             var conflicts = new List<string>();
             var changes = new List<SyncChange>();
@@ -548,7 +570,7 @@ public sealed class NativeSyncClient : IDisposable
             {
                 var (failedPath, reason) = failures.First();
                 SetStatus(NativeSyncPhase.Error, $"其他内容已同步；{failures.Count} 项无法同步：{failedPath}（{reason}）", pending);
-                return truncated;
+                return false;
             }
             if (pending == 0)
             {
@@ -731,6 +753,12 @@ public sealed class NativeSyncClient : IDisposable
                 if (plan.Files.Count == 0) { File.Delete(IncomingPath); return true; }
             }
             var active = ActiveConflictPaths();
+            if (allowIdleDeferral && plan.WaitingForIdle && plannedReview.Count == 0 && active.Count == 0 &&
+                conflicts.Count > 0 && prepared.All(item => item.Changed || item.Actual == plan.Files[item.Path].ExpectedHash))
+            {
+                File.Delete(IncomingPath);
+                return true;
+            }
             var newConflicts = conflicts.Where(path => !active.Contains(path) || plannedReview.Contains(path)).ToList();
             if (newConflicts.Count > 0)
             {
@@ -771,9 +799,9 @@ public sealed class NativeSyncClient : IDisposable
             {
                 if (runnable.Count == 0)
                 {
-                    if (deferredReview.Length != plannedReview.Count)
-                        NativeSyncStorage.Save(IncomingPath, plan with { ReviewPaths = deferredReview });
-                    if (canDefer) File.Move(IncomingPath, DeferredPath);
+                    if (deferredReview.Length != plannedReview.Count || plan.WaitingForIdle)
+                        NativeSyncStorage.Save(IncomingPath, plan with { ReviewPaths = deferredReview, WaitingForIdle = false });
+                    if (canDefer) NativeSyncStorage.RetryLock(() => File.Move(IncomingPath, DeferredPath, overwrite: true));
                 }
                 SetStatus(NativeSyncPhase.Conflict, "接收组存在冲突，双方副本及其依赖项已保留", blocked.Length);
                 return canDefer;
@@ -817,8 +845,8 @@ public sealed class NativeSyncClient : IDisposable
                     if (remaining.Count == 0) File.Delete(IncomingPath);
                     else
                     {
-                        NativeSyncStorage.Save(IncomingPath, plan with { Files = remaining, ReviewPaths = deferredReview });
-                        File.Move(IncomingPath, DeferredPath);
+                        NativeSyncStorage.Save(IncomingPath, plan with { Files = remaining, ReviewPaths = deferredReview, WaitingForIdle = false });
+                        NativeSyncStorage.RetryLock(() => File.Move(IncomingPath, DeferredPath, overwrite: true));
                     }
                     executed = true;
                 }
@@ -830,7 +858,7 @@ public sealed class NativeSyncClient : IDisposable
                 if (allowIdleDeferral && rollback.Count == 0 && prepared.All(item => item.Actual == plan.Files[item.Path].ExpectedHash))
                 {
                     NativeSyncStorage.Save(IncomingPath, plan with { WaitingForIdle = true });
-                    File.Move(IncomingPath, DeferredPath);
+                    NativeSyncStorage.RetryLock(() => File.Move(IncomingPath, DeferredPath, overwrite: true));
                     SetStatus(NativeSyncPhase.WaitingForIdle, "接收更新等待当前编辑结束，其他页面可继续同步");
                     return true;
                 }
@@ -881,6 +909,7 @@ public sealed class NativeSyncClient : IDisposable
             var recordPath = Path.Combine(folder, "conflicts.json");
             var record = JsonNode.Parse(File.ReadAllBytes(recordPath))!.AsObject();
             var paths = record["paths"]!.AsArray().Select(node => node!.GetValue<string>()).ToList();
+            if (paths.Any(path => !ValidPath(path))) throw new IOException("冲突记录路径无效");
             if (choices.Count == 0 || choices.Keys.Any(path => !paths.Contains(path))) throw new ArgumentException("请选择冲突文件保留的版本");
             var remote = record["remote"]!.Deserialize<SyncManifest>(NativeSyncStorage.Json)!;
             var existing = ResumeIncoming();
@@ -1000,42 +1029,55 @@ public sealed class NativeSyncClient : IDisposable
     private void Publish(List<PreparedIncoming> items)
     {
         var done = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var old in items.Where(item => item.Wanted == null && item.Actual != null))
+        foreach (var old in items.Where(item => item.Wanted == null && item.Actual != null).OrderBy(item => item.Path.Count(c => c == '/')))
         {
-            var renamed = items.FirstOrDefault(item => item != old && item.Wanted != null && item.Actual == null &&
-                string.Equals(item.Path, old.Path, StringComparison.OrdinalIgnoreCase));
+            if (done.Contains(old.Path)) continue;
+            var renamed = items.FirstOrDefault(item => item != old && !done.Contains(item.Path) && item.Wanted != null && item.Actual == null &&
+                string.Equals(item.Path, old.Path, StringComparison.OrdinalIgnoreCase) &&
+                (old.Actual == NativeSyncIdentity.Directory) == (item.Wanted == NativeSyncIdentity.Directory));
             if (renamed == null) continue;
             var temporary = old.Target + ".mojian-case-" + Guid.NewGuid().ToString("N") + ".tmp";
-            if (old.Actual == NativeSyncIdentity.Directory) { Directory.Move(old.Target, temporary); Directory.Move(temporary, renamed.Target); }
-            else { File.Move(old.Target, temporary); File.Move(temporary, renamed.Target); }
+            if (old.Actual == NativeSyncIdentity.Directory)
+            {
+                NativeSyncStorage.RetryLock(() => Directory.Move(old.Target, temporary));
+                NativeSyncStorage.RetryLock(() => Directory.Move(temporary, renamed.Target));
+            }
+            else
+            {
+                NativeSyncStorage.RetryLock(() => File.Move(old.Target, temporary));
+                NativeSyncStorage.RetryLock(() => File.Move(temporary, renamed.Target));
+            }
             done.Add(old.Path);
             if (renamed.Wanted == old.Actual) done.Add(renamed.Path);
-            else if (renamed.Replacement != null) { File.Replace(renamed.Replacement, renamed.Target, null); done.Add(renamed.Path); }
+            else if (renamed.Replacement != null) { NativeSyncStorage.RetryLock(() => File.Replace(renamed.Replacement, renamed.Target, null)); done.Add(renamed.Path); }
             _cache.TryRemove(old.Path, out _); _cache.TryRemove(renamed.Path, out _);
         }
         static int Depth(string path) => path.Count(character => character == '/');
         foreach (var item in items.Where(item => !done.Contains(item.Path) && item.Wanted == NativeSyncIdentity.Directory).OrderBy(item => Depth(item.Path)))
         {
-            if (NativeSyncIdentity.IsBlob(item.Actual)) File.Delete(item.Target);
+            if (NativeSyncIdentity.IsBlob(item.Actual)) NativeSyncStorage.RetryLock(() => File.Delete(item.Target));
             Directory.CreateDirectory(item.Target);
         }
         foreach (var item in items.Where(item => !done.Contains(item.Path) && NativeSyncIdentity.IsBlob(item.Wanted)))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
-            if (item.Actual == NativeSyncIdentity.Directory) Directory.Delete(item.Target, recursive: false);
+            var parentDir = Path.GetDirectoryName(item.Target)!;
+            Directory.CreateDirectory(parentDir);
+            if (item.Actual == null && File.Exists(item.Target))
+                throw new IOException($"大小写冲突阻止覆盖本地文件：{item.Path}");
+            if (item.Actual == NativeSyncIdentity.Directory) NativeSyncStorage.RetryLock(() => Directory.Delete(item.Target, recursive: false));
             if (item.Replacement == null) continue;
-            if (item.Stamp != null) File.Replace(item.Replacement, item.Target, null);
-            else File.Move(item.Replacement, item.Target);
+            if (item.Stamp != null) NativeSyncStorage.RetryLock(() => File.Replace(item.Replacement, item.Target, null));
+            else NativeSyncStorage.RetryLock(() => File.Move(item.Replacement, item.Target));
             _cache.TryRemove(item.Path, out _);
         }
         foreach (var item in items.Where(item => !done.Contains(item.Path) && item.Wanted == null && NativeSyncIdentity.IsBlob(item.Actual)))
-        { File.Delete(item.Target); _cache.TryRemove(item.Path, out _); }
+        { NativeSyncStorage.RetryLock(() => File.Delete(item.Target)); _cache.TryRemove(item.Path, out _); }
         foreach (var item in items.Where(item => !done.Contains(item.Path) && item.Wanted == null && item.Actual == NativeSyncIdentity.Directory)
             .OrderByDescending(item => Depth(item.Path)))
         {
             if (Directory.Exists(item.Target) && !Directory.EnumerateFileSystemEntries(item.Target).Any(entry => !NativeSyncStorage.IsExcluded(
                     Path.GetRelativePath(_root, entry).Replace('\\', '/'))))
-                Directory.Delete(item.Target, recursive: true);
+                NativeSyncStorage.RetryLock(() => Directory.Delete(item.Target, recursive: true));
         }
     }
     private static (long Length, long Modified, long Created)? IncomingStamp(string path)
@@ -1119,6 +1161,7 @@ public sealed class NativeSyncClient : IDisposable
         _state.ConflictDirectory = folder;
         PersistState();
         SetStatus(NativeSyncPhase.Conflict, $"同步冲突 {paths.Count} 项，双方副本及删除记录已保留", paths.Count);
+        ConflictsChanged?.Invoke();
     }
     public void Dispose() { _watcher.Dispose(); _http.Dispose(); _writerLock.Dispose(); }
 }

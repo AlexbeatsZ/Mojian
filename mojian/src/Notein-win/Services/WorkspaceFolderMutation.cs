@@ -260,22 +260,29 @@ internal sealed class WorkspaceFolderMutation(string root)
 
     private static void WritePrepared(string path, ReadOnlySpan<byte> bytes)
     {
-        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-        stream.Write(bytes);
-        stream.Flush(flushToDisk: true);
+        var copy = bytes.ToArray();
+        NativeSyncStorage.RetryLock(() =>
+        {
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            stream.Write(copy);
+            stream.Flush(flushToDisk: true);
+        });
     }
 
     internal static void DurableMove(string from, string to, bool replaceExisting = false)
     {
-        if (OperatingSystem.IsWindows())
+        NativeSyncStorage.RetryLock(() =>
         {
-            // Keep the operation on the same volume and request write-through from the filesystem.
-            const uint replace = 1, writeThrough = 8;
-            if (!MoveFileEx(ExtendedPath(from), ExtendedPath(to), writeThrough | (replaceExisting ? replace : 0)))
-                throw new IOException($"无法移动 {from} → {to}", new Win32Exception(Marshal.GetLastWin32Error()));
-        }
-        else if (Directory.Exists(from)) Directory.Move(from, to);
-        else File.Move(from, to, replaceExisting);
+            if (OperatingSystem.IsWindows())
+            {
+                // Keep the operation on the same volume and request write-through from the filesystem.
+                const uint replace = 1, writeThrough = 8;
+                if (!MoveFileEx(ExtendedPath(from), ExtendedPath(to), writeThrough | (replaceExisting ? replace : 0)))
+                    throw new IOException($"无法移动 {from} → {to}", new Win32Exception(Marshal.GetLastWin32Error()));
+            }
+            else if (Directory.Exists(from)) Directory.Move(from, to);
+            else File.Move(from, to, replaceExisting);
+        });
     }
 
     private static string ExtendedPath(string path)

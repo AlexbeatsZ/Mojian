@@ -33,6 +33,7 @@ interface NativeSyncTransport {
 
 class NativeSyncVersionConflict(val code: String = "version_conflict") : IOException("远端版本已改变，双方修改已保留")
 class NativeSyncNetworkFailure(message: String, cause: Throwable? = null) : IOException(message, cause)
+class NativeSyncServerBusy(val code: String) : IOException("同步服务繁忙（$code），正在重试")
 class NativeSyncBlobMissing : IOException("同步历史内容已过期")
 
 class NativeSyncHttpTransport @JvmOverloads constructor(endpoint: String, private val token: String, certificatePin: String? = null) : NativeSyncTransport {
@@ -55,6 +56,27 @@ class NativeSyncHttpTransport @JvmOverloads constructor(endpoint: String, privat
     init { require(token.isNotBlank() && !token.contains('\r') && !token.contains('\n')) { "无效同步凭据" } }
 
     private fun <T> request(path: String, method: String, cancelled: () -> Boolean, body: File? = null,
+        json: JSONObject? = null, allowedStatuses: Set<Int> = emptySet(),
+        range: String? = null, segment: ByteArray? = null, read: (HttpURLConnection) -> T): T {
+        val backoffMillis = longArrayOf(1000L, 2000L, 4000L, 8000L)
+        for (attempt in 0..backoffMillis.size) {
+            try {
+                return requestOnce(path, method, cancelled, body, json, allowedStatuses, range, segment, read)
+            } catch (busy: NativeSyncServerBusy) {
+                if (attempt >= backoffMillis.size) throw NativeSyncNetworkFailure("同步服务暂时繁忙（${busy.code}），稍后自动重试", busy)
+                var remaining = backoffMillis[attempt]
+                while (remaining > 0L) {
+                    checkCancelled(cancelled)
+                    val step = minOf(remaining, 200L)
+                    try { Thread.sleep(step) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); checkCancelled(cancelled) }
+                    remaining -= step
+                }
+            }
+        }
+        error("unreachable")
+    }
+
+    private fun <T> requestOnce(path: String, method: String, cancelled: () -> Boolean, body: File? = null,
         json: JSONObject? = null, allowedStatuses: Set<Int> = emptySet(),
         range: String? = null, segment: ByteArray? = null, read: (HttpURLConnection) -> T): T {
         checkCancelled(cancelled)
@@ -91,6 +113,10 @@ class NativeSyncHttpTransport @JvmOverloads constructor(endpoint: String, privat
             checkCancelled(cancelled)
             val status = connection.responseCode
             if (status in allowedStatuses) return read(connection)
+            if (status == 503) {
+                val code = runCatching { connection.errorStream?.use { stream -> readJson(stream, 65536).optString("error") } }.getOrNull()
+                if (code == "maintenance_busy" || code == "upload_busy") throw NativeSyncServerBusy(code)
+            }
             if (status == 409) {
                 val code = runCatching { connection.errorStream?.use { stream ->
                     readJson(stream, 65536).optString("error")
@@ -170,7 +196,8 @@ class NativeSyncHttpTransport @JvmOverloads constructor(endpoint: String, privat
                     when (connection.responseCode) {
                         404 -> null
                         409 -> {
-                            val error = connection.errorStream.use { readJson(it, 65536) }
+                            val error = connection.errorStream?.use { readJson(it, 65536) }
+                                ?: throw NativeSyncNetworkFailure("同步分段上传冲突响应为空")
                             check(error.optString("error") == "upload_offset_mismatch"
                                 && NativeSyncFiles.safeInteger(error, "total") == total && ++corrections <= 3) { "同步分段上传进度不一致" }
                             NativeSyncFiles.safeInteger(error, "offset").also { check(it <= total) { "同步分段上传进度无效" } }

@@ -221,7 +221,7 @@ internal class WorkspaceExportController(
         worker.execute {
             try {
                 val plan = session?.plan(options)
-                activity.contentResolver.openOutputStream(uri, "w").use { stream ->
+                activity.contentResolver.openOutputStream(uri, "wt").use { stream ->
                     val output = requireNotNull(stream) { "无法写入目标文件" }
                     when (options.format) {
                         ExportFormat.PDF -> {
@@ -258,7 +258,7 @@ internal class WorkspaceExportController(
         try {
             worker.execute {
                 try {
-                    activity.contentResolver.openOutputStream(uri, "w").use { stream ->
+                    activity.contentResolver.openOutputStream(uri, "wt").use { stream ->
                         val output = requireNotNull(stream) { "无法写入目标文件" }
                         val png = source.layers.mapValues { (_, bitmap) ->
                             ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()

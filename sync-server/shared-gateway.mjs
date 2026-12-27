@@ -13,7 +13,9 @@ gateway.server.on('request', (request, response) => {
 gateway.server.requestTimeout = 10 * 60 * 1000;
 await gateway.listen();
 console.log('Shared Sakura HTTPS gateway ready on loopback:18781');
-for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   gateway.server.close(() => process.exit(0));
-  gateway.server.closeAllConnections();
+  gateway.server.closeIdleConnections?.();
+  const force = setTimeout(() => { gateway.server.closeAllConnections?.(); process.exit(0); }, 15000);
+  force.unref?.();
 });

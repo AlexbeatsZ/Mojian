@@ -3009,31 +3009,62 @@ public partial class NoteCanvas : UserControl
     private PageDocument? _titleEditingDocument;
     private const double DocumentTitleFontSize = 22;
 
+    private Rect MeasureTitleDocumentRect()
+    {
+        var text = string.IsNullOrWhiteSpace(PageTitle) ? "无标题页" : PageTitle;
+        var typeface = new Typeface(new FontFamily("Segoe UI Variable, Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        var formatted = new FormattedText(text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            typeface, DocumentTitleFontSize, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        return new Rect(54, 42, Math.Max(48, Math.Ceiling(formatted.Width) + 8), Math.Max(26, Math.Ceiling(formatted.Height) + 4));
+    }
+
     private bool TryEditTitleAt(Point viewPoint)
     {
         if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return false;
         var point = _viewport.ViewToDocument(viewPoint.X, viewPoint.Y);
-        if (!new Rect(54, 40, 340, 36).Contains(point)) return false;
+        if (!MeasureTitleDocumentRect().Contains(point)) return false;
         BeginTitleEditing();
         return true;
     }
     private void OnTitleHit(object sender, MouseButtonEventArgs e)
     {
+        // Never trigger inline title editing from stylus pen contact.
+        if (e.StylusDevice != null) return;
         BeginTitleEditing();
         e.Handled = true;
     }
+    public void CommitPendingTitle() => CommitTitle();
     private void BeginTitleEditing()
     {
         if (Document == null || !Appearance.ShowTitle || IsReviewLocked) return;
         _titleEditingDocument = Document;
+        var measured = MeasureTitleDocumentRect();
+        var darkPaper = Appearance.Theme == PageTheme.Dark;
+        TitleHit.Width = Math.Max(measured.Width + 48, 220);
+        TitleHit.Height = Math.Max(measured.Height, 32);
         TitleEditor.Text = PageTitle;
+        TitleEditor.FontFamily = new FontFamily("Segoe UI Variable, Microsoft YaHei UI");
         TitleEditor.FontSize = DocumentTitleFontSize;
+        TitleEditor.FontWeight = FontWeights.SemiBold;
+        TitleEditor.Foreground = TextBrush(InkPalette.Black, darkPaper, false);
+        TitleEditor.CaretBrush = darkPaper ? Brushes.White : Brushes.Black;
+        TitleEditor.Background = Brushes.Transparent;
         TitleEditor.Visibility = Visibility.Visible;
-        TitleEditor.Focus(); TitleEditor.SelectAll();
+        InvalidateVisual();
+        TitleEditor.Focus();
+        TitleEditor.CaretIndex = TitleEditor.Text.Length;
     }
     private void OnTitleKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { _titleEditingDocument = null; TitleEditor.Visibility = Visibility.Collapsed; Focus(); e.Handled = true; }
+        if (e.Key == Key.Escape)
+        {
+            _titleEditingDocument = null;
+            TitleEditor.Visibility = Visibility.Collapsed;
+            UpdateTitlePosition();
+            InvalidateVisual();
+            Focus();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter) { CommitTitle(); Focus(); e.Handled = true; }
     }
     private void OnTitleLostFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitTitle();
@@ -3042,14 +3073,22 @@ public partial class NoteCanvas : UserControl
         var document = _titleEditingDocument;
         _titleEditingDocument = null;
         TitleEditor.Visibility = Visibility.Collapsed;
+        UpdateTitlePosition();
+        InvalidateVisual();
         var title = TitleEditor.Text.Trim();
         if (document != null && title.Length > 0 && title != PageTitle) TitleEdited?.Invoke(document, title);
     }
     private void UpdateTitlePosition()
     {
         if (TitleHit == null) return;
-        var point = _viewport.DocumentToView(54, 40);
+        var rect = MeasureTitleDocumentRect();
+        var point = _viewport.DocumentToView(rect.X, rect.Y);
         Canvas.SetLeft(TitleHit, point.X); Canvas.SetTop(TitleHit, point.Y);
+        if (_titleEditingDocument == null)
+        {
+            TitleHit.Width = rect.Width;
+            TitleHit.Height = rect.Height;
+        }
         if (TitleHit.RenderTransform is not ScaleTransform transform || transform.ScaleX != _viewport.Scale || transform.ScaleY != _viewport.Scale)
             TitleHit.RenderTransform = new ScaleTransform(_viewport.Scale, _viewport.Scale);
         TitleHit.Visibility = Document != null && Appearance.ShowTitle ? Visibility.Visible : Visibility.Collapsed;
@@ -3272,7 +3311,9 @@ public partial class NoteCanvas : UserControl
                 DrawPattern(dc, rect, lightExport);
             }
         }
-        if (Appearance.ShowTitle && !string.IsNullOrWhiteSpace(PageTitle) && !(lightExport && Appearance.PaperKind == PaperKind.Infinite))
+        if (Appearance.ShowTitle && !string.IsNullOrWhiteSpace(PageTitle) &&
+            !(lightExport && Appearance.PaperKind == PaperKind.Infinite) &&
+            !(_drawingScreen && ReferenceEquals(_titleEditingDocument, Document)))
         {
             DrawText(dc, PageTitle, new Point(54, 42), DocumentTitleFontSize, lightExport ? Brushes.Black : TextBrush(InkPalette.Black, Appearance.Theme == PageTheme.Dark, false), true);
         }

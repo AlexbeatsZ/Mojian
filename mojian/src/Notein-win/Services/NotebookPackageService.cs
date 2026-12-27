@@ -21,32 +21,45 @@ public static class NotebookPackageService
 
     private static void ExportRoots(string path, NotebookWorkspace notebook, IReadOnlyCollection<SectionNode> roots, string format, WorkspaceStore store, string? currentPageId, IReadOnlyDictionary<string, byte[]>? layers)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
-        WriteText(archive, "manifest.json", BuildManifest(notebook, roots, format, currentPageId).ToJsonString(JsonOptions));
-        foreach (var section in FlattenSections(roots))
+        var full = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(directory);
+        var temporary = Path.Combine(directory, $".mojian-export-{Guid.NewGuid():N}.tmp");
+        try
         {
-            foreach (var page in section.Pages)
+            using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
             {
-                var document = store.LoadPage(notebook.Id, page.Id);
-                WriteText(archive, $"pages/{WorkspaceStore.SafeId(page.Id)}.json", AndroidPageJson(document).ToJsonString(JsonOptions));
-                WriteText(archive, $"windows/pages/{WorkspaceStore.SafeId(page.Id)}.json", JsonSerializer.Serialize(document, JsonOptions));
-                var assetDirectory = store.GetAssetDirectory(notebook.Id, page.Id);
-                foreach (var asset in Directory.EnumerateFiles(assetDirectory).OrderBy(Path.GetFileName))
+                WriteText(archive, "manifest.json", BuildManifest(notebook, roots, format, currentPageId).ToJsonString(JsonOptions));
+                foreach (var section in FlattenSections(roots))
                 {
-                    archive.CreateEntryFromFile(asset, $"assets/{WorkspaceStore.SafeId(page.Id)}/{WorkspaceStore.SafeAssetName(Path.GetFileName(asset))}", CompressionLevel.Optimal);
+                    foreach (var page in section.Pages)
+                    {
+                        var document = store.ReadPageReadOnly(notebook.Id, page.Id);
+                        WriteText(archive, $"pages/{WorkspaceStore.SafeId(page.Id)}.json", AndroidPageJson(document).ToJsonString(JsonOptions));
+                        WriteText(archive, $"windows/pages/{WorkspaceStore.SafeId(page.Id)}.json", JsonSerializer.Serialize(document, JsonOptions));
+                        var assetDirectory = store.GetAssetDirectory(notebook.Id, page.Id);
+                        if (Directory.Exists(assetDirectory))
+                        {
+                            foreach (var asset in Directory.EnumerateFiles(assetDirectory).OrderBy(Path.GetFileName))
+                            {
+                                archive.CreateEntryFromFile(asset, $"assets/{WorkspaceStore.SafeId(page.Id)}/{WorkspaceStore.SafeAssetName(Path.GetFileName(asset))}", CompressionLevel.Optimal);
+                            }
+                        }
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(currentPageId) && layers != null)
+                {
+                    foreach (var (name, bytes) in layers)
+                    {
+                        var entry = archive.CreateEntry($"layers/{WorkspaceStore.SafeId(currentPageId)}/{SafeLabel(name)}.png", CompressionLevel.Optimal);
+                        using var stream = entry.Open();
+                        stream.Write(bytes);
+                    }
                 }
             }
+            NativeSyncStorage.RetryLock(() => File.Move(temporary, full, overwrite: true));
         }
-        if (!string.IsNullOrWhiteSpace(currentPageId) && layers != null)
-        {
-            foreach (var (name, bytes) in layers)
-            {
-                var entry = archive.CreateEntry($"layers/{WorkspaceStore.SafeId(currentPageId)}/{SafeLabel(name)}.png", CompressionLevel.Optimal);
-                using var stream = entry.Open();
-                stream.Write(bytes);
-            }
-        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     private static JsonObject BuildManifest(NotebookWorkspace notebook, IEnumerable<SectionNode> roots, string format, string? currentPageId) => new()

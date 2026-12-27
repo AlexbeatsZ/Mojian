@@ -5,7 +5,9 @@ const script = await build({ entryPoints: [new URL('renderer.js', base).pathname
   minify: true, format: 'iife', target: 'chrome110', legalComments: 'inline' });
 const css = await build({ entryPoints: [new URL('renderer.css', base).pathname], bundle: true, write: false,
   minify: true, loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
-const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'"><style>${css.outputFiles[0].text}</style></head><body><main id="content"></main><script>${script.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`;
+const safeCss = css.outputFiles[0].text.replace(/<\/style/gi, '<\\/style');
+const safeScript = script.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'"><style>${safeCss}</style></head><body><main id="content"></main><script>${safeScript}</script></body></html>`;
 const output = new URL('../../shared/text-renderer/', base);
 await mkdir(output, { recursive: true });
 await writeFile(new URL('renderer.html', output), html);

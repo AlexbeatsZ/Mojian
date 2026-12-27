@@ -377,9 +377,22 @@ public final class CanonicalStore: @unchecked Sendable {
         }
     }
 
-    private func preparedPage(_ document: PageDocument, current: Stamp?, incrementRevision: Bool) throws -> (JSON, needsWrite: Bool) {
+    private func preparedPage(_ document: PageDocument, current: Stamp?, url: URL, incrementRevision: Bool) throws -> (JSON, needsWrite: Bool) {
         let page = document.pageID
-        guard (observed[page] ?? nil) == current else { throw MojianError.invalid("文件已被外部修改，已阻止覆盖。请重新打开笔记库。") }
+        if (observed[page] ?? nil) != current {
+            // If file metadata (mtime/inode) drifted without content changes (e.g., APFS clone or sync touch),
+            // verify decoded content against our last known snapshot before blocking the user's save.
+            var sameContent = false
+            if let current, let cached = cachedContent[page],
+               let raw = try? Data(contentsOf: url),
+               let decoded = try? content(of: JSON.read(raw), notebook: document.notebookID, page: page),
+               InkPoints.pack(decoded) == InkPoints.pack(cached) {
+                observed[page] = current
+                validated[page] = current
+                sameContent = true
+            }
+            guard sameContent else { throw MojianError.invalid("文件已被外部修改，已阻止覆盖。请重新打开笔记库。") }
+        }
         var packed = InkPoints.pack(document.json)
         if incrementRevision {
             let previous = cachedContent[page]
@@ -404,7 +417,7 @@ public final class CanonicalStore: @unchecked Sendable {
             if librarySignature == nil { try readLibrary() }
             guard let relative = folder.index.pages[page] else { throw MojianError.invalid("编辑的页面没有目录位置") }
             let url = try checked(relative)
-            let (json, needsWrite) = try preparedPage(document, current: stamp(url), incrementRevision: true)
+            let (json, needsWrite) = try preparedPage(document, current: stamp(url), url: url, incrementRevision: true)
             try applySnapshot(library ?? librarySource["notebooks"], content: needsWrite ? [page: try json.data()] : [:],
                               newAssets: newAssets.isEmpty ? [:] : [page: newAssets])
             cachedContent[page] = json
@@ -419,7 +432,7 @@ public final class CanonicalStore: @unchecked Sendable {
             _ = try WorkspaceStore.safe(document.notebookID); let page = try WorkspaceStore.safe(document.pageID)
             let url = try pageURL(notebook: document.notebookID, page: page)
             let current = try stamp(url)
-            let (json, needsWrite) = try preparedPage(document, current: current, incrementRevision: incrementRevision)
+            let (json, needsWrite) = try preparedPage(document, current: current, url: url, incrementRevision: incrementRevision)
             guard needsWrite else { return try PageDocument(json) }
             let contentData = try json.data()
             let data: Data

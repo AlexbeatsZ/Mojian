@@ -667,10 +667,11 @@ class InsertContentLayer(
         RectF(item.documentX, item.documentY, item.documentX + item.width, item.documentY + item.height)
 
     private fun FileFor(document: PageInsertDocument, assetName: String) =
-        File(repository.assetDirectory(document.notebookId, document.pageId), PageContentRepository.safeId(assetName))
+        File(repository.readOnlyAssetDirectory(document.pageId), PageContentRepository.safeId(assetName))
 
     private fun bitmap(file: java.io.File, adapt: Boolean = false): Bitmap? {
-        val key = "${file.absolutePath}|$adapt|$darkBackground"
+        if (!file.isFile) return null
+        val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}|$adapt|$darkBackground"
         bitmapCache.get(key)?.let { return it }
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, options)

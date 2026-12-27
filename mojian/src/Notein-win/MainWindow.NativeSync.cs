@@ -17,8 +17,22 @@ public partial class MainWindow
     private (WorkspaceStore Store, string Endpoint, string Token, string Addresses)? _nativeSyncClientKey;
     private CancellationTokenSource? _nativeSyncForeground;
 
+    private WorkspaceStore? _editorConflictStore;
+
+    private void WireEditorConflicts(WorkspaceStore store)
+    {
+        if (ReferenceEquals(_editorConflictStore, store)) return;
+        if (_editorConflictStore != null) _editorConflictStore.EditorConflictRecorded -= OnEditorConflictRecorded;
+        _editorConflictStore = store;
+        _editorConflictStore.EditorConflictRecorded += OnEditorConflictRecorded;
+    }
+
+    private void OnEditorConflictRecorded() =>
+        _ = Dispatcher.BeginInvoke(() => _ = RefreshSyncConflictsAsync(_nativeSyncClient, ViewModel.Store));
+
     private void InitializeNativeSync()
     {
+        WireEditorConflicts(ViewModel.Store);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         timer.Tick += async (_, _) => { timer.Interval = TimeSpan.FromSeconds(15); await RunNativeSync(); };
         ViewModel.LocalSaveCompleted += () =>
@@ -33,7 +47,11 @@ public partial class MainWindow
         };
         Backstage.NativeSyncRequested += (_, _) => ShowNativeSyncSettings();
         Activated += async (_, _) => await RunNativeSync();
-        Deactivated += (_, _) => _nativeSyncForeground?.Cancel();
+        Deactivated += (_, _) =>
+        {
+            // Do not cancel an active sync pass merely because an owned modal dialog opened.
+            if (OwnedWindows.Count == 0) _nativeSyncForeground?.Cancel();
+        };
         ViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ViewModel.NativeSyncRecoveryRequired) && Content is UIElement content)
@@ -59,6 +77,7 @@ public partial class MainWindow
         // publication uses NativeSyncIdle; typing must not starve new-page uploads.
         if (_nativeSyncRunning || !IsActive) return;
         var store = ViewModel.Store;
+        WireEditorConflicts(store);
         _nativeSyncRunning = true;
         using var foreground = CancellationTokenSource.CreateLinkedTokenSource(_nativeSyncLifetime.Token);
         _nativeSyncForeground = foreground;
@@ -72,19 +91,33 @@ public partial class MainWindow
                 return;
             }
             var configuration = NativeSyncConfiguration.Load(store.RootDirectory);
-            if (!configuration.Enabled && !ViewModel.NativeSyncRecoveryRequired) { ResetNativeSyncClient(); ViewModel.NativeSyncStatus = "原生同步未启用"; return; }
-            var key = (store, configuration.Endpoint, configuration.Token,
+            if (!configuration.Enabled && !ViewModel.NativeSyncRecoveryRequired)
+            {
+                ResetNativeSyncClient();
+                ViewModel.NativeSyncStatus = "原生同步未启用";
+                await RefreshSyncConflictsAsync(null, store);
+                return;
+            }
+            var recoveryOnly = !configuration.Enabled && ViewModel.NativeSyncRecoveryRequired;
+            var key = (store, configuration.Endpoint, recoveryOnly ? "__recovery__" : configuration.Token,
                 System.Text.Json.JsonSerializer.Serialize(new { configuration.Addresses, configuration.CertificatePins }));
             if (_nativeSyncClient == null || _nativeSyncClientKey != key)
             {
                 ResetNativeSyncClient();
-                _nativeSyncClient = await Task.Run(() => new NativeSyncClient(store.RootDirectory, configuration), foreground.Token);
+                _nativeSyncClient = await Task.Run(() => recoveryOnly
+                    ? NativeSyncClient.ForLocalRecovery(store.RootDirectory)
+                    : new NativeSyncClient(store.RootDirectory, configuration), foreground.Token);
                 _nativeSyncClientKey = key;
                 var observedClient = _nativeSyncClient;
                 observedClient.SnapshotChanged += snapshot => Dispatcher.BeginInvoke(() =>
                 {
                     if (ReferenceEquals(store, ViewModel.Store) && ReferenceEquals(observedClient, _nativeSyncClient))
                         ViewModel.NativeSyncStatus = NativeSyncDisplayStatus(snapshot);
+                });
+                observedClient.ConflictsChanged += () => Dispatcher.BeginInvoke(() =>
+                {
+                    if (ReferenceEquals(store, ViewModel.Store) && ReferenceEquals(observedClient, _nativeSyncClient))
+                        _ = RefreshSyncConflictsAsync(observedClient, store);
                 });
             }
             var client = _nativeSyncClient;
@@ -120,7 +153,7 @@ public partial class MainWindow
             _nativeSyncForeground = null;
             _nativeSyncRunning = false;
             if (_nativeSyncLifetime.IsCancellationRequested) ResetNativeSyncClient();
-            else if (foreground.IsCancellationRequested && IsActive) _ = Dispatcher.BeginInvoke(() => _ = RunNativeSync());
+            else if ((foreground.IsCancellationRequested || _nativeSyncPending) && IsActive) _ = Dispatcher.BeginInvoke(() => _ = RunNativeSync());
         }
     }
 

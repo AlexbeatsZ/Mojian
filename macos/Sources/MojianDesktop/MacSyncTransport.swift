@@ -261,51 +261,127 @@ final class MacSyncHTTP: NSObject, MacSyncTransport, URLSessionDelegate, URLSess
         decoder.userInfo[.requireWireHash] = true
         return try decoder.decode(type, from: Data(contentsOf: url))
     }
+    private static let retryDelaysNs: [UInt64] = [1_000_000_000, 2_000_000_000, 4_000_000_000, 8_000_000_000]
+    private static let chunkThresholdBytes: UInt64 = 8 * 1024 * 1024
+    private static let chunkSizeBytes = 8 * 1024 * 1024
+
+    private func withBusyRetry<T>(_ operation: () async throws -> T) async throws -> T {
+        var attempt = 0
+        while true {
+            do {
+                return try await operation()
+            } catch MacSyncTransportError.service(503) where attempt < Self.retryDelaysNs.count {
+                let delay = Self.retryDelaysNs[attempt]
+                attempt += 1
+                try await Task.sleep(nanoseconds: delay)
+            }
+        }
+    }
+
     func manifest() async throws -> MacSyncManifest {
-        // Download even the manifest to disk, enforcing the size limit before JSON allocation.
-        let (url, response) = try await session.download(for: request("manifest", probe: true))
-        defer { try? FileManager.default.removeItem(at: url) }
-        try validate(response)
-        guard try MacSyncStamp(url).size <= 16 * 1024 * 1024 else { throw MojianError.invalid("同步清单过大") }
-        return try decodeWire(MacSyncManifest.self, from: url)
+        try await withBusyRetry {
+            // Download even the manifest to disk, enforcing the size limit before JSON allocation.
+            let (url, response) = try await session.download(for: request("manifest", probe: true))
+            defer { try? FileManager.default.removeItem(at: url) }
+            try validate(response)
+            guard try MacSyncStamp(url).size <= 16 * 1024 * 1024 else { throw MojianError.invalid("同步清单过大") }
+            return try decodeWire(MacSyncManifest.self, from: url)
+        }
     }
     func download(_ hash: String) async throws -> URL {
-        let (url, response) = try await session.download(for: request("blobs/" + hash))
-        do {
-            try validate(response)
-            guard try MacSyncStamp(url).size <= 1_073_741_824 else { throw MojianError.invalid("同步文件过大") }
-            return url
-        } catch { try? FileManager.default.removeItem(at: url); throw error }
+        try await withBusyRetry {
+            let (url, response) = try await session.download(for: request("blobs/" + hash))
+            do {
+                try validate(response)
+                guard try MacSyncStamp(url).size <= 1_073_741_824 else { throw MojianError.invalid("同步文件过大") }
+                return url
+            } catch { try? FileManager.default.removeItem(at: url); throw error }
+        }
     }
     func upload(_ hash: String, file: URL) async throws {
-        var request = request("blobs/" + hash)
-        request.httpMethod = "PUT"
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await session.upload(for: request, fromFile: file)
-        try validate(response)
-        struct UploadReceipt: Decodable { var hash: String }
-        guard try JSONDecoder().decode(UploadReceipt.self, from: data).hash == hash else {
-            throw MojianError.invalid("同步服务返回了不同的文件校验值")
+        let size = try MacSyncStamp(file).size
+        if size > Self.chunkThresholdBytes {
+            do {
+                try await uploadChunked(hash, file: file, size: size)
+                return
+            } catch MacSyncTransportError.service(404) {
+                // Fall back to single-shot blob upload on older servers without /uploads.
+            }
+        }
+        try await withBusyRetry {
+            var req = request("blobs/" + hash)
+            req.httpMethod = "PUT"
+            req.timeoutInterval = 120
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            let (data, response) = try await session.upload(for: req, fromFile: file)
+            try validate(response)
+            struct UploadReceipt: Decodable { var hash: String }
+            guard try JSONDecoder().decode(UploadReceipt.self, from: data).hash == hash else {
+                throw MojianError.invalid("同步服务返回了不同的文件校验值")
+            }
+        }
+    }
+    private func uploadChunked(_ hash: String, file: URL, size: UInt64) async throws {
+        struct UploadStatus: Decodable { var complete: Bool?; var offset: UInt64?; var hash: String? }
+        var offset: UInt64 = 0
+        let statusResult: UploadStatus = try await withBusyRetry {
+            var req = request("uploads/" + hash)
+            req.httpMethod = "GET"
+            let (data, response) = try await session.data(for: req)
+            let code = try status(response)
+            guard code == 200 else { throw MacSyncTransportError.service(code) }
+            return try JSONDecoder().decode(UploadStatus.self, from: data)
+        }
+        if statusResult.complete == true { return }
+        offset = min(size, statusResult.offset ?? 0)
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        while offset < size {
+            try Task.checkCancellation()
+            try handle.seek(toOffset: offset)
+            let chunkLen = Int(min(UInt64(Self.chunkSizeBytes), size - offset))
+            guard let chunk = try handle.read(upToCount: chunkLen), !chunk.isEmpty else {
+                throw MojianError.invalid("分片读取失败")
+            }
+            let currentOffset = offset
+            let receipt: UploadStatus = try await withBusyRetry {
+                var req = request("uploads/" + hash)
+                req.httpMethod = "PATCH"
+                req.timeoutInterval = 120
+                req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                req.setValue("\(currentOffset)", forHTTPHeaderField: "Upload-Offset")
+                req.setValue("\(size)", forHTTPHeaderField: "Upload-Length")
+                let (data, response) = try await session.upload(for: req, from: chunk)
+                let code = try status(response)
+                guard code == 200 || code == 201 else { throw MacSyncTransportError.service(code) }
+                return try JSONDecoder().decode(UploadStatus.self, from: data)
+            }
+            if receipt.complete == true { return }
+            offset = receipt.offset ?? (currentOffset + UInt64(chunk.count))
         }
     }
     func commit(_ operation: MacSyncOperation) async throws -> MacSyncReceipt {
-        var request = request("commit")
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(operation)
-        let (url, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let code = try status(response)
-        guard try MacSyncStamp(url).size <= 16 * 1024 * 1024 else { throw MojianError.invalid("同步收据过大") }
-        if code == 409 {
-            struct Rejection: Decodable { var error: String; var conflicts: [String]? }
-            let rejection = try JSONDecoder().decode(Rejection.self, from: Data(contentsOf: url))
-            if rejection.error == "version_conflict", let conflicts = rejection.conflicts, !conflicts.isEmpty {
-                throw MacSyncTransportError.versionConflict(conflicts)
+        let body = try JSONEncoder().encode(operation)
+        return try await withBusyRetry {
+            var req = request("commit")
+            req.httpMethod = "POST"
+            req.timeoutInterval = 120
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+            let (url, response) = try await session.download(for: req)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let code = try status(response)
+            guard try MacSyncStamp(url).size <= 16 * 1024 * 1024 else { throw MojianError.invalid("同步收据过大") }
+            if code == 409 {
+                struct Rejection: Decodable { var error: String; var conflicts: [String]? }
+                let rejection = try JSONDecoder().decode(Rejection.self, from: Data(contentsOf: url))
+                if rejection.error == "version_conflict", let conflicts = rejection.conflicts, !conflicts.isEmpty {
+                    throw MacSyncTransportError.versionConflict(conflicts)
+                }
             }
+            try validate(response)
+            return try decodeWire(MacSyncReceipt.self, from: url)
         }
-        try validate(response)
-        return try decodeWire(MacSyncReceipt.self, from: url)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -320,6 +396,15 @@ final class MacSyncHTTP: NSObject, MacSyncTransport, URLSessionDelegate, URLSess
               let trust = challenge.protectionSpace.serverTrust,
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
               MacSyncFiles.digest(SecCertificateCopyData(leaf) as Data) == pin else {
+            completionHandler(.cancelAuthenticationChallenge, nil); return
+        }
+        // Validate certificate validity period and hostname/IP SAN against the pinned leaf certificate.
+        let policy = SecPolicyCreateSSL(true, base.host as CFString?)
+        SecTrustSetPolicies(trust, policy)
+        SecTrustSetAnchorCertificates(trust, [leaf] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        var trustError: CFError?
+        guard SecTrustEvaluateWithError(trust, &trustError) else {
             completionHandler(.cancelAuthenticationChallenge, nil); return
         }
         completionHandler(.useCredential, URLCredential(trust: trust))

@@ -11,15 +11,15 @@ struct WorkspaceFolder {
     var children: [Section] { folder?.children ?? owner.sections.filter { $0.id != owner.id } }
     var directPages: Section? { folder ?? owner.sections.first { $0.id == owner.id } }
     var descendants: [Section] { children.flatMap(\.all) }
+    var hasTreeChildren: Bool { !children.isEmpty || !(directPages?.pages.isEmpty ?? true) }
 }
 
-struct FolderRow {
-    let target: WorkspaceFolder
-    let depth: Int
-    let colorIndex: Int
+/// Unified single-tree row matching the Windows/Android Shale-style overlay file tree.
+enum TreeRow {
+    case folder(WorkspaceFolder, depth: Int, colorIndex: Int)
+    case page(Notebook, Section, Page, depth: Int)
 }
 
-enum PageRow { case header(Section, depth: Int), page(Notebook, Section, Page, depth: Int) }
 /// IDs keep actions associated with the same item if a native sheet spans a reload.
 enum NavNode { case folder(String), page(String) }
 
@@ -42,11 +42,19 @@ enum NavNode { case folder(String), page(String) }
     }
     var onClick: ((_ chevron: Bool, _ double: Bool) -> Void)?
     var onMenu: (() -> NSMenu?)?
+    private var hovering = false, tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area); tracking = area; super.updateTrackingAreas()
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
     private var chevron: CGRect {
         guard model.kind == .folder else { return .zero }
-        return CGRect(x: 14 + CGFloat(model.depth) * 15, y: 0, width: 24, height: bounds.height)
+        return CGRect(x: 6 + CGFloat(model.depth) * 14, y: 0, width: 22, height: bounds.height)
     }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -56,28 +64,57 @@ enum NavNode { case folder(String), page(String) }
     override func accessibilityPerformPress() -> Bool { onClick?(false, false); return true }
     override func draw(_ dirtyRect: NSRect) {
         let m = model
+        let box = CGRect(x: 5, y: 1, width: bounds.width - 10, height: bounds.height - 2)
         switch m.kind {
         case .folder:
-            if m.selected { Palette.selected.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 2), xRadius: 2, yRadius: 2).fill() }
+            if m.selected {
+                Palette.selected.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
+            } else if hovering {
+                Palette.hover.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
+            }
             if m.hasChildren { drawChevron(in: chevron, expanded: m.expanded, color: Palette.secondary) }
-            let x = chevron.maxX
-            m.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: x, y: (bounds.height - 22) / 2, width: 4, height: 22), xRadius: 2, yRadius: 2).fill()
-            line(m.title, in: CGRect(x: x + 12, y: 0, width: bounds.width - x - 22, height: bounds.height),
-                 font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, color: m.selected ? Palette.accent : Palette.text)
+            let iconX = chevron.maxX
+            let folderIcon = FluentIcon.symbol("folder", size: 15, tint: m.selected ? Palette.accent : Palette.secondary)
+            folderIcon.draw(in: CGRect(x: iconX, y: (bounds.height - 15) / 2, width: 15, height: 15),
+                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            let textX = iconX + 20
+            line(m.title, in: CGRect(x: textX, y: 0, width: box.maxX - textX - 6, height: bounds.height),
+                 font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label,
+                 color: m.selected ? Palette.accent : Palette.text)
         case .header:
-            let box = CGRect(x: 6, y: 5, width: bounds.width - 12, height: bounds.height - 5)
-            Palette.toolbar.setFill(); NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill()
+            Palette.surface.setFill(); NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
             let x = box.minX + 9 + CGFloat(m.depth) * 13
-            m.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: x, y: box.midY - 9, width: 3, height: 18), xRadius: 1, yRadius: 1).fill()
-            line(m.title, in: CGRect(x: x + 11, y: box.minY, width: box.maxX - x - 19, height: box.height), font: WorkspaceFont.emphasizedDetail, color: Palette.secondary)
+            line(m.title, in: CGRect(x: x, y: box.minY, width: box.maxX - x - 8, height: box.height), font: WorkspaceFont.emphasizedDetail, color: Palette.secondary)
         case .page:
-            let box = CGRect(x: 6, y: 1, width: bounds.width - 12, height: bounds.height - 2)
-            if m.selected { Palette.selected.setFill(); NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill() }
-            let x = box.minX + 13 + CGFloat(m.depth) * 13, right = box.maxX - (m.pdf ? 34 : 10)
-            let titleHeight: CGFloat = m.subtitle.isEmpty ? box.height : 22
-            line(m.title, in: CGRect(x: x, y: m.subtitle.isEmpty ? box.minY : box.minY + 8, width: right - x, height: titleHeight), font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, color: Palette.text)
-            if !m.subtitle.isEmpty { line(m.subtitle, in: CGRect(x: x, y: box.minY + 30, width: right - x, height: 16), font: WorkspaceFont.detail, color: Palette.secondary) }
-            if m.pdf { line("PDF", in: CGRect(x: box.maxX - 34, y: box.minY, width: 30, height: box.height), font: WorkspaceFont.emphasizedDetail, color: Palette.muted, center: true) }
+            if m.selected {
+                Palette.selected.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
+            } else if hovering {
+                Palette.hover.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
+            }
+            let x = 14 + CGFloat(m.depth) * 14
+            let pageIcon = FluentIcon.image("document_page", size: 15, tint: m.selected ? Palette.accent : Palette.secondary)
+            pageIcon.draw(in: CGRect(x: x, y: (bounds.height - 15) / 2, width: 15, height: 15),
+                          from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            let textX = x + 20, right = box.maxX - (m.pdf ? 32 : 8)
+            if m.subtitle.isEmpty {
+                line(m.title, in: CGRect(x: textX, y: box.minY, width: right - textX, height: box.height),
+                     font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label,
+                     color: m.selected ? Palette.accent : Palette.text)
+            } else {
+                line(m.title, in: CGRect(x: textX, y: box.minY + 4, width: right - textX, height: 18),
+                     font: m.selected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label,
+                     color: m.selected ? Palette.accent : Palette.text)
+                line(m.subtitle, in: CGRect(x: textX, y: box.minY + 24, width: right - textX, height: 15),
+                     font: WorkspaceFont.detail, color: Palette.secondary)
+            }
+            if m.pdf {
+                line("PDF", in: CGRect(x: box.maxX - 30, y: box.minY, width: 26, height: box.height),
+                     font: WorkspaceFont.emphasizedDetail, color: Palette.muted, center: true)
+            }
         }
     }
     private func line(_ text: String, in rect: CGRect, font: NSFont, color: NSColor, center: Bool = false) {
@@ -90,21 +127,21 @@ enum NavNode { case folder(String), page(String) }
     /// One Fluent chevron rotated for expansion; font glyphs would change baseline and center.
     private func drawChevron(in rect: CGRect, expanded: Bool, color: NSColor) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        let image = FluentIcon.image("chevron_right", size: 16, tint: color)
+        let image = FluentIcon.image("chevron_right", size: 15, tint: color)
         c.saveGState(); c.translateBy(x: rect.midX, y: rect.midY); if expanded { c.rotate(by: .pi / 2) }
-        image.draw(in: CGRect(x: -8, y: -8, width: 16, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        image.draw(in: CGRect(x: -7.5, y: -7.5, width: 15, height: 15), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         c.restoreGState()
     }
 }
 
-/// Virtualized row list used by both panes and page search.
+/// Virtualized row list used by the unified overlay tree and page search.
 @MainActor final class PaneList: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
     let scroll = NSScrollView()
     var count: () -> Int = { 0 }
-    var height: (Int) -> CGFloat = { _ in 42 }
+    var height: (Int) -> CGFloat = { _ in 36 }
     var configure: (PaneRowView, Int) -> Void = { _, _ in }
-    init(background: NSColor, label: String) {
+    init(background: NSColor, label: String, hideScroller: Bool = false) {
         super.init()
         let column = NSTableColumn(identifier: .init("row")); column.resizingMask = .autoresizingMask
         table.addTableColumn(column); table.headerView = nil; table.style = .plain
@@ -112,6 +149,7 @@ enum NavNode { case folder(String), page(String) }
         table.intercellSpacing = .zero; table.rowSizeStyle = .custom; table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = self; table.delegate = self; table.setAccessibilityLabel(label)
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
+        if hideScroller { scroll.verticalScroller?.alphaValue = 0 }
         scroll.drawsBackground = true; scroll.backgroundColor = background; scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -143,7 +181,7 @@ enum NavNode { case folder(String), page(String) }
         field.setAccessibilityLabel("搜索页面标题")
         list.scroll.drawsBackground = false; list.table.backgroundColor = .clear
         list.count = { [weak self] in self?.results.count ?? 0 }
-        list.height = { _ in 52 }
+        list.height = { _ in 48 }
         list.configure = { [weak self] view, row in
             guard let self else { return }
             let (n, s, p) = results[row]

@@ -239,6 +239,7 @@ data class PageInsertDocument(
     var sharedSource: JSONObject = JSONObject(),
     var diskStamp: String? = null,
     var diskFingerprint: String? = null,
+    var baseSharedSource: JSONObject? = null,
 ) {
     fun toJson(): JSONObject =
         JSONObject().apply {

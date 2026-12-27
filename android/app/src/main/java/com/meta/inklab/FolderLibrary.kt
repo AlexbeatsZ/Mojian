@@ -266,11 +266,17 @@ class FolderLibrary(val root: File) {
         root.listFiles()?.any { it.isDirectory && !it.name.startsWith('.') && File(it, FolderNames.DESCRIPTOR).isFile } == true
 
     /** The canonical library: `{"version":2,"notebooks":[…]}` with pages carrying their head metadata. */
-    fun read(): JSONObject = LocalMutationEpoch.forWorkspace(root).begin().use {
-        synchronized(FolderMutationJournal.gate(root)) {
-            FolderMutationJournal.recover(root)
-            FolderMutationJournal.cleanup(root)
-            recoverRecordedAdoptions()
+    fun read(): JSONObject = synchronized(FolderMutationJournal.gate(root)) {
+        val hadRecovery = FolderMutationJournal.recoveryRequired(root) ||
+            File(root, "${FolderNames.HIDDEN_ROOT}/structure-transaction").listFiles()?.any { it.name.startsWith("cleanup-") } == true
+        if (hadRecovery) {
+            LocalMutationEpoch.forWorkspace(root).begin().use {
+                FolderMutationJournal.recover(root)
+                FolderMutationJournal.cleanup(root)
+                recoverRecordedAdoptions()
+                readIndex()
+            }
+        } else {
             readIndex()
         }
     }
@@ -295,18 +301,20 @@ class FolderLibrary(val root: File) {
         val notebooks = readFolders("", next, null)
         if (notebooks.isNotEmpty()) EmptyFolderLibrary.clearAfterObservation(root)
         if (next.duplicates.isNotEmpty() || duplicateAdoptions.list()?.isNotEmpty() == true || deferredDuplicateFile(root).exists()) {
-            recoverDuplicateAdoptions(next)
-            FolderMutationJournal.requireReady(root)
-            resolveDuplicates(next, index)
-            val deferred = JSONObject(next.deferredDuplicates)
-            val file = deferredDuplicateFile(root)
-            if (deferred.length() == 0) {
-                if (file.exists()) check(file.delete()) { "无法清理复制页等待记录" }
-            } else if (readDeferredDuplicates(root) != next.deferredDuplicates) {
-                NativeSyncFiles.atomic(file) { temporary ->
-                    java.io.FileOutputStream(temporary).use { output ->
-                        output.write(deferred.toString().toByteArray(Charsets.UTF_8))
-                        output.fd.sync()
+            LocalMutationEpoch.forWorkspace(root).begin().use {
+                recoverDuplicateAdoptions(next)
+                FolderMutationJournal.requireReady(root)
+                resolveDuplicates(next, index)
+                val deferred = JSONObject(next.deferredDuplicates)
+                val file = deferredDuplicateFile(root)
+                if (deferred.length() == 0) {
+                    if (file.exists()) check(file.delete()) { "无法清理复制页等待记录" }
+                } else if (readDeferredDuplicates(root) != next.deferredDuplicates) {
+                    NativeSyncFiles.atomic(file) { temporary ->
+                        java.io.FileOutputStream(temporary).use { output ->
+                            output.write(deferred.toString().toByteArray(Charsets.UTF_8))
+                            output.fd.sync()
+                        }
                     }
                 }
             }
@@ -340,13 +348,21 @@ class FolderLibrary(val root: File) {
     }
 
     private fun readDescriptor(file: File): JSONObject {
-        fun parse(source: File) = runCatching { JSONObject(source.readText(Charsets.UTF_8)) }.getOrNull()
         if (!file.isFile) return JSONObject()
-        parse(file)?.let { return it }
-        val corrupt = File(root, ".mojian-corrupt.previous/${file.relativeTo(root).path}.${java.util.UUID.randomUUID()}")
-        corrupt.parentFile!!.mkdirs(); file.copyTo(corrupt)
-        val previous = previousFile(file)
-        parse(previous)?.let { previous.copyTo(file, overwrite = true); return it }
+        val text = file.readText(Charsets.UTF_8)
+        try { return JSONObject(text) } catch (_: org.json.JSONException) { }
+        LocalMutationEpoch.forWorkspace(root).begin().use {
+            val corrupt = File(root, ".mojian-corrupt.previous/${file.relativeTo(root).path}.${java.util.UUID.randomUUID()}")
+            corrupt.parentFile!!.mkdirs(); file.copyTo(corrupt)
+            val previous = previousFile(file)
+            if (previous.isFile) {
+                try {
+                    val restored = JSONObject(previous.readText(Charsets.UTF_8))
+                    previous.copyTo(file, overwrite = true)
+                    return restored
+                } catch (_: org.json.JSONException) { }
+            }
+        }
         return JSONObject()
     }
 
@@ -363,7 +379,7 @@ class FolderLibrary(val root: File) {
                     // A folder made in a file manager, or a copied descriptor, becomes its own notebook/section.
                     id = newId(if (notebookId == null) "notebook" else "section")
                     descriptor.put("id", id).put("version", 3)
-                    atomicText(descriptorFile, descriptor.toString(2))
+                    LocalMutationEpoch.forWorkspace(root).begin().use { atomicText(descriptorFile, descriptor.toString(2)) }
                 }
                 index.folders[id] = childRelative
                 val extras = JSONObject(descriptor.toString()).apply { remove("version"); remove("id"); remove("sortKey") }
@@ -382,8 +398,13 @@ class FolderLibrary(val root: File) {
         absolute(relative).listFiles()?.filter { it.isFile && it.name.endsWith(FolderNames.PAGE_EXTENSION) && !it.name.startsWith('.') }
             ?.sortedBy { it.name }?.forEach { file ->
                 // A corrupt page keeps its place through the previous version's head; loading it recovers the content.
-                val head = runCatching { PageFileFormat.readHead(file) }.getOrNull()
-                    ?: runCatching { PageFileFormat.readHead(previousFile(file)) }.getOrNull() ?: return@forEach
+                val head = try { PageFileFormat.readHead(file) }
+                    catch (error: Exception) {
+                        if (error is java.io.IOException || error is SecurityException) throw error
+                        val previous = previousFile(file)
+                        if (previous.isFile) try { PageFileFormat.readHead(previous) } catch (_: org.json.JSONException) { null } catch (_: IllegalArgumentException) { null }
+                        else null
+                    } ?: return@forEach
                 val relativeFile = combine(relative, file.name)
                 var id = head.id.orEmpty()
                 if (id.isNotEmpty() && safe(id) && id in index.pages) {
@@ -391,7 +412,7 @@ class FolderLibrary(val root: File) {
                     id = newId("page")
                 } else if (id.isEmpty() || !safe(id)) {
                     id = newId("page")
-                    rewriteHead(file, id, head.sortKey.orEmpty(), head.page ?: JSONObject())
+                    LocalMutationEpoch.forWorkspace(root).begin().use { rewriteHead(file, id, head.sortKey.orEmpty(), head.page ?: JSONObject()) }
                 }
                 val meta = head.page ?: JSONObject()
                 val page = copyInto(JSONObject(), meta).put("id", id).put("title", file.name.dropLast(FolderNames.PAGE_EXTENSION.length))
@@ -651,7 +672,7 @@ class FolderLibrary(val root: File) {
         java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).creationTime().toMillis()
     }.getOrDefault(file.lastModified())
 
-    /** Folder names, page files and descriptor stamps; page saves change only content and never look structural. */
+    /** Folder names, page files and descriptor content digests (immune to HyperOS FUSE mtime drift). */
     fun signature(): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         fun walk(directory: File, relative: String) {
@@ -660,7 +681,14 @@ class FolderLibrary(val root: File) {
                 val name = combine(relative, entry.name)
                 when {
                     entry.isDirectory -> { digest.update("D $name\n".toByteArray()); walk(entry, name) }
-                    entry.name == FolderNames.DESCRIPTOR -> digest.update("F $name ${entry.length()}:${entry.lastModified()}\n".toByteArray())
+                    entry.name == FolderNames.DESCRIPTOR -> {
+                        val bytes = runCatching { entry.readBytes() }.getOrNull()
+                        val marker = if (bytes != null) {
+                            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                                .joinToString("") { "%02x".format(it.toInt() and 255) }
+                        } else "${entry.length()}:${entry.lastModified()}"
+                        digest.update("F $name $marker\n".toByteArray())
+                    }
                     entry.name.endsWith(FolderNames.PAGE_EXTENSION) -> digest.update("P $name\n".toByteArray())
                 }
             }

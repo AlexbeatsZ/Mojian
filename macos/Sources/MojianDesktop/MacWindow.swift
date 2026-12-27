@@ -8,39 +8,46 @@ enum RibbonTab: Int, CaseIterable {
     var title: String { ["开始", "插入", "绘图", "视图"][rawValue] }
 }
 
-/// Main note window. Layout follows the Windows/Android product (`windows-desktop.md`):
-/// ribbon tabs, icon ribbon, 32 pt rail, 196 pt section and page panes, then the paper workspace.
-/// macOS adaptations follow OneNote for Mac: tabs live in the unified title bar beside the traffic
-/// lights, File/Options move to the menu bar and Settings window, flyouts are popovers and dialogs are sheets.
+/// Main note window matching the Windows/Android Material 3 layout:
+/// ribbon tabs, icon ribbon, 34 pt navigation rail (`文件` + `设置`), single 196 pt Shale-style
+/// overlay file tree (over the canvas without squeezing it), bottom floating zoom strip, full-page
+/// floating toolbar, and direct in-place canvas text/title editing.
 @MainActor final class MacWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarDelegate, NSPopoverDelegate {
     let session: DesktopSession
     let canvas: NoteCanvas
-    let sectionList = PaneList(background: Palette.sectionPane, label: "文件夹")
-    let pageList = PaneList(background: Palette.pagePane, label: "页面")
+    let sectionList = PaneList(background: Palette.sectionPane, label: "文件树", hideScroller: true)
     let ribbon = FillView(Palette.toolbar)
     let ribbonStack = NSStackView()
     private let rail = FillView(Palette.rail)
     private let sectionPane = FillView(Palette.sectionPane)
-    private let pagePane = FillView(Palette.pagePane)
     private let canvasHost = FillView(Palette.workspace)
     private let statusBadge = FillView(Palette.toolbar)
     private let statusLabel = NSTextField(labelWithString: "")
+    private let floatingZoomBar = PillView(Palette.toolbar, cornerRadius: 16)
+    private let floatingToolbar = PillView(Palette.surface, cornerRadius: 13)
+    let floatingToolStack = NSStackView()
+    private let syncConflictBar = PillView(Palette.toolbar, cornerRadius: 12)
+    private let syncConflictLabel = NSTextField(labelWithString: "")
     var tabButtons = [TabButton]()
     var tab = RibbonTab.draw
-    private var navRows = [FolderRow](), pageRows = [PageRow]()
+    private var treeRows = [TreeRow]()
     private(set) var fullPage = false
-    private var transientSections = false, transientPages = false
-    private var railButtons = [RibbonButton](), floatingButtons = [RibbonButton]()
-    private var floatingStack = NSStackView()
+    private var transientSections = false
+    private var railButtons = [RibbonButton]()
+    private var floatingFileButton: RibbonButton!
     private var enterFullButton: RibbonButton!, exitFullButton: RibbonButton!
     var keyed = [String: RibbonButton]()
     var presetButtons = [String: RibbonButton]()
+    var floatingPresetButtons = [String: RibbonButton]()
     var popover: NSPopover?
     var popoverPreset: String?
     var lastPopoverClose: (String, Date)?
     private var clipboard: (PageDocument, [String: Data], Int)?
     private var hierarchyClipboard: (node: NavNode, operation: FolderTransfer, changeCount: Int)?
-    private var listInsets = [NSLayoutConstraint]()
+    private var listTopConstraint: NSLayoutConstraint!
+    private var sectionPaneTopConstraint: NSLayoutConstraint!
+    private var conflictTopConstraint: NSLayoutConstraint!
+    private var bodyTop: NSLayoutConstraint!, bodyTopFull: NSLayoutConstraint!
     var closeHandler: (() -> Void)?
     var sync: MacSyncController?
     var configuresSync = false
@@ -61,7 +68,8 @@ enum RibbonTab: Int, CaseIterable {
         session.onError = { [weak self] in self?.showError($0) }
         canvas.viewportChanged = { [weak self] in self?.updateZoomLabel() }
         canvas.selectionChanged = { [weak self] in self?.updateRibbonState() }
-        canvas.editText = { [weak self] item, point in self?.editText(item, at: point) }
+        canvas.editText = { [weak self] item, point in self?.canvas.beginInlineTextEdit(item: item, at: point) }
+        canvas.renameTitle = { [weak self] newTitle in self?.run { try self?.session.renamePage(newTitle) } }
         selectTab(.draw); layoutChrome(); refresh(reloadTree: true)
         window.setContentSize(CGSize(width: 1280, height: 800))
     }
@@ -86,51 +94,121 @@ enum RibbonTab: Int, CaseIterable {
         ribbonStack.orientation = .horizontal; ribbonStack.alignment = .centerY; ribbonStack.spacing = 0
         ribbonStack.translatesAutoresizingMaskIntoConstraints = false; ribbon.addSubview(ribbonStack)
 
+        // Persistent 34pt left rail: 文件 + 设置 (matching Windows NavigationRail).
         rail.right = true
-        railButtons = [
-            RibbonButton(icon: "navigation", tip: "折叠或展开文件夹栏", size: NSSize(width: 30, height: 32), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
-            RibbonButton(icon: "panel_left", tip: "折叠或展开页面栏", size: NSSize(width: 30, height: 32), iconSize: 20) { [weak self] _ in self?.togglePages(nil) }
-        ]
+        let filesRailBtn = RibbonButton(icon: "notebook", tip: "文件（折叠或展开文件树）", size: NSSize(width: 30, height: 34), iconSize: 19) { [weak self] _ in self?.toggleSidebar(nil) }
+        let settingsRailBtn = RibbonButton(symbol: "gearshape", tip: "设置", size: NSSize(width: 30, height: 34), iconSize: 17) { _ in
+            NSApp.sendAction(#selector(MacApplication.showPreferences(_:)), to: nil, from: nil)
+        }
+        railButtons = [filesRailBtn, settingsRailBtn]
         let railStack = NSStackView(views: railButtons); railStack.orientation = .vertical; railStack.spacing = 4
         railStack.translatesAutoresizingMaskIntoConstraints = false; rail.addSubview(railStack)
 
-        sectionPane.right = true; pagePane.right = true
-        let addSection = RibbonButton(icon: "add", tip: "新建文件夹", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] b in self?.showAddMenu(b) }
-        let addPage = RibbonButton(icon: "add", tip: "新建页面", size: NSSize(width: 38, height: 38), iconSize: 22) { [weak self] _ in self?.newPage(nil) }
-        keyed["addSection"] = addSection; keyed["addPage"] = addPage
-        for (pane, add, header, list) in [(sectionPane, addSection, 44.0, sectionList), (pagePane, addPage, 48.0, pageList)] {
-            pane.addSubview(add); pane.addSubview(list.scroll)
-            let inset = list.scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: session.store.readOnly ? 0 : header)
-            listInsets.append(inset)
-            NSLayoutConstraint.activate([
-                add.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -7), add.centerYAnchor.constraint(equalTo: pane.topAnchor, constant: header / 2),
-                inset, list.scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-                list.scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -1), list.scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor)
-            ])
+        // Unified 196pt overlay file tree (overlays canvasHost without squeezing the canvas).
+        sectionPane.right = true
+        let addSection = RibbonButton(symbol: "folder.badge.plus", tip: "新建文件夹", size: NSSize(width: 30, height: 30), iconSize: 16) { [weak self] b in self?.showAddMenu(b) }
+        let addPage = RibbonButton(symbol: "doc.badge.plus", tip: "新建页面", size: NSSize(width: 30, height: 30), iconSize: 16) { [weak self] _ in self?.newPage(nil) }
+        let collapseAll = RibbonButton(symbol: "rectangle.compress.vertical", tip: "全部折叠", size: NSSize(width: 30, height: 30), iconSize: 15) { [weak self] _ in
+            self?.session.collapseAllFolders()
+            self?.refresh()
         }
+        keyed["addSection"] = addSection; keyed["addPage"] = addPage; keyed["collapseAll"] = collapseAll
+        let treeHeader = NSStackView(views: [addSection, addPage, collapseAll])
+        treeHeader.orientation = .horizontal; treeHeader.spacing = 2; treeHeader.translatesAutoresizingMaskIntoConstraints = false
+        sectionPane.addSubview(treeHeader); sectionPane.addSubview(sectionList.scroll)
+        listTopConstraint = sectionList.scroll.topAnchor.constraint(equalTo: sectionPane.topAnchor, constant: 40)
+        NSLayoutConstraint.activate([
+            treeHeader.trailingAnchor.constraint(equalTo: sectionPane.trailingAnchor, constant: -6),
+            treeHeader.topAnchor.constraint(equalTo: sectionPane.topAnchor, constant: 5),
+            listTopConstraint,
+            sectionList.scroll.leadingAnchor.constraint(equalTo: sectionPane.leadingAnchor),
+            sectionList.scroll.trailingAnchor.constraint(equalTo: sectionPane.trailingAnchor, constant: -1),
+            sectionList.scroll.bottomAnchor.constraint(equalTo: sectionPane.bottomAnchor)
+        ])
         configureLists()
 
+        // Canvas + overlays inside canvasHost.
         canvas.translatesAutoresizingMaskIntoConstraints = false; canvasHost.addSubview(canvas)
-        let search = RibbonButton(icon: "search", tip: "搜索页面", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] b in self?.showSearch(b) }
+        canvasHost.addSubview(sectionPane)
+
+        let search = RibbonButton(icon: "search", tip: "搜索页面", size: NSSize(width: 34, height: 34), iconSize: 19) { [weak self] b in self?.showSearch(b) }
         enterFullButton = RibbonButton(icon: "full_screen_maximize", tip: "进入整页视图", size: NSSize(width: 34, height: 34), iconSize: 15) { [weak self] _ in self?.toggleFullPage(nil) }
         exitFullButton = RibbonButton(icon: "full_screen_minimize", tip: "退出整页视图", size: NSSize(width: 34, height: 34), iconSize: 15) { [weak self] _ in self?.toggleFullPage(nil) }
-        for b in [search, enterFullButton!, exitFullButton!] { b.resting = Palette.canvasAction }
+        for b in [search, enterFullButton!, exitFullButton!] { b.resting = Palette.canvasAction; b.cornerRadius = 10 }
         let actions = NSStackView(views: [search, enterFullButton, exitFullButton]); actions.spacing = 4; actions.translatesAutoresizingMaskIntoConstraints = false
-        floatingButtons = [
-            RibbonButton(icon: "navigation", tip: "折叠或展开文件夹栏", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] _ in self?.toggleSidebar(nil) },
-            RibbonButton(icon: "panel_left", tip: "折叠或展开页面栏", size: NSSize(width: 34, height: 34), iconSize: 20) { [weak self] _ in self?.togglePages(nil) }
-        ]
-        for b in floatingButtons { b.resting = Palette.canvasAction }
-        floatingStack = NSStackView(views: floatingButtons); floatingStack.orientation = .vertical; floatingStack.spacing = 4; floatingStack.translatesAutoresizingMaskIntoConstraints = false
+
+        floatingFileButton = RibbonButton(icon: "notebook", tip: "文件", size: NSSize(width: 34, height: 34), iconSize: 18) { [weak self] _ in self?.toggleSidebar(nil) }
+        floatingFileButton.resting = Palette.canvasAction; floatingFileButton.cornerRadius = 10
+
+        floatingToolStack.orientation = .horizontal; floatingToolStack.alignment = .centerY; floatingToolStack.spacing = 2
+        floatingToolStack.translatesAutoresizingMaskIntoConstraints = false
+        floatingToolbar.addSubview(floatingToolStack)
+
+        // Bottom-center floating zoom strip (matching Windows FloatingZoomBar).
+        let zOut = RibbonButton(icon: "zoom_out", tip: "缩小 25%", size: NSSize(width: 32, height: 32), iconSize: 17) { [weak self] _ in self?.zoomOut(nil) }
+        let zPct = RibbonButton(text: "100%", tip: "显示比例", size: NSSize(width: 58, height: 32)) { [weak self] b in self?.showZoomPresets(b) }
+        let zIn = RibbonButton(icon: "zoom_in", tip: "放大 25%", size: NSSize(width: 32, height: 32), iconSize: 17) { [weak self] _ in self?.zoomIn(nil) }
+        let zLock = RibbonButton(symbol: "lock.open", tip: "锁定显示比例", size: NSSize(width: 32, height: 32), iconSize: 16) { [weak self] _ in
+            guard let self else { return }
+            session.settings.pinchLocked.toggle(); session.savePreferences(); updateRibbonState()
+        }
+        keyed["floatingZoom"] = zPct; keyed["floatingZoomLock"] = zLock
+        let zoomStack = NSStackView(views: [zOut, zPct, zIn, zLock]); zoomStack.orientation = .horizontal; zoomStack.spacing = 2
+        zoomStack.translatesAutoresizingMaskIntoConstraints = false
+        floatingZoomBar.addSubview(zoomStack)
+
+        // Inline top-center sync conflict banner (matching Windows SyncConflictBar).
+        syncConflictLabel.font = WorkspaceFont.label; syncConflictLabel.textColor = Palette.warning
+        let reviewConflictBtn = RibbonButton(text: "处理冲突", tip: "查看并处理同步冲突", size: NSSize(width: 68, height: 28)) { [weak self] _ in self?.reviewSyncConflict(nil) }
+        reviewConflictBtn.resting = Palette.surface; reviewConflictBtn.cornerRadius = 8
+        let conflictStack = NSStackView(views: [syncConflictLabel, reviewConflictBtn]); conflictStack.orientation = .horizontal; conflictStack.spacing = 8
+        conflictStack.translatesAutoresizingMaskIntoConstraints = false
+        syncConflictBar.addSubview(conflictStack)
+        syncConflictBar.isHidden = true
+
         statusBadge.top = true; statusBadge.left = true
         statusLabel.font = WorkspaceFont.detail; statusLabel.lineBreakMode = .byTruncatingTail; statusLabel.textColor = Palette.secondary; statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusBadge.addSubview(statusLabel)
-        for v in [actions, floatingStack, statusBadge] as [NSView] { canvasHost.addSubview(v) }
+
+        for v in [actions, floatingFileButton!, floatingToolbar, syncConflictBar, floatingZoomBar, statusBadge] as [NSView] {
+            canvasHost.addSubview(v)
+        }
+
+        sectionPaneTopConstraint = sectionPane.topAnchor.constraint(equalTo: canvasHost.topAnchor)
+        conflictTopConstraint = syncConflictBar.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 8)
         NSLayoutConstraint.activate([
             canvas.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor), canvas.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor),
             canvas.topAnchor.constraint(equalTo: canvasHost.topAnchor), canvas.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
+
+            sectionPane.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor),
+            sectionPane.widthAnchor.constraint(equalToConstant: 196),
+            sectionPaneTopConstraint,
+            sectionPane.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
+
             actions.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 7), actions.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor, constant: -7),
-            floatingStack.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 8), floatingStack.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor, constant: 8),
+            floatingFileButton.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 7), floatingFileButton.leadingAnchor.constraint(equalTo: canvasHost.leadingAnchor, constant: 7),
+
+            floatingToolbar.topAnchor.constraint(equalTo: canvasHost.topAnchor, constant: 6),
+            floatingToolbar.centerXAnchor.constraint(equalTo: canvasHost.centerXAnchor),
+            floatingToolStack.leadingAnchor.constraint(equalTo: floatingToolbar.leadingAnchor, constant: 4),
+            floatingToolStack.trailingAnchor.constraint(equalTo: floatingToolbar.trailingAnchor, constant: -4),
+            floatingToolStack.topAnchor.constraint(equalTo: floatingToolbar.topAnchor, constant: 3),
+            floatingToolStack.bottomAnchor.constraint(equalTo: floatingToolbar.bottomAnchor, constant: -3),
+
+            conflictTopConstraint,
+            syncConflictBar.centerXAnchor.constraint(equalTo: canvasHost.centerXAnchor),
+            conflictStack.leadingAnchor.constraint(equalTo: syncConflictBar.leadingAnchor, constant: 10),
+            conflictStack.trailingAnchor.constraint(equalTo: syncConflictBar.trailingAnchor, constant: -6),
+            conflictStack.topAnchor.constraint(equalTo: syncConflictBar.topAnchor, constant: 4),
+            conflictStack.bottomAnchor.constraint(equalTo: syncConflictBar.bottomAnchor, constant: -4),
+
+            floatingZoomBar.centerXAnchor.constraint(equalTo: canvasHost.centerXAnchor),
+            floatingZoomBar.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor, constant: -12),
+            zoomStack.leadingAnchor.constraint(equalTo: floatingZoomBar.leadingAnchor, constant: 4),
+            zoomStack.trailingAnchor.constraint(equalTo: floatingZoomBar.trailingAnchor, constant: -4),
+            zoomStack.topAnchor.constraint(equalTo: floatingZoomBar.topAnchor, constant: 2),
+            zoomStack.bottomAnchor.constraint(equalTo: floatingZoomBar.bottomAnchor, constant: -2),
+
             // Sync/save status: compact bottom-right overlay with zero right/bottom margin.
             statusBadge.trailingAnchor.constraint(equalTo: canvasHost.trailingAnchor),
             statusBadge.widthAnchor.constraint(lessThanOrEqualTo: canvasHost.widthAnchor), statusBadge.bottomAnchor.constraint(equalTo: canvasHost.bottomAnchor),
@@ -138,7 +216,7 @@ enum RibbonTab: Int, CaseIterable {
             statusLabel.topAnchor.constraint(equalTo: statusBadge.topAnchor, constant: 4), statusLabel.bottomAnchor.constraint(equalTo: statusBadge.bottomAnchor, constant: -4)
         ])
 
-        let body = NSStackView(views: [rail, sectionPane, pagePane, canvasHost]); body.orientation = .horizontal; body.spacing = 0; body.alignment = .top
+        let body = NSStackView(views: [rail, canvasHost]); body.orientation = .horizontal; body.spacing = 0; body.alignment = .top
         body.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(ribbon); content.addSubview(body)
         NSLayoutConstraint.activate([
@@ -146,59 +224,54 @@ enum RibbonTab: Int, CaseIterable {
             ribbon.heightAnchor.constraint(equalToConstant: 50),
             ribbonStack.leadingAnchor.constraint(equalTo: ribbon.leadingAnchor, constant: 8), ribbonStack.centerYAnchor.constraint(equalTo: ribbon.centerYAnchor),
             body.leadingAnchor.constraint(equalTo: content.leadingAnchor), body.trailingAnchor.constraint(equalTo: content.trailingAnchor), body.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            rail.widthAnchor.constraint(equalToConstant: 32), sectionPane.widthAnchor.constraint(equalToConstant: 196), pagePane.widthAnchor.constraint(equalToConstant: 196),
+            rail.widthAnchor.constraint(equalToConstant: 34),
             railStack.topAnchor.constraint(equalTo: rail.topAnchor, constant: 6), railStack.centerXAnchor.constraint(equalTo: rail.centerXAnchor)
         ])
-        // Full-page mode hides the ribbon; the body then starts at the top of the content view.
         bodyTop = body.topAnchor.constraint(equalTo: ribbon.bottomAnchor); bodyTopFull = body.topAnchor.constraint(equalTo: content.topAnchor)
         bodyTop.isActive = true
-        for v in [rail, sectionPane, pagePane, canvasHost] { v.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true }
+        for v in [rail, canvasHost] { v.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true }
         canvasHost.setContentHuggingPriority(.defaultLow, for: .horizontal)
         window?.contentView = content
     }
-    private var bodyTop: NSLayoutConstraint!, bodyTopFull: NSLayoutConstraint!
 
     private func layoutChrome() {
         window?.toolbar?.isVisible = !fullPage
         ribbon.isHidden = fullPage; rail.isHidden = fullPage
         bodyTop.isActive = !fullPage; bodyTopFull.isActive = fullPage
         sectionPane.isHidden = fullPage ? !transientSections : !session.showSectionPane
-        pagePane.isHidden = fullPage ? !transientPages : !session.showPagePane
-        floatingStack.isHidden = !fullPage; enterFullButton.isHidden = fullPage; exitFullButton.isHidden = !fullPage
-        railButtons[0].isSelected = session.showSectionPane; railButtons[1].isSelected = session.showPagePane
-        floatingButtons[0].isSelected = transientSections; floatingButtons[1].isSelected = transientPages
+        sectionPaneTopConstraint.constant = fullPage ? 52 : 0
+        conflictTopConstraint.constant = fullPage ? 52 : 8
+        floatingFileButton.isHidden = !fullPage
+        floatingToolbar.isHidden = !fullPage
+        enterFullButton.isHidden = fullPage; exitFullButton.isHidden = !fullPage
+        railButtons[0].isSelected = session.showSectionPane
+        floatingFileButton.isSelected = transientSections
     }
 
-    // MARK: Navigation panes
+    // MARK: Unified single-tree navigation
     private func configureLists() {
-        sectionList.count = { [weak self] in self?.navRows.count ?? 0 }
-        sectionList.height = { _ in 42 }
+        sectionList.count = { [weak self] in self?.treeRows.count ?? 0 }
+        sectionList.height = { [weak self] row in
+            guard let self, row < treeRows.count else { return 36 }
+            if case .page = treeRows[row] { return 34 }
+            return 36
+        }
         sectionList.configure = { [weak self] view, row in
-            guard let self, row < navRows.count else { return }
-            let (target, depth, color) = (navRows[row].target, navRows[row].depth, navRows[row].colorIndex)
-            view.model = .init(kind: .folder, title: target.title, depth: depth, accent: Palette.sections[color],
-                               expanded: !session.isCollapsed(target.id), hasChildren: !target.children.isEmpty,
-                               selected: session.selectedFolder?.id == target.id)
-            view.onClick = { [weak self] arrow, _ in
-                guard let self else { return }
-                if arrow { session.toggleCollapsed(target.id); refresh() }
-                else if session.selectFolder(target.id) { refresh() }
-            }
-            view.onMenu = { [weak self] in self?.contextMenu(.folder(target.id)) }
-        }
-        pageList.count = { [weak self] in self?.pageRows.count ?? 0 }
-        pageList.height = { [weak self] row in
-            guard let self, row < pageRows.count, case .header = pageRows[row] else { return 58 }
-            return 37
-        }
-        pageList.configure = { [weak self] view, row in
-            guard let self, row < pageRows.count else { return }
-            switch pageRows[row] {
-            case .header(let s, let depth):
-                view.model = .init(kind: .header, title: s.title, depth: depth - 1, accent: Palette.sections[(depth + 1) % 4])
-                view.onClick = nil; view.onMenu = nil
+            guard let self, row < treeRows.count else { return }
+            switch treeRows[row] {
+            case .folder(let target, let depth, let color):
+                view.model = .init(kind: .folder, title: target.title, depth: depth, accent: Palette.sections[color],
+                                   expanded: !session.isCollapsed(target.id), hasChildren: target.hasTreeChildren,
+                                   selected: session.selectedFolder?.id == target.id)
+                view.onClick = { [weak self] arrow, double in
+                    guard let self else { return }
+                    if arrow { session.toggleCollapsed(target.id); refresh() }
+                    else if double && session.canManageFolders { promptRename(.folder(target.id)) }
+                    else if session.selectFolder(target.id) { refresh() }
+                }
+                view.onMenu = { [weak self] in self?.contextMenu(.folder(target.id)) }
             case .page(_, _, let p, let depth):
-                view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: p.paneSubtitle,
+                view.model = .init(kind: .page, title: p.title.isEmpty ? "无标题页" : p.title, subtitle: "",
                                    depth: depth, selected: p.id == session.page?.id, pdf: p.isPDF)
                 view.onClick = { [weak self] _, double in
                     guard let self else { return }
@@ -211,35 +284,29 @@ enum RibbonTab: Int, CaseIterable {
     }
 
     private func rebuildRows() {
-        navRows = []
+        treeRows = []
         func addFolder(_ folder: WorkspaceFolder, depth: Int, color: Int) {
-            navRows.append(FolderRow(target: folder, depth: depth, colorIndex: color))
+            treeRows.append(.folder(folder, depth: depth, colorIndex: color))
             if !session.isCollapsed(folder.id) {
                 for child in folder.children {
                     addFolder(WorkspaceFolder(owner: folder.owner, folder: child), depth: depth + 1, color: (color + 1) % Palette.sections.count)
+                }
+                if let direct = folder.directPages {
+                    for p in direct.pages {
+                        treeRows.append(.page(folder.owner, direct, p, depth: depth + 1))
+                    }
                 }
             }
         }
         for (i, owner) in session.notebooks.enumerated() {
             addFolder(WorkspaceFolder(owner: owner, folder: nil), depth: 0, color: i % Palette.sections.count)
         }
-        pageRows = []
-        guard let focus = session.selectedFolder else { return }
-        func addPages(_ folder: WorkspaceFolder, depth: Int) {
-            if depth > 0, let section = folder.folder { pageRows.append(.header(section, depth: depth)) }
-            if let direct = folder.directPages {
-                pageRows += direct.pages.map { PageRow.page(folder.owner, direct, $0, depth: depth) }
-            }
-            if session.settings.recursivePages {
-                for child in folder.children { addPages(WorkspaceFolder(owner: folder.owner, folder: child), depth: depth + 1) }
-            }
-        }
-        addPages(focus, depth: 0)
     }
 
     func navigate(to id: String, selectOwner: Bool = false) {
         guard let (_, folder, _) = session.pageLocation(id) else { return }
         run {
+            canvas.commitInlineEditors()
             if canvas.hasActiveEdit { canvas.cancelOperation(nil) }
             try session.openPage(id)
             if selectOwner { session.selectFolder(folder.id) }
@@ -275,8 +342,6 @@ enum RibbonTab: Int, CaseIterable {
     func restoreWorkspace() throws {
         guard canApplySync else { throw SyncEditorBusy() }
         try session.store.recoverStructure()
-        // A failed atomic editor save may have both a recovery record and a dirty document.
-        // Keep its draft until the restored library accepts the original save.
         if session.dirty { try session.flush() }
         try applySync({})
     }
@@ -292,19 +357,25 @@ enum RibbonTab: Int, CaseIterable {
 
     func refresh(reloadTree: Bool = false) {
         rebuildRows()
-        sectionList.table.reloadData(); pageList.table.reloadData()
-        if reloadTree, let id = session.page?.id, let row = pageRows.firstIndex(where: { if case .page(_, _, let p, _) = $0 { return p.id == id }; return false }) {
-            pageList.table.scrollRowToVisible(row)
+        sectionList.table.reloadData()
+        if reloadTree, let id = session.page?.id, let row = treeRows.firstIndex(where: { if case .page(_, _, let p, _) = $0 { return p.id == id }; return false }) {
+            sectionList.table.scrollRowToVisible(row)
         }
         keyed["addSection"]?.isHidden = session.store.readOnly
         keyed["addPage"]?.isHidden = session.store.readOnly
-        for (inset, height) in zip(listInsets, [44.0, 48.0]) { inset.constant = session.store.readOnly ? 0 : height }
+        listTopConstraint.constant = 40
         let title = session.page.map { $0.title.isEmpty ? "无标题页" : $0.title } ?? "墨笺"
         window?.title = title + (session.store.readOnly ? " — 只读" : "")
         window?.representedURL = session.store.root; window?.isDocumentEdited = session.dirty
         statusLabel.stringValue = session.status
         statusLabel.toolTip = session.status
-        statusLabel.textColor = session.saveError == nil ? Palette.secondary : .systemRed
+        statusLabel.textColor = session.saveError == nil ? Palette.secondary : Palette.error
+        if let conflict = sync?.activeConflict {
+            syncConflictLabel.stringValue = "同步冲突（\(conflict.paths.count) 项待处理）"
+            syncConflictBar.isHidden = false
+        } else {
+            syncConflictBar.isHidden = true
+        }
         updateRibbonState(); canvas.needsDisplay = true
     }
 
@@ -482,7 +553,6 @@ enum RibbonTab: Int, CaseIterable {
             chooser.addItem(withTitle: "笔记库根目录")
         }
         for (id, title) in session.destinationFolders(for: node, operation: operation) {
-            // The menu can contain identical display paths (for names containing the separator).
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.representedObject = id; chooser.menu?.addItem(item)
         }
@@ -500,7 +570,6 @@ enum RibbonTab: Int, CaseIterable {
         }
     }
 
-    /// Paper template, guides and title are local preferences after successful creation.
     @objc func newPage(_ sender: Any?) {
         guard session.canManageFolders else { return }
         let target: String
@@ -540,15 +609,14 @@ enum RibbonTab: Int, CaseIterable {
 
     // MARK: View state
     @objc func toggleFullPage(_ sender: Any?) {
-        fullPage.toggle(); transientSections = false; transientPages = false; popover?.close(); layoutChrome()
+        fullPage.toggle(); transientSections = false; popover?.close(); layoutChrome()
     }
     @objc func toggleSidebar(_ sender: Any?) {
         if fullPage { transientSections.toggle() } else { session.showSectionPane.toggle(); session.savePreferences() }
         layoutChrome()
     }
     @objc func togglePages(_ sender: Any?) {
-        if fullPage { transientPages.toggle() } else { session.showPagePane.toggle(); session.savePreferences() }
-        layoutChrome()
+        toggleSidebar(sender)
     }
     @objc func fullScreen(_ sender: Any?) { window?.toggleFullScreen(sender) }
     private func showSearch(_ b: RibbonButton) {
@@ -566,8 +634,8 @@ enum RibbonTab: Int, CaseIterable {
     }
 
     // MARK: Editing commands
-    @objc func performUndo(_ sender: Any?) { session.undo(); canvas.rebind() }
-    @objc func performRedo(_ sender: Any?) { session.redo(); canvas.rebind() }
+    @objc func performUndo(_ sender: Any?) { canvas.commitInlineEditors(); session.undo(); canvas.rebind() }
+    @objc func performRedo(_ sender: Any?) { canvas.commitInlineEditors(); session.redo(); canvas.rebind() }
     @objc func fitPage(_ sender: Any?) { canvas.fitPage() }
     @objc func zoomIn(_ sender: Any?) { canvas.zoom(canvas.viewport.scale * 1.25) }
     @objc func zoomOut(_ sender: Any?) { canvas.zoom(canvas.viewport.scale / 1.25) }
@@ -598,22 +666,11 @@ enum RibbonTab: Int, CaseIterable {
         alert.addButton(withTitle: "清纸"); alert.addButton(withTitle: "取消"); alert.buttons.first?.hasDestructiveAction = true
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            canvas.selected.removeAll(); session.clearPage(); canvas.rebind()
+            canvas.commitInlineEditors(); canvas.selected.removeAll(); session.clearPage(); canvas.rebind()
         }
     }
-    @objc func insertTextBlock(_ sender: Any?) { editText(nil, at: canvas.viewport.document(CGPoint(x: 60, y: 100))) }
-    func editText(_ item: JSON?, at point: CGPoint) {
-        guard session.canEdit else { return }
-        let alert = NSAlert(); alert.messageText = item == nil ? "插入文字" : "编辑文字"; alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
-        let editor = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 180)); editor.isRichText = false; editor.font = WorkspaceFont.body; editor.string = item?["text"].string ?? ""
-        let scroller = NSScrollView(); scroller.documentView = editor; scroller.hasVerticalScroller = true; scroller.frame = editor.frame
-        alert.accessoryView = scroller; alert.window.initialFirstResponder = editor
-        present(alert) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn, !editor.string.isEmpty else { return }
-            var value = item ?? .object(["id": .string(JSON.id("text")), "x": .number(point.x), "y": .number(point.y), "width": .number(400), "height": .number(200), "fontSize": .number(16)])
-            value["text"] = .string(editor.string)
-            session.mutate { d in if let index = d.texts.firstIndex(where: { $0["id"] == value["id"] }) { d.texts[index] = value } else { d.texts.append(value) } }; canvas.rebind()
-        }
+    @objc func insertTextBlock(_ sender: Any?) {
+        canvas.beginInlineTextEdit(item: nil, at: canvas.viewport.document(CGPoint(x: 80, y: 120)))
     }
     @objc func insertImage(_ sender: Any?) {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]; panel.canChooseDirectories = false
@@ -643,10 +700,12 @@ enum RibbonTab: Int, CaseIterable {
     }
     @objc func exportPDF(_ sender: Any?) {
         guard focus(sender) else { return }
+        canvas.commitInlineEditors()
         let panel = NSSavePanel(); panel.allowedContentTypes = [.pdf]; panel.nameFieldStringValue = (session.page?.title ?? "笔记") + ".pdf"
         if panel.runModal() == .OK, let url = panel.url { do { try pdfData().write(to: url, options: .atomic) } catch { showError(error) } }
     }
     func pdfData(printing: Bool = false) throws -> Data {
+        canvas.commitInlineEditors()
         try session.flush()
         guard let page = session.displayPage, let d = session.document else { throw MojianError.invalid("请先选择一个页面") }
         return try MacPDFExport.data(renderer: canvas.renderer, page: page, document: d, printing: printing)
@@ -658,7 +717,10 @@ enum RibbonTab: Int, CaseIterable {
             if let window { operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) } else { operation.run() }
         } catch { showError(error) }
     }
-    @objc func saveNow(_ sender: Any?) { do { try session.flush(); refresh() } catch { showError(error) } }
+    @objc func saveNow(_ sender: Any?) {
+        canvas.commitInlineEditors()
+        do { try session.flush(); refresh() } catch { showError(error) }
+    }
     @objc func copy(_ sender: Any?) {
         guard var d = session.document, !canvas.selected.isEmpty else { return }
         for key in ["strokes", "objects", "textItems", "tags"] { d.json[key] = .array(d.json[key].array.filter { canvas.selected.contains($0["id"].string) }) }
@@ -719,7 +781,7 @@ enum RibbonTab: Int, CaseIterable {
         if action == #selector(toggleTheme(_:)) { menuItem.state = session.dark ? .on : .off }
         if action == #selector(toggleFullPage(_:)) { menuItem.state = fullPage ? .on : .off }
         if action == #selector(toggleSidebar(_:)) { menuItem.state = session.showSectionPane ? .on : .off }
-        if action == #selector(togglePages(_:)) { menuItem.state = session.showPagePane ? .on : .off }
+        if action == #selector(togglePages(_:)) { menuItem.state = session.showSectionPane ? .on : .off }
         if action == #selector(chooseTool(_:)) { menuItem.state = PenTool.allCases[menuItem.tag] == session.settings.tool ? .on : .off }
         if action == #selector(chooseShape(_:)) { menuItem.state = ShapeKind.allCases[menuItem.tag] == session.settings.shape ? .on : .off }
         if action == #selector(chooseDefaultBackground(_:)) { menuItem.state = menuItem.representedObject as? String == session.defaultBackground ? .on : .off }
@@ -752,6 +814,7 @@ enum RibbonTab: Int, CaseIterable {
         return true
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        canvas.commitInlineEditors()
         canvas.cancelOperation(nil)
         do { try session.flush(); return true } catch { showError(error); return false }
     }

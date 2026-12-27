@@ -18,7 +18,7 @@ import org.json.JSONObject
 
 /** Exact source outlines remain separate from AndroidX authoring meshes. */
 object SharedStrokeCodec {
-    private data class Record(val json: JSONObject, var path: Path? = null, val visible: Boolean = true)
+    private class Record(val json: JSONObject, @Volatile var path: Path? = null, val visible: Boolean = true)
     private val records = WeakIdentityCache<Stroke,Record>()
     private val unit = SharedWorkspaceCodec.TO_SHARED.toFloat()
     // Display and export workers both draw outlines; one fill Paint per thread avoids per-stroke allocation.

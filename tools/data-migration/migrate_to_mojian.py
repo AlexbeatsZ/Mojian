@@ -442,6 +442,33 @@ def decode_notein_legacy_stroke(raw: str, fallback_id: str, stats: Counter[str])
     }
 
 
+import urllib.parse
+
+MAX_ZIP_MEMBER_BYTES = 256 * 1024 * 1024
+
+
+def _read_zip_member(archive: zipfile.ZipFile, member: str | zipfile.ZipInfo, limit: int = MAX_ZIP_MEMBER_BYTES) -> bytes:
+    info = member if isinstance(member, zipfile.ZipInfo) else archive.getinfo(member)
+    if info.file_size > limit:
+        raise ValueError(f"ZIP entry exceeds size limit: {info.filename}")
+    with archive.open(info) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"ZIP entry decompressed past size limit: {info.filename}")
+    return data
+
+
+def _safe_under(root: Path, *parts: str) -> Path:
+    base = root.resolve()
+    candidate = base
+    for part in parts:
+        candidate = candidate / part
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"Path escapes root: {'/'.join(parts)}")
+    return resolved
+
+
 @dataclass
 class NoteinSource:
     entry: zipfile.ZipInfo
@@ -486,8 +513,8 @@ class NoteinImporter:
                 if not entry.filename.lower().endswith(".in"):
                     continue
                 try:
-                    with zipfile.ZipFile(io.BytesIO(outer.read(entry))) as inner:
-                        meta = json.loads(inner.read("note_meta.json").decode("utf-8"))
+                    with zipfile.ZipFile(io.BytesIO(_read_zip_member(outer, entry))) as inner:
+                        meta = json.loads(_read_zip_member(inner, "note_meta.json").decode("utf-8"))
                     sources.append(
                         NoteinSource(
                             entry=entry,
@@ -532,18 +559,18 @@ class NoteinImporter:
             "children": [],
             "expanded": False,
         }
-        raw_container = outer.read(source.entry)
+        raw_container = _read_zip_member(outer, source.entry)
         with zipfile.ZipFile(io.BytesIO(raw_container)) as inner:
             names = inner.namelist()
             database_name = next(name for name in names if name.startswith("note_database_") and not name.endswith(("-shm", "-wal")))
-            database = inner.read(database_name)
+            database = _read_zip_member(inner, database_name)
             pdf_names = [name for name in names if name.lower().endswith(".pdf")]
             pdf_name = pdf_names[0] if pdf_names else None
-            pdf_bytes = inner.read(pdf_name) if pdf_name else None
+            pdf_bytes = _read_zip_member(inner, pdf_name) if pdf_name else None
             image_names = {Path(name).name: name for name in names if name.startswith("note_image_")}
             db_path = self._write_temp_database(database, source.note_id)
             try:
-                connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                connection = sqlite3.connect(f"file:{urllib.parse.quote(db_path.as_posix())}?mode=ro", uri=True)
                 connection.row_factory = sqlite3.Row
                 content = connection.execute("select * from NoteContentEntity limit 1").fetchone()
                 active_ids = json.loads(content["page_list"] or "[]") if content else []
@@ -1083,10 +1110,10 @@ class OneNoteImporter:
     def _import_page(
         self, notebook_id: str, descriptor: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        page_json = self.root / descriptor["json"]
+        page_json = _safe_under(self.root, descriptor["json"])
         source = json.loads(page_json.read_text(encoding="utf-8"))
         page_id = descriptor["id"]
-        metadata_path = self.root / 'enrichment' / f'{page_id}.json'
+        metadata_path = _safe_under(self.root, "enrichment", f"{page_id}.json")
         if metadata_path.is_file():
             metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
             # Position/size matching avoids ordinal drift when COM omits an
@@ -1171,12 +1198,12 @@ class OneNoteImporter:
                     "styleName": "正文",
                 }
             )
-        page_assets = self.root / "assets" / page_id
+        page_assets = _safe_under(self.root, "assets", page_id)
         candidates = []
         for attachment in source.get('objects', []):
             if attachment.get('kind') != 'Attachment' or attachment.get('mimeType') != 'application/pdf':
                 continue
-            path = page_assets / attachment['assetName']
+            path = _safe_under(page_assets, attachment['assetName'])
             if path not in self.pdf_fingerprints:
                 try:
                     with fitz.open(path) as pdf:
@@ -1186,7 +1213,7 @@ class OneNoteImporter:
                     self.pdf_fingerprints[path] = []
             candidates.extend(self.pdf_fingerprints[path])
         for object_source in source.get("objects", []):
-            source_asset = page_assets / object_source["assetName"]
+            source_asset = _safe_under(page_assets, object_source["assetName"])
             data = source_asset.read_bytes()
             asset = self.writer.write_asset(notebook_id, page_id, object_source["assetName"], data)
             kind = 1 if object_source.get("kind") == "Attachment" else 2
@@ -1238,7 +1265,7 @@ class OneNoteImporter:
 
         if not self.include_visual_fallbacks:
             return page, None
-        pdf_path = self.root / descriptor["pdf"]
+        pdf_path = _safe_under(self.root, descriptor["pdf"])
         if not pdf_path.is_file():
             self.stats["missing-pdf-fallbacks"] += 1
             return page, None

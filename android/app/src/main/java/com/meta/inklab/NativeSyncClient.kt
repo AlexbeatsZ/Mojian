@@ -13,6 +13,15 @@ enum class NativeSyncChoice { LOCAL, REMOTE, BOTH }
 /** One conflicted file; [action] is what taking the server's version does here: add, delete or modify. */
 data class NativeSyncConflictItem(val path: String, val action: String, val local: File?, val remote: File?, val summary: NativeSyncMerge.Summary?)
 
+private class LocalMutationBusyException : Exception()
+
+private object OfflineRecoveryTransport : NativeSyncTransport {
+    override fun manifest(cancelled: () -> Boolean): NativeSyncManifest = error("离线恢复不访问网络")
+    override fun upload(hash: String, source: File, cancelled: () -> Boolean) = error("离线恢复不访问网络")
+    override fun download(hash: String, destination: File, cancelled: () -> Boolean) = error("离线恢复不访问网络")
+    override fun commit(request: JSONObject, cancelled: () -> Boolean): NativeSyncManifest = error("离线恢复不访问网络")
+}
+
 class NativeSyncClient(
     root: File,
     endpoint: String,
@@ -158,8 +167,8 @@ class NativeSyncClient(
             // A missing or unmounted library must never publish the deletion of every folder.
             fun topLevelFolder(path: String, hash: String?) = hash == NativeSyncFiles.DIRECTORY && '/' !in path && !path.startsWith('.')
             val populated = scanned.any { topLevelFolder(it.key, it.value) } || EmptyFolderLibrary.hasVisibleFolder(root)
-            if (populated) check(localMutations.publishIfUnchanged(scanEpoch) { EmptyFolderLibrary.clearAfterObservation(root) }) {
-                "本地笔记在快照准备期间发生变化，下一轮重试"
+            if (populated && !localMutations.publishIfUnchanged(scanEpoch) { EmptyFolderLibrary.clearAfterObservation(root) }) {
+                throw LocalMutationBusyException()
             }
             val removesAllFolders = local.none { topLevelFolder(it.key, it.value) } &&
                 checkpoint.any { topLevelFolder(it.key, it.value.hash) }
@@ -230,10 +239,10 @@ class NativeSyncClient(
                 val request = JSONObject().put("workspaceId", workspaceId)
                     .put("deviceId", deviceId).put("operationId", UUID.randomUUID().toString())
                     .put("changes", JSONArray().apply { changes.forEach { put(it.json()) } })
-                check(localMutations.publishIfUnchanged(scanEpoch) {
+                if (!localMutations.publishIfUnchanged(scanEpoch) {
                     requireDeliberateDeletion()
                     NativeSyncFiles.atomicJson(outboxFile, request)
-                }) { "本地笔记在快照准备期间发生变化，下一轮重试" }
+                }) throw LocalMutationBusyException()
                 retryOutbox(cancelled)
             }
             if (incoming.isNotEmpty()) {
@@ -246,7 +255,9 @@ class NativeSyncClient(
                             .apply { contents[path]?.let { put("content", it) } })
                     }
                 }
-                check(localMutations.publishIfUnchanged(scanEpoch) { NativeSyncFiles.atomicJson(incomingFile, journal) }) { "本地笔记在接收准备期间发生变化，下一轮重试" }
+                if (!localMutations.publishIfUnchanged(scanEpoch) { NativeSyncFiles.atomicJson(incomingFile, journal) }) {
+                    throw LocalMutationBusyException()
+                }
                 if (!replayIncoming(applyOnIdle, cancelled, allowIdleDeferral = true)) return
             }
             persistState()
@@ -276,8 +287,11 @@ class NativeSyncClient(
             setStatus("本轮已同步")
         } catch (_: CancellationException) {
             setStatus("同步已暂停，下次继续")
-        } catch (_: NativeSyncVersionConflict) {
-            setStatus("远端已更新，下次同步重新检查；本地修改已保留")
+        } catch (_: LocalMutationBusyException) {
+            setStatus("本地有新保存，下一轮继续同步")
+        } catch (conflict: NativeSyncVersionConflict) {
+            if (conflict.code == "version_conflict") setStatus("远端已更新，下次同步重新检查；本地修改已保留")
+            else setStatus("同步提交被拒绝（${conflict.code}），本地修改已保留")
         } catch (error: Exception) {
             setStatus("同步未完成，本地修改已保留：${error.message}")
         } finally {
@@ -516,6 +530,16 @@ class NativeSyncClient(
             if (files.length() == 0) { check(incomingFile.delete()) { "无法清理接收日志" }; return true }
             NativeSyncFiles.atomicJson(incomingFile, journal)
         }
+        // If an unpublished idle-deferred batch saw local edits before anything was published,
+        // drop the unpublished deferral so normal sync planning runs JSON three-way merge instead
+        // of bypassing merge into a blocking manual conflict.
+        val activeAtStart = conflictMarker()?.second.orEmpty().toSet()
+        if (allowIdleDeferral && journal.optBoolean("waitingForIdle") && plannedReview.isEmpty() &&
+            activeAtStart.isEmpty() && changed.isNotEmpty() &&
+            prepared.none { it.expected != it.wanted && it.actual == it.wanted }) {
+            check(incomingFile.delete()) { "无法清理未发布延迟日志" }
+            return true
+        }
         val livePaths = prepared.map { it.path }
         val rollback = mutableListOf<PreparedIncoming>()
         try {
@@ -552,7 +576,8 @@ class NativeSyncClient(
             val deferredReview = (plannedReview intersect remaining) - changed.toSet()
             if ((runnable.isEmpty() && rollback.isEmpty()) || (remaining.isNotEmpty() && !canDefer)) {
                 if (runnable.isEmpty()) {
-                    if (deferredReview != plannedReview)
+                    journal.remove("waitingForIdle")
+                    if (deferredReview != plannedReview || canDefer)
                         NativeSyncFiles.atomicJson(incomingFile, journal.put("reviewPaths", JSONArray(deferredReview)))
                     if (canDefer) movePrepared(incomingFile, deferredFile)
                 }
@@ -584,9 +609,12 @@ class NativeSyncClient(
                     checkpoint.putAll(acknowledged)
                     completeConflictReview(settled)
                     if (remaining.isEmpty()) check(incomingFile.delete()) { "无法清理接收日志" }
-                    else NativeSyncFiles.atomicJson(incomingFile, journal.put("files", JSONObject().apply {
-                        remaining.forEach { path -> put(path, files.getJSONObject(path)) }
-                    }).put("reviewPaths", JSONArray(deferredReview)))
+                    else {
+                        journal.remove("waitingForIdle")
+                        NativeSyncFiles.atomicJson(incomingFile, journal.put("files", JSONObject().apply {
+                            remaining.forEach { path -> put(path, files.getJSONObject(path)) }
+                        }).put("reviewPaths", JSONArray(deferredReview)))
+                    }
                     if (remaining.isNotEmpty()) movePrepared(incomingFile, deferredFile)
                     executed = true
                 }
@@ -630,14 +658,35 @@ class NativeSyncClient(
         val library = FolderLibrary(root)
         val done = mutableSetOf<String>()
         fun depth(path: String) = path.count { it == '/' }
-        items.filter { it.wanted == null && it.actual != null }.forEach { old ->
-            val renamed = items.firstOrNull { it !== old && it.wanted != null && it.actual == null && it.path.equals(old.path, ignoreCase = true) } ?: return@forEach
+        items.filter { it.wanted == null && it.actual != null }.sortedBy { depth(it.path) }.forEach { old ->
+            if (old.path in done) return@forEach
+            val renamed = items.firstOrNull { it !== old && it.path !in done && it.wanted != null && it.actual == null &&
+                it.path.equals(old.path, ignoreCase = true) && (old.actual == NativeSyncFiles.DIRECTORY) == (it.wanted == NativeSyncFiles.DIRECTORY) } ?: return@forEach
+            if (!old.target.exists() && renamed.target.exists()) {
+                done += old.path
+                if (renamed.wanted == old.actual) done += renamed.path
+                return@forEach
+            }
             val temporary = File(old.target.parentFile, ".mojian-case-${UUID.randomUUID()}.tmp")
             movePrepared(old.target, temporary); movePrepared(temporary, renamed.target)
             done += old.path
             if (renamed.wanted == old.actual) done += renamed.path
             else renamed.replacement?.let { movePrepared(it, renamed.target); done += renamed.path }
             hashCache.invalidate(old.path); hashCache.invalidate(renamed.path)
+            if (old.actual == NativeSyncFiles.DIRECTORY) {
+                val oldPrefix = old.path + "/"
+                val newPrefix = renamed.path + "/"
+                items.filter { it.path.startsWith(oldPrefix) && it.wanted == null && it.actual != null }.forEach { childOld ->
+                    val suffix = childOld.path.removePrefix(oldPrefix)
+                    val childNew = items.firstOrNull { it.path == newPrefix + suffix && it.wanted != null && it.actual == null }
+                    if (childNew != null) {
+                        done += childOld.path
+                        if (childNew.wanted == childOld.actual) done += childNew.path
+                        else if (childNew.replacement != null) { movePrepared(childNew.replacement, childNew.target); done += childNew.path }
+                        hashCache.invalidate(childOld.path); hashCache.invalidate(childNew.path)
+                    }
+                }
+            }
         }
         items.filter { it.path !in done && it.wanted == NativeSyncFiles.DIRECTORY }.sortedBy { depth(it.path) }.forEach { item ->
             if (NativeSyncFiles.isBlob(item.actual)) check(item.target.delete()) { "无法替换为文件夹：${item.path}" }
@@ -645,6 +694,12 @@ class NativeSyncClient(
         }
         items.filter { it.path !in done && NativeSyncFiles.isBlob(it.wanted) }.forEach { item ->
             item.target.parentFile?.mkdirs()
+            if (item.actual == null) {
+                val siblings = item.target.parentFile?.list().orEmpty()
+                check(siblings.none { it.equals(item.target.name, ignoreCase = true) && it != item.target.name }) {
+                    "大小写冲突阻止覆盖本地文件：${item.path}"
+                }
+            }
             if (item.actual == NativeSyncFiles.DIRECTORY) check(item.target.delete()) { "文件夹不为空，无法替换为文件：${item.path}" }
             item.backup?.let { backup -> library.previousFile(item.target).also { it.parentFile!!.mkdirs() }.let { movePrepared(backup, it) } }
             item.replacement?.let { movePrepared(it, item.target) }
@@ -774,6 +829,9 @@ class NativeSyncClient(
     companion object {
         private const val REMOTE = "remote"
         private const val MERGE_LIMIT = 24L * 1024 * 1024
+        fun forLocalRecovery(root: File, endpoint: String = NativeSyncConfiguration.DEFAULT_ENDPOINT,
+            statusChanged: (String) -> Unit = {}): NativeSyncClient =
+            NativeSyncClient(root, endpoint, "offline-recovery-placeholder-token", statusChanged, OfflineRecoveryTransport)
         fun validPath(path: String) = NativeSyncFiles.validPath(path)
         fun requireDedicatedWorkspace(root: File) = NativeSyncConfiguration.requireDedicatedWorkspace(root)
         fun cloneWorkspace(source: File, target: File) = NativeSyncConfiguration.cloneWorkspace(source, target)

@@ -3,9 +3,9 @@ name: Mojian client contracts
 on:
   push:
     branches: [master]
-    paths: ['android/**', 'mojian/**', 'macos/**', 'shared/**', '.github/workflows/clients.yml']
+    paths: ['android/**', 'mojian/**', 'macos/**', 'shared/**', 'sync-server/**', 'tools/**', '.github/workflows/clients.yml']
   pull_request:
-    paths: ['android/**', 'mojian/**', 'macos/**', 'shared/**', '.github/workflows/clients.yml']
+    paths: ['android/**', 'mojian/**', 'macos/**', 'shared/**', 'sync-server/**', 'tools/**', '.github/workflows/clients.yml']
   workflow_dispatch:
 
 permissions:

@@ -72,18 +72,19 @@ internal object NativeSyncFiles {
 
     /** The folder-library v3 path policy, identical to sync-server/protocol.mjs. */
     fun validPath(path: String): Boolean {
-        if (path.isEmpty() || path.length >= 1000 || '\r' in path || '\n' in path || path.endsWith(".previous") || path.endsWith(".tmp") ||
+        if (path.isEmpty() || path.length >= 1000 || path != java.text.Normalizer.normalize(path, java.text.Normalizer.Form.NFC) ||
+            '\r' in path || '\n' in path || path.endsWith(".previous") || path.endsWith(".tmp") ||
             path.contains(".tmp-") || path.contains("-sync-conflict-")) return false
         val parts = path.split('/')
         if (!parts.all(::storableName)) return false
         if (legacyPath.matches(path)) return true
         if (parts[0] == ".mojian") return parts.size <= 4 && (parts.size < 2 || parts[1] == "assets")
-        return parts.all { !it.startsWith('.') || it == FolderNames.DESCRIPTOR }
+        return parts.dropLast(1).all { !it.startsWith('.') } && (!parts.last().startsWith('.') || parts.last() == FolderNames.DESCRIPTOR)
     }
     fun validHash(hash: String) = Regex("^[a-f0-9]{64}$").matches(hash)
 
     /** Files that may exist on the server: pages, folder descriptors and page assets. */
-    fun isLibraryFile(path: String) = path.endsWith(FolderNames.PAGE_EXTENSION) || path == FolderNames.DESCRIPTOR ||
+    fun isLibraryFile(path: String) = path.endsWith(FolderNames.PAGE_EXTENSION) ||
         path.endsWith("/" + FolderNames.DESCRIPTOR) || (path.startsWith(".mojian/assets/") && path.split('/').size == 4)
 
     /** Device-local or temporary names that never synchronize and are not reported. */

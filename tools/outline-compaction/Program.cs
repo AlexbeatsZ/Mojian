@@ -30,11 +30,26 @@ static int Run(string[] args)
     }
     // --skip <page id> (repeatable): pages another device has edited but not yet synced must not be
     // rewritten here, or both sides change the same file and native sync records a conflict.
-    var skip = args.Select((value, i) => (value, i)).Where(pair => pair.value == "--skip" && pair.i + 1 < args.Length)
-        .Select(pair => args[pair.i + 1] + ".json").ToHashSet(StringComparer.Ordinal);
+    var skipIds = args.Select((value, i) => (value, i)).Where(pair => pair.value == "--skip" && pair.i + 1 < args.Length)
+        .Select(pair => args[pair.i + 1]).ToHashSet(StringComparer.Ordinal);
     var packPoints = args.Contains("--pack-points");
     var results = OutlineCompaction.CompactLibrary(root, (long)(minimumMb * 1024 * 1024), write,
-        path => !skip.Contains(Path.GetFileName(path)), packPoints);
+        path =>
+        {
+            if (skipIds.Count == 0) return true;
+            var name = Path.GetFileName(path);
+            if (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && skipIds.Contains(Path.GetFileNameWithoutExtension(name))) return false;
+            if (name.EndsWith(".mojian", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var id = PageFileFormat.ReadHead(path).Id;
+                    if (id != null && skipIds.Contains(id)) return false;
+                }
+                catch { return false; }
+            }
+            return true;
+        }, packPoints);
     long before = 0, after = 0; int pages = 0, strokes = 0, unmatched = 0, packed = 0;
     foreach (var (path, result, bytesBefore, bytesAfter) in results.OrderByDescending(r => r.BytesBefore))
     {

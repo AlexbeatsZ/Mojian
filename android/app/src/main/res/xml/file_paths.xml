@@ -3,4 +3,5 @@
     <files-path name="notebook-assets" path="notebooks/" />
     <external-path name="shared-notebook-assets" path="Documents/Mojian/notebooks/" />
     <cache-path name="clipboard-images" path="clipboard/" />
+    <cache-path name="shared-open" path="shared-open/" />
 </paths>

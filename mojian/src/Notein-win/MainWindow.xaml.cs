@@ -204,7 +204,8 @@ public partial class MainWindow : Window
         var syncTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         syncTimer.Tick += (_, _) =>
         {
-            if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed ||
+            if (_pageMetadataSavePending || _nativeSyncRunning ||
+                System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed ||
                 System.Windows.Input.Stylus.CurrentStylusDevice?.InAir == false ||
                 Keyboard.FocusedElement is System.Windows.Controls.TextBox) return;
             try { ViewModel.RefreshSharedWorkspace(); }
@@ -788,7 +789,8 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true) return;
         if (dialog.CreationMode == PageCreationMode.Page)
         {
-            ViewModel.AddPage(dialog.PageTitle, dialog.PageAppearance);
+            try { ViewModel.AddPage(dialog.PageTitle, dialog.PageAppearance); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, "新建页面失败", MessageBoxButton.OK, MessageBoxImage.Error); }
             return;
         }
 
@@ -1536,6 +1538,8 @@ public partial class MainWindow : Window
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
         if (ViewModel.NativeSyncRecoveryRequired) return;
+        LeftCanvas.CommitPendingTitle();
+        RightCanvas.CommitPendingTitle();
         try { ViewModel.SaveAll(); }
         catch (Exception error)
         {

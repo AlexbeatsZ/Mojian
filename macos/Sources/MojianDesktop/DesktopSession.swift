@@ -31,6 +31,7 @@ import MojianCore
     private var collapsed = Set<String>()
     var changed: (() -> Void)?
     var onError: ((Error) -> Void)?
+    var onLocalSaved: (() -> Void)?
     private(set) var dirty = false
     private(set) var saveError: Error?
     private var generation = 0
@@ -163,6 +164,13 @@ import MojianCore
     func toggleCollapsed(_ id: String) {
         if collapsed.remove(id) == nil { collapsed.insert(id) }; savePreferences()
     }
+    func collapseAllFolders() {
+        for owner in notebooks {
+            collapsed.insert(owner.id)
+            for s in owner.allSections { collapsed.insert(s.id) }
+        }
+        savePreferences()
+    }
     var active: ToolPreset { presets.first { $0.id == activePreset } ?? presets[0] }
     func apply(_ preset: ToolPreset) {
         activePreset = preset.id; preset.apply(to: &settings); savePreferences(); changed?()
@@ -180,7 +188,9 @@ import MojianCore
         presets.insert(preset, at: index); mouseWriting = true; apply(preset)
     }
     func viewport() -> Viewport {
-        guard let id = page?.id, let values = preferences.array(forKey: preferenceKey + ":view:" + id) as? [Double], values.count == 3 else { return Viewport(scale: 1, x: 32, y: 24) }
+        guard let id = page?.id, let values = preferences.array(forKey: preferenceKey + ":view:" + id) as? [Double], values.count == 3 else {
+            return Viewport(scale: 1, x: showSectionPane ? 220 : 32, y: 24)
+        }
         return Viewport(scale: values[0], x: values[1], y: values[2])
     }
     func remember(_ viewport: Viewport) {
@@ -252,6 +262,7 @@ import MojianCore
             case .success(let assets):
                 for name in assets { self.stagedAssets[name] = nil }
                 if self.generation == current { self.dirty = false; self.libraryDirty = false }; self.saveError = nil
+                self.onLocalSaved?()
             case .failure(let error): self.saveError = error; self.dirty = true
             }
             self.changed?()
@@ -259,12 +270,14 @@ import MojianCore
     }
     /// Navigation and close are refused when the pending canonical snapshot cannot be saved.
     func flush() throws {
+        let hadDirty = dirty
         delayedSave?.cancel(); delayedSave = nil; completionEpoch += 1
         do {
             let library: JSON? = libraryDirty ? .array(notebooks.map(\.json)) : nil
             try writer.flush(dirty ? document : nil, library: library, assets: stagedAssets, generation: generation)
             stagedAssets.removeAll()
             dirty = false; libraryDirty = false; saveError = nil; savePreferences()
+            if hadDirty { onLocalSaved?() }
         } catch { saveError = error; dirty = true; changed?(); throw error }
     }
     func undo() {
@@ -289,7 +302,7 @@ import MojianCore
         if let expanded = tree.expandedFolderID { collapsed.remove(expanded) }
         try bindLibrary(store.loadLibrary(), pageID: tree.openedPageID ?? page?.id, fallback: false, preserveDocument: true)
         for id in tree.deletedPageIDs { histories[id] = nil; inactiveHistoryBases[id] = nil }
-        savePreferences(); changed?()
+        savePreferences(); changed?(); onLocalSaved?()
     }
 
     private func reowned(_ document: PageDocument, by owner: String) -> PageDocument {

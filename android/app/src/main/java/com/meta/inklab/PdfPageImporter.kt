@@ -25,7 +25,7 @@ class PdfPageImporter(private val repository: PageContentRepository, private val
                     for (index in 0 until renderer.pageCount) {
                         renderer.openPage(index).use { page ->
                             val assetName = "${UUID.randomUUID()}-pdf-page-${index + 1}.png"
-                            renderPage(page, File(repository.assetDirectory(notebookId, pageId), assetName))
+                            renderPage(page, notebookId, pageId, assetName)
                             sheets += ImportedPdfSheet(index + 1, page.width.toFloat(), page.height.toFloat(), assetName)
                         }
                     }
@@ -41,7 +41,7 @@ class PdfPageImporter(private val repository: PageContentRepository, private val
         }
     }
 
-    private fun renderPage(page: PdfRenderer.Page, destination: File) {
+    private fun renderPage(page: PdfRenderer.Page, notebookId: String, pageId: String, assetName: String) {
         val largestSide = max(page.width, page.height).coerceAtLeast(1)
         val scale = minOf(2f, MAX_RENDER_SIDE_PX / largestSide.toFloat())
         val width = (page.width * scale).roundToInt().coerceAtLeast(1)
@@ -50,8 +50,7 @@ class PdfPageImporter(private val repository: PageContentRepository, private val
         try {
             Canvas(bitmap).drawColor(Color.WHITE)
             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            destination.parentFile?.mkdirs()
-            destination.outputStream().buffered().use { output ->
+            repository.writeAsset(notebookId, pageId, assetName) { output ->
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "PDF 页面图像写入失败" }
             }
         } finally {

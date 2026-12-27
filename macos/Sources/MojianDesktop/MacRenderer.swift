@@ -82,7 +82,22 @@ final class MacRenderer {
         if item["vectorPath"].string.isEmpty, item["brushProfile"].string != "shape-v1", item["kind"].number() == 0 { return 1 }
         return min(1, max(0, item["opacityPercent"].number(100) / 100))
     }
-    func drawPaper(_ page: Page, in c: CGContext, visible: CGRect, scale: Double = 1, printing: Bool = false, hidePattern: Bool = false) {
+    static let titleFont = NSFont.systemFont(ofSize: 23, weight: .semibold)
+
+    /// Tight rendered bounding box of the page title in document coordinates so clicking elsewhere
+    /// on the top of the page never accidentally activates inline title editing.
+    func titleDocumentBounds(for page: Page) -> CGRect {
+        let maxWidth = max(48.0, page.width - 48.0)
+        let text = page.title
+        let measured = text.isEmpty
+            ? CGSize(width: 48, height: 28)
+            : (text as NSString).size(withAttributes: [.font: Self.titleFont])
+        let width = min(maxWidth, max(48.0, ceil(measured.width) + 8.0))
+        let height = max(28.0, ceil(measured.height) + 4.0)
+        return CGRect(x: 24, y: 20, width: width, height: height)
+    }
+
+    func drawPaper(_ page: Page, in c: CGContext, visible: CGRect, scale: Double = 1, printing: Bool = false, hidePattern: Bool = false, hideTitle: Bool = false) {
         let gap = catalog["a4PageGap"].number(32), h = page.height, w = page.width
         let legacy = page.id.hasPrefix("page-notein-") || page.id.hasPrefix("page-onenote-")
         let continuous = legacy && page.paper != "PDF"
@@ -112,12 +127,13 @@ final class MacRenderer {
             }
             c.restoreGState()
         }
-        if page.view["pageTitleVisible"].bool(true) {
-            (page.title as NSString).draw(in: CGRect(x: 24, y: 20, width: w - 48, height: 38), withAttributes: [.font: NSFont.systemFont(ofSize: 23, weight: .semibold), .foregroundColor: printing ? NSColor.black : page.dark ? NSColor.white : NSColor.black])
+        if !hideTitle && page.view["pageTitleVisible"].bool(true) {
+            (page.title as NSString).draw(in: CGRect(x: 24, y: 20, width: w - 48, height: 38), withAttributes: [.font: Self.titleFont, .foregroundColor: printing ? NSColor.black : page.dark ? NSColor.white : NSColor.black])
         }
     }
-    func draw(_ d: PageDocument, page: Page, in c: CGContext, visible: CGRect, printing: Bool = false) {
+    func draw(_ d: PageDocument, page: Page, in c: CGContext, visible: CGRect, printing: Bool = false, hidingTextID: String? = nil) {
         for (category, item, bounds) in scene where bounds.intersects(visible) {
+            if category == "textItems", let hidingTextID, item["id"].string == hidingTextID { continue }
             c.saveGState()
             if category == "strokes", let path = paths[item["id"].string] {
                 c.setFillColor(inkColor(item, page: page, printing: printing).cgColor); c.setAlpha(opacity(item)); c.addPath(path); c.fillPath(using: InkPath.fillRule(item))

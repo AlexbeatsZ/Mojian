@@ -18,14 +18,23 @@ class PageWriteQueue {
     private val tickets = AtomicLong()
     private val latest = java.util.concurrent.ConcurrentHashMap<String,Long>()
     private val failures = java.util.concurrent.ConcurrentHashMap<String,Exception>()
+    private val failedJobs = java.util.concurrent.ConcurrentHashMap<String,FailedJob>()
     private val revisions = mutableMapOf<String,Long>() // worker-owned
     val isIdle get() = pending.get() == 0
     val hasFailures get() = failures.isNotEmpty()
 
+    private class FailedJob(
+        val repository: PageContentRepository,
+        val live: PageInsertDocument,
+        val snapshot: PageInsertDocument,
+        val saved: () -> Unit,
+        val failed: (Exception) -> Unit,
+    )
+
     fun submit(repository: PageContentRepository, live: PageInsertDocument, snapshot: PageInsertDocument,
         saved: () -> Unit = {}, failed: (Exception)->Unit) {
         pending.incrementAndGet()
-        val key = "${repository.root}/${live.notebookId}/${live.pageId}"
+        val key = "${repository.root}/${live.pageId}"
         val ticket = tickets.incrementAndGet()
         latest[key] = ticket
         executor.execute {
@@ -34,6 +43,7 @@ class PageWriteQueue {
                 synchronized(live) {
                     snapshot.diskStamp = live.diskStamp
                     snapshot.diskFingerprint = live.diskFingerprint
+                    if (snapshot.baseSharedSource == null) snapshot.baseSharedSource = live.baseSharedSource ?: live.sharedSource
                     snapshot.sharedSource.put("revision",maxOf(revisions[key] ?: 0L, live.sharedSource.optLong("revision")))
                 }
                 val originalSource = snapshot.sharedSource
@@ -42,24 +52,46 @@ class PageWriteQueue {
                 synchronized(live) {
                     live.diskStamp = snapshot.diskStamp
                     live.diskFingerprint = snapshot.diskFingerprint
+                    live.baseSharedSource = snapshot.sharedSource
                     if(live.sharedSource === originalSource) live.sharedSource = snapshot.sharedSource
                 }
                 failures.remove(key)
+                failedJobs.remove(key)
                 saved()
             } catch(error: Exception) {
                 failures[key] = error
+                failedJobs[key] = FailedJob(repository, live, snapshot, saved, failed)
                 failed(error)
             } finally { pending.decrementAndGet() }
         }
     }
 
+    /** Retries any failed snapshot still awaiting persistence. */
+    fun retryFailed() {
+        failedJobs.values.toList().forEach { job ->
+            submit(job.repository, job.live, job.snapshot, job.saved, job.failed)
+        }
+    }
+
+    /** Clears failure latches for pages removed or after a full workspace reload. */
+    fun clearFailures(pageId: String? = null) {
+        if (pageId == null) {
+            failures.clear()
+            failedJobs.clear()
+        } else {
+            failures.keys.filter { it.endsWith("/$pageId") }.forEach { failures.remove(it); failedJobs.remove(it) }
+        }
+    }
+
     fun flush() {
+        if (failedJobs.isNotEmpty()) retryFailed()
         executor.submit {}.get()
         failures.values.firstOrNull()?.let { throw it }
     }
 
     /** Bounded flush for the UI thread; false means writes are still running on the worker. */
     fun flush(timeoutMillis: Long): Boolean {
+        if (failedJobs.isNotEmpty()) retryFailed()
         try { executor.submit {}.get(timeoutMillis, TimeUnit.MILLISECONDS) }
         catch (_: TimeoutException) { return false }
         failures.values.firstOrNull()?.let { throw it }

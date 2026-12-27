@@ -232,9 +232,17 @@ actor MacSync {
             remote = try await nextManifest(through: transport)
         }
         guard let state else { throw MojianError.invalid("双向同步丢失了本地检查点") }
-        let snapshot = try scan()
+        var snapshot = try scan()
         try CanonicalStore.validateWritableFolderTree(root)
-        let plan = try await plan(snapshot: snapshot, baseline: state.manifest, remote: remote, through: transport)
+        var plan = try await plan(snapshot: snapshot, baseline: state.manifest, remote: remote, through: transport)
+        if !plan.merged.isEmpty && plan.conflicts.isEmpty {
+            let mergedHashes = plan.merged.mapValues { MacSyncFiles.digest($0) }
+            try await applyMerged(plan.merged, snapshot: snapshot, apply: apply)
+            snapshot = try scan()
+            try CanonicalStore.validateWritableFolderTree(root)
+            plan = try await self.plan(snapshot: snapshot, baseline: state.manifest, remote: remote,
+                                       through: transport, autoMergedHashes: mergedHashes)
+        }
         if !plan.conflicts.isEmpty {
             try await saveConflict(paths: plan.conflicts, snapshot: snapshot, outbox: nil, remote: remote, through: transport)
         }
@@ -345,9 +353,9 @@ private struct MacSyncSnapshot: Sendable {
     struct File: Sendable { var hash: String; var stamp: MacSyncStamp }
 
     var epoch: UInt64
-    var rootStamp: MacSyncStamp
+    var rootListing: Set<String>
     var files: [String: File] = [:]
-    var directories: [String: MacSyncStamp] = [:]
+    var directories: [String: Set<String>] = [:]
     var skipped: [String: String] = [:]
     var containsUnverifiedContent: Bool { !skipped.isEmpty }
 
@@ -397,19 +405,20 @@ private extension MacSync {
     func scan(verifyAll: Bool = false) throws -> MacSyncSnapshot {
         try CanonicalStore.requireStructureReady(root)
         guard let epoch = mutations.epoch else { throw MacSyncError.busy }
-        var snapshot = MacSyncSnapshot(epoch: epoch, rootStamp: try MacSyncStamp(root, directory: true))
+        var snapshot = MacSyncSnapshot(epoch: epoch, rootListing: try MacSyncFiles.trackedListing(root, relative: ""))
         var folded = [String: String]()
 
         func walk(_ relative: String, depth: Int) throws {
             try Task.checkCancellation()
             guard depth < 64 else { throw MojianError.invalid("笔记文件夹层级过深：\(relative)") }
             let folder = relative.isEmpty ? root : try MacSyncFiles.checked(relative, root: root)
-            for name in try fm.contentsOfDirectory(atPath: folder.path) {
+            for rawName in try fm.contentsOfDirectory(atPath: folder.path) {
                 try Task.checkCancellation()
+                let name = rawName.precomposedStringWithCanonicalMapping
                 guard name != ".stfolder" else { throw MojianError.invalid("同步文件夹含 Syncthing 标记") }
                 let path = relative.isEmpty ? name : relative + "/" + name
                 if MacSyncFiles.ignored(path) { continue }
-                let url = folder.appendingPathComponent(name)
+                let url = folder.appendingPathComponent(rawName)
                 let type = try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
                 if type == .typeSymbolicLink {
                     throw MojianError.invalid("同步文件夹含符号链接：\(path)")
@@ -431,11 +440,11 @@ private extension MacSync {
                 guard folded.updateValue(path, forKey: key) == nil else {
                     throw MojianError.invalid("本地笔记库含仅大小写或组合方式不同的同名项目：\(path)")
                 }
-                let stamp = try MacSyncStamp(url, directory: directory)
                 if directory {
-                    snapshot.directories[path] = stamp
+                    snapshot.directories[path] = try MacSyncFiles.trackedListing(url, relative: path)
                     try walk(path, depth: depth + 1)
                 } else {
+                    let stamp = try MacSyncStamp(url, directory: false)
                     let known = verifyAll || state?.stamps[path] != stamp ? nil : state?.manifest.files[path]?.hash
                     snapshot.files[path] = .init(hash: try known ?? MacSyncFiles.hash(url), stamp: stamp)
                 }
@@ -450,10 +459,10 @@ private extension MacSync {
 
     nonisolated static func preflight(_ snapshot: MacSyncSnapshot, root: URL) throws {
         try CanonicalStore.requireStructureReady(root)
-        guard try MacSyncStamp(root, directory: true) == snapshot.rootStamp else { throw MacSyncError.busy }
-        for (path, stamp) in snapshot.directories {
+        guard try MacSyncFiles.trackedListing(root, relative: "") == snapshot.rootListing else { throw MacSyncError.busy }
+        for (path, listing) in snapshot.directories {
             let target = try MacSyncFiles.checked(path, root: root)
-            guard try MacSyncStamp(target, directory: true) == stamp else { throw MacSyncError.busy }
+            guard try MacSyncFiles.trackedListing(target, relative: path) == listing else { throw MacSyncError.busy }
         }
         for (path, file) in snapshot.files {
             let target = try MacSyncFiles.checked(path, root: root)
@@ -464,11 +473,29 @@ private extension MacSync {
     struct Plan {
         var outgoing: [String: String?] = [:]
         var incoming: [String: MacSyncChange] = [:]
+        var merged: [String: Data] = [:]
         var conflicts = Set<String>()
     }
 
+    func applyMerged(_ merged: [String: Data], snapshot: MacSyncSnapshot, apply: Apply) async throws {
+        let root = root, mutations = mutations
+        let staged: [(URL, Data)] = try merged.keys.sorted().map { path in
+            (try MacSyncFiles.checked(path, root: root), merged[path]!)
+        }
+        let action: @Sendable () throws -> Void = {
+            try Task.checkCancellation()
+            try mutations.publish(ifUnchanged: snapshot.epoch) {
+                try Self.preflight(snapshot, root: root)
+                for (target, data) in staged {
+                    try MacSyncFiles.atomic(data, to: target)
+                }
+            }
+        }
+        try await apply(action)
+    }
+
     func plan(snapshot: MacSyncSnapshot, baseline: MacSyncManifest, remote: MacSyncManifest,
-              through transport: any MacSyncTransport) async throws -> Plan {
+              through transport: any MacSyncTransport, autoMergedHashes: [String: String] = [:]) async throws -> Plan {
         let local = snapshot.identities, base = baseline.identities, target = remote.identities
         var plan = Plan()
         var sharedDeletions = Set<String>()
@@ -484,11 +511,44 @@ private extension MacSync {
                 if current == nil, previous != nil { sharedDeletions.insert(path) }
                 continue
             }
+            if let mergedHash = autoMergedHashes[path], current == mergedHash {
+                plan.outgoing[path] = .some(current)
+                continue
+            }
             if current == previous {
                 plan.incoming[path] = .init(expectedHash: current, targetHash: next)
             } else if next == previous && remote.files[path]?.version == baseline.files[path]?.version {
                 // A directory inferred from child paths has never been explicitly committed.
                 if current != nil || remote.files[path]?.identity != nil { plan.outgoing[path] = .some(current) }
+            } else if let prevHash = previous, prevHash != MacSyncFiles.directory,
+                      let curHash = current, curHash != MacSyncFiles.directory,
+                      let nextHash = next, nextHash != MacSyncFiles.directory,
+                      trackedID(at: path) {
+                // Attempt 3-way structural JSON merge before declaring a conflict.
+                let baseURL = try await download(prevHash, through: transport)
+                let remoteURL = try await download(nextHash, through: transport)
+                let localURL = try MacSyncFiles.checked(path, root: root)
+                if let baseData = try? Data(contentsOf: baseURL),
+                   let localData = try? Data(contentsOf: localURL),
+                   let remoteData = try? Data(contentsOf: remoteURL) {
+                    let result = MacSyncMerge.mergeFile(base: baseData, local: localData, remote: remoteData, path: path)
+                    switch result.outcome {
+                    case .remote:
+                        plan.incoming[path] = .init(expectedHash: current, targetHash: next)
+                        continue
+                    case .local:
+                        plan.outgoing[path] = .some(current)
+                        continue
+                    case .merged:
+                        if let data = result.data {
+                            plan.merged[path] = data
+                            continue
+                        }
+                    case .conflict:
+                        break
+                    }
+                }
+                plan.conflicts.insert(path)
             } else {
                 plan.conflicts.insert(path)
             }

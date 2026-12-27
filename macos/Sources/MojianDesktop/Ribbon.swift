@@ -11,9 +11,45 @@ extension MacWindow {
     }
     func rebuildRibbon() {
         for view in ribbonStack.arrangedSubviews { view.removeFromSuperview() }
-        keyed = keyed.filter { ["addSection", "addPage"].contains($0.key) }; presetButtons.removeAll()
+        keyed = keyed.filter { ["addSection", "addPage", "collapseAll", "floatingZoom", "floatingZoomLock"].contains($0.key) }; presetButtons.removeAll()
         for view in items(for: tab) { ribbonStack.addArrangedSubview(view) }
+        rebuildFloatingToolbar()
         updateRibbonState()
+    }
+    func rebuildFloatingToolbar() {
+        for view in floatingToolStack.arrangedSubviews { view.removeFromSuperview() }
+        floatingPresetButtons.removeAll()
+        func toolBtn(_ icon: String, tip: String, tint: NSColor = Palette.text, _ action: @escaping (MacWindow, RibbonButton) -> Void) -> RibbonButton {
+            let b = RibbonButton(icon: icon, tip: tip, size: NSSize(width: 34, height: 34), iconSize: 18, tint: tint) { [weak self] btn in
+                if let self { action(self, btn) }
+            }
+            b.cornerRadius = 8
+            return b
+        }
+        let undoBtn = toolBtn("arrow_undo", tip: "撤销") { w, _ in w.performUndo(nil) }
+        floatingPresetButtons["__undo"] = undoBtn
+        floatingToolStack.addArrangedSubview(undoBtn)
+        let selectBtn = toolBtn("cursor", tip: "选择对象（鼠标与触控板）") { w, _ in
+            w.session.mouseWriting = false; w.session.savePreferences(); w.updateRibbonState()
+        }
+        floatingPresetButtons["__select"] = selectBtn
+        floatingToolStack.addArrangedSubview(selectBtn)
+        for tool in [PenTool.lasso, .eraser, .highlighter, .pen, .shape, .hand] {
+            for preset in session.presets where preset.tool == tool {
+                let tint = [.pen, .highlighter].contains(preset.tool) ? Palette.ink(preset.color) : Palette.text
+                let b = RibbonButton(icon: preset.icon, tip: preset.title, size: NSSize(width: 34, height: 34), iconSize: 18, tint: tint) { [weak self] btn in
+                    self?.pressPreset(preset.id, btn)
+                }
+                b.showsCaret = preset.hasFlyout
+                b.cornerRadius = 8
+                floatingPresetButtons[preset.id] = b
+                floatingToolStack.addArrangedSubview(b)
+            }
+        }
+        let bgBtn = toolBtn("rule_lines", tip: "设置背景格式") { w, b in w.showBackgrounds(b) }
+        floatingToolStack.addArrangedSubview(bgBtn)
+        let clearBtn = toolBtn("delete_dismiss", tip: "清纸") { w, _ in w.clearPage(nil) }
+        floatingToolStack.addArrangedSubview(clearBtn)
     }
     private func command(_ key: String, _ icon: String, _ tip: String, tint: NSColor = Palette.text, _ action: @escaping (MacWindow, RibbonButton) -> Void) -> RibbonButton {
         let button = RibbonButton(icon: icon, tip: tip, tint: tint) { [weak self] b in if let self { action(self, b) } }
@@ -193,7 +229,7 @@ extension MacWindow {
         }
         menu.popUp(positioning: nil, at: CGPoint(x: 0, y: button.bounds.height + 2), in: button)
     }
-    private func showZoomPresets(_ button: RibbonButton) {
+    func showZoomPresets(_ button: RibbonButton) {
         let menu = NSMenu(), current = Int((canvas.viewport.scale * 100).rounded())
         for percent in [50, 75, 100, 125, 150, 200, 400, 800, 1600, 3200, 6400] {
             let entry = NSMenuItem(title: "\(percent)%", action: #selector(chooseZoom(_:)), keyEquivalent: ""); entry.target = self; entry.tag = percent
@@ -232,6 +268,11 @@ extension MacWindow {
     func updateRibbonState() {
         let editable = session.canEdit, texts = selectedTexts()
         for (id, button) in presetButtons { button.isSelected = id == session.activePreset && session.mouseWriting }
+        for (id, button) in floatingPresetButtons {
+            if id == "__undo" { button.isEnabled = editable && session.canUndo }
+            else if id == "__select" { button.isSelected = !session.mouseWriting }
+            else { button.isSelected = id == session.activePreset && session.mouseWriting }
+        }
         keyed["mouseSelect"]?.isSelected = !session.mouseWriting
         keyed["undo"]?.isEnabled = editable && session.canUndo; keyed["redo"]?.isEnabled = editable && session.canRedo
         for key in ["paste", "insertText", "insertImage", "background", "viewBackground", "clear", "titleHidden"] { keyed[key]?.isEnabled = editable }
@@ -244,11 +285,19 @@ extension MacWindow {
         keyed["alignCenter"]?.isSelected = alignment == "Center"; keyed["alignRight"]?.isSelected = alignment == "Right"
         keyed["fontSize"]?.text = texts.first.map { "\(Int($0["fontSize"].number(16)))" } ?? "16"
         keyed["zoomLock"]?.isSelected = session.settings.pinchLocked
+        keyed["floatingZoomLock"]?.isSelected = session.settings.pinchLocked
+        keyed["floatingZoomLock"]?.icon = session.settings.pinchLocked
+            ? FluentIcon.image("lock_closed", size: 17, tint: Palette.accent)
+            : FluentIcon.symbol("lock.open", size: 16, tint: Palette.text)
         keyed["titleHidden"]?.isSelected = !(session.displayPage?.view["pageTitleVisible"].bool(true) ?? true)
         keyed["dark"]?.isSelected = session.dark
         keyed["addPage"]?.isEnabled = session.canManageFolders && session.selectedFolder != nil
         keyed["addSection"]?.isEnabled = session.canManageFolders
         updateZoomLabel()
     }
-    func updateZoomLabel() { keyed["zoom"]?.text = "\(Int((canvas.viewport.scale * 100).rounded()))%" }
+    func updateZoomLabel() {
+        let pct = "\(Int((canvas.viewport.scale * 100).rounded()))%"
+        keyed["zoom"]?.text = pct
+        keyed["floatingZoom"]?.text = pct
+    }
 }

@@ -139,7 +139,13 @@ internal static class NativeSyncMerge
         if (Equal(remote, @base)) return local;
         if (key != null && MaximumKeys.Contains(key) && Number(local) is { } l && Number(remote) is { } r) return l >= r ? local : remote;
         if (key != null && LatestKeys.Contains(key) && local is JsonValue lv && remote is JsonValue rv &&
-            lv.TryGetValue<string>(out var ls) && rv.TryGetValue<string>(out var rs)) return string.CompareOrdinal(ls, rs) >= 0 ? local : remote;
+            lv.TryGetValue<string>(out var ls) && rv.TryGetValue<string>(out var rs))
+        {
+            if (DateTimeOffset.TryParse(ls, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var ld) &&
+                DateTimeOffset.TryParse(rs, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var rd))
+                return ld >= rd ? local : remote;
+            return string.CompareOrdinal(ls, rs) >= 0 ? local : remote;
+        }
         if (local is JsonObject lo && remote is JsonObject ro && (@base is JsonObject || IsAbsent(@base)))
             return MergeObject(@base as JsonObject ?? new JsonObject(), lo, ro);
         if (local is JsonArray la && remote is JsonArray ra && Identified(la) && Identified(ra) &&

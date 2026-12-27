@@ -108,24 +108,25 @@ internal class WorkspaceSyncController(
             var result = false
             var status = "冲突处理未完成"
             try {
-                val configuration = NativeSyncConfiguration.load(context, workspace)
-                val sync = clientFor(workspace, configuration)
                 val cancelled = { closed || !foreground }
-                // Versions an editor save displaced are resolved locally; the rest through the sync conflict.
+                // Versions an editor save displaced are resolved locally without requiring remote sync configuration.
                 val editor = EditorConflictStore(workspace)
                 val (local, synced) = choices.entries.partition { editor.contains(it.key) }
                 result = true
+                var sync: NativeSyncClient? = null
                 if (local.isNotEmpty()) {
                     result = onIdle(cancelled).invoke { local.forEach { (path, choice) -> editor.resolve(path, choice) } }
                     status = if (result) "冲突已处理" else "冲突处理未完成，稍后重试"
                 }
                 if (result && synced.isNotEmpty()) {
+                    val configuration = NativeSyncConfiguration.load(context, workspace)
+                    sync = clientFor(workspace, configuration)
                     result = sync.resolveConflicts(synced.associate { it.key to it.value }, onIdle(cancelled), cancelled)
                     status = sync.status
                 }
                 publish(status, true, request)
                 conflictKey = UNKNOWN
-                publishConflicts(workspace, sync)
+                publishConflicts(workspace, sync ?: client)
             } catch (error: Exception) {
                 status = error.message ?: status
             }

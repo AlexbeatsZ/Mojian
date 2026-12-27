@@ -438,4 +438,78 @@ final class MacSyncTests: XCTestCase {
         try fm.copyItem(at: root, to: clone)
         XCTAssertThrowsError(try engine(server, root: clone, restart: true))
     }
+
+    func testSharedJsonMergeFixturesMatchContract() throws {
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("shared/fixtures/json-merge.json")
+        let cases = try JSON.read(Data(contentsOf: fixtureURL)).array
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let name = entry["name"].string
+            let outcome = MacSyncMerge.merge(base: entry["base"], local: entry["local"], remote: entry["remote"])
+            let expected = entry["result"]
+            if expected == .null {
+                XCTAssertEqual(outcome, .conflict, name)
+            } else if expected == .string("remote") {
+                XCTAssertEqual(outcome, .remote, name)
+            } else {
+                switch outcome {
+                case .merged(let actual):
+                    XCTAssertTrue(MacSyncMerge.equivalent(actual, expected), "\(name): \(actual) != \(expected)")
+                case .local:
+                    XCTAssertTrue(MacSyncMerge.equivalent(entry["local"], expected), "\(name): local != \(expected)")
+                default:
+                    XCTFail("Expected merged/local for '\(name)', got \(outcome)")
+                }
+            }
+        }
+    }
+
+    func testFinderDSStoreChurnDoesNotFailPreflight() async throws {
+        let (server, roots) = try setup()
+        let root = roots[0], sync = try engine(server, root: root)
+        try await sync.activate()
+        try Data("finder".utf8).write(to: root.appendingPathComponent(".DS_Store"))
+        try Data("finder".utf8).write(to: root.appendingPathComponent(folder + "/.DS_Store"))
+        try setPage("edit with ds store", root: root)
+        let uploaded = try await sync.synchronize()
+        XCTAssertEqual(uploaded.uploaded, 1)
+        let manifest = try server.request(MacSyncManifest.self, "manifest")
+        XCTAssertFalse(manifest.files.keys.contains { $0.contains(".DS_Store") })
+    }
+
+    func testConcurrentIndependentStrokeEditsAutoMergeWithoutConflict() async throws {
+        let (server, roots) = try setup(["mac-a", "mac-b"])
+        let a = try engine(server, root: roots[0]), b = try engine(server, root: roots[1])
+        try await a.activate()
+        try await b.activate()
+        let aAuth = await a.authorization, bAuth = await b.authorization
+        let storeA = try CanonicalStore(root: roots[0], writable: true, synchronization: aAuth)
+        let storeB = try CanonicalStore(root: roots[1], writable: true, synchronization: bAuth)
+        let nbA = try XCTUnwrap(storeA.loadLibrary().first), pA = try XCTUnwrap(nbA.pages.first)
+        let nbB = try XCTUnwrap(storeB.loadLibrary().first), pB = try XCTUnwrap(nbB.pages.first)
+        var docA = try storeA.loadPage(notebook: nbA.id, page: pA.id)
+        var docB = try storeB.loadPage(notebook: nbB.id, page: pB.id)
+        var sA = Settings().stroke([InkSample(x: 10, y: 10), InkSample(x: 50, y: 50)])
+        sA["id"] = .string("stroke-from-a")
+        var sB = Settings().stroke([InkSample(x: 100, y: 100), InkSample(x: 150, y: 150)])
+        sB["id"] = .string("stroke-from-b")
+        docA.strokes.append(sA)
+        docB.strokes.append(sB)
+        _ = try storeA.writePage(docA)
+        _ = try storeB.writePage(docB)
+        // Device A pushes first, then device B syncs and should auto-merge both strokes with zero conflict!
+        _ = try await a.synchronize()
+        let merged = try await b.synchronize()
+        XCTAssertEqual(merged.uploaded, 1)
+        let pendingReview = try await b.conflictReview()
+        XCTAssertNil(pendingReview)
+        _ = try await a.synchronize()
+        let finalA = try storeA.loadPage(notebook: nbA.id, page: pA.id)
+        let finalB = try storeB.loadPage(notebook: nbB.id, page: pB.id)
+        XCTAssertEqual(Set(finalA.strokes.map { $0["id"].string }), ["stroke-from-a", "stroke-from-b"])
+        XCTAssertEqual(Set(finalB.strokes.map { $0["id"].string }), ["stroke-from-a", "stroke-from-b"])
+    }
 }

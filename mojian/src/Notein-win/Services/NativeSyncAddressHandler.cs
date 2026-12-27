@@ -23,7 +23,7 @@ internal sealed class NativeSyncAddressHandler : HttpMessageHandler
         _routes = _addresses.Select(address =>
         {
             configuration.CertificatePins.TryGetValue(address.AbsoluteUri, out var pin);
-            if (pin != null && !NativeSyncStorage.ValidHash(pin)) throw new ArgumentException("服务器证书指纹无效");
+            if (pin != null && (!NativeSyncIdentity.IsBlob(pin) || !NativeSyncStorage.ValidHash(pin))) throw new ArgumentException("服务器证书指纹无效");
             var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(5) };
             if (pin != null) handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, errors) => ValidatePinnedCertificate(certificate, errors, pin);
             return new HttpMessageInvoker(handler);
@@ -43,9 +43,22 @@ internal sealed class NativeSyncAddressHandler : HttpMessageHandler
         var relative = _binding.MakeRelativeUri(request.RequestUri!);
         if (relative.IsAbsoluteUri || relative.OriginalString.StartsWith("..", StringComparison.Ordinal)) throw new InvalidOperationException("同步请求越过配置路径");
         request.RequestUri = new Uri(_addresses[_current], relative);
-        using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        if (relative.OriginalString == "manifest") probe.CancelAfter(TimeSpan.FromSeconds(8));
-        return await _routes[_current].SendAsync(request, probe.Token).ConfigureAwait(false);
+        var route = relative.OriginalString.Split('?', 2)[0];
+        var isProbe = route is "manifest" or "manifest/pages" or "changes";
+        int[] delays = [1000, 2000, 4000, 8000];
+        for (var attempt = 0; ; attempt++)
+        {
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            if (isProbe) probe.CancelAfter(TimeSpan.FromSeconds(8));
+            var response = await _routes[_current].SendAsync(request, probe.Token).ConfigureAwait(false);
+            if (request.Method != HttpMethod.Get || response.StatusCode != System.Net.HttpStatusCode.ServiceUnavailable || attempt >= delays.Length)
+                return response;
+            var body = await response.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
+            if (!body.Contains("maintenance_busy", StringComparison.Ordinal) && !body.Contains("upload_busy", StringComparison.Ordinal))
+                return response;
+            response.Dispose();
+            await Task.Delay(delays[attempt], cancellation).ConfigureAwait(false);
+        }
     }
 
     protected override void Dispose(bool disposing)

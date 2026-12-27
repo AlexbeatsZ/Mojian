@@ -36,7 +36,7 @@ enum MacSyncFiles {
         !part.isEmpty && part.utf16.count <= 240 && part.utf8.count <= 255 && part != "." && part != ".." &&
             !part.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f || "\\:*?\"<>|".unicodeScalars.contains($0) } &&
             !part.hasSuffix(".") && !part.hasSuffix(" ") &&
-            part.range(of: "^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\.|$)", options: [.regularExpression, .caseInsensitive]) == nil
+            part.range(of: "^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\\.|$)", options: [.regularExpression, .caseInsensitive]) == nil
     }
     /// Retired v2 paths whose tombstones stay in the server manifest.
     static func legacyPath(_ path: String) -> Bool {
@@ -45,13 +45,14 @@ enum MacSyncFiles {
     }
     /// The folder-library v3 path policy, identical to sync-server/protocol.mjs.
     static func validPath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.utf16.count < 1000, !path.contains("\r"), !path.contains("\n"), !path.hasSuffix(".previous"),
+        guard !path.isEmpty, path == path.precomposedStringWithCanonicalMapping, path.utf16.count < 1000,
+              !path.contains("\r"), !path.contains("\n"), !path.hasSuffix(".previous"),
               !path.hasSuffix(".tmp"), !path.contains(".tmp-"), !path.contains("-sync-conflict-") else { return false }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.allSatisfy(storableName) else { return false }
         if legacyPath(path) { return true }
         if parts[0] == ".mojian" { return parts.count <= 4 && (parts.count < 2 || parts[1] == "assets") }
-        return parts.dropLast().allSatisfy { !$0.hasPrefix(".") } &&
+        return parts.dropLast().allSatisfy { !$0.hasPrefix(".") && $0 != FolderNames.descriptor } &&
             (parts.last?.hasPrefix(".") != true || parts.last == FolderNames.descriptor)
     }
     /// Canonical v3 files that may exist on the server.
@@ -68,6 +69,19 @@ enum MacSyncFiles {
                 (part.hasPrefix(".") && part != FolderNames.descriptor && part != ".mojian") ||
                 part.hasSuffix(".previous") || part.hasSuffix(".tmp") || part.contains(".tmp-") || part.contains("-sync-conflict-")
         }
+    }
+    /// Returns the NFC-normalized set of non-ignored direct child names of a directory so Finder `.DS_Store`
+    /// or device-local `.mojian/*` churn never triggers false preflight `busy` errors.
+    static func trackedListing(_ url: URL, relative: String) throws -> Set<String> {
+        let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+        var result = Set<String>()
+        for raw in names {
+            let name = raw.precomposedStringWithCanonicalMapping
+            let childPath = relative.isEmpty ? name : relative + "/" + name
+            if ignored(childPath) { continue }
+            result.insert(name)
+        }
+        return result
     }
     /// Why a local item that is neither ignored nor valid cannot be received over, or nil when it can.
     static func failure(_ path: String, directory: Bool) -> String? {

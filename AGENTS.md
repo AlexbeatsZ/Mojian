@@ -9,6 +9,11 @@
 
 # Current State
 
+- **全平台综合修复与升级（2026-12-26）：Windows 0.9.14、Android 0.9.14/code65、macOS 0.4.0/code11、sync-server 0.4.1（file-sync-core 0.4.1）**：
+  - 根除单人单设备高频保存/同步误冲突：修复后台备份持锁与 503 重试、Windows 文件锁共享重试、Android/macOS 时间戳漂移与只读加载误推 epoch、未发布 `waitingForIdle` 延迟队列恢复为三方合并、macOS `.DS_Store` preflight 误报及三方 JSON 合并、保存后自动触发防抖同步。
+  - 修复全端内联标题编辑体验：收紧标题点击热区至实际测量文本边界，禁止触控笔/拖动误触，编辑时隐藏底层静态绘制并使用与普通画布文本框一致的透明无边框输入框。
+  - macOS 0.4.0 全面对齐 Windows Material 3 新 UI 与编辑体验：左侧 34 pt `文件/设置` 导轨 + 196 pt 单树浮层文件面板、全页浮动工具条、底部浮动缩放条、画布直接原位透明文本框编辑（替代弹窗）及内联标题编辑。
+
 - **macOS 0.3.4/code10（2026-12-25，Mac 已原位部署）**：只读 `--export-page-pdf` 复用原生渲染及物理分页，供 Shale 的现有 `view_document` 模型工具读取；Swift core 38、Mac 40 项全通过，签名、隔离库 smoke/新进程重开及 CLI PDF 核验通过。经用户明确授权，真实库已激活双向同步，检查点从 rev2561 到 rev3118，手动同步显示笔记已同步，无待处理事务或冲突；验证未在真实库制造测试写入。见 macos-client.md、macos-sync.md 与十二月日志。
 
 - **Android 0.9.13/code64** installed in place on liuqin. Single-device online writing across A4

@@ -23,7 +23,7 @@ public sealed class PageSaveQueue
     {
         lock (_gate)
         {
-            var key = store.RootDirectory + "/" + snapshot.NotebookId + "/" + snapshot.PageId;
+            var key = store.RootDirectory + "/" + snapshot.PageId;
             _pending[key] = new Job(store, snapshot, library, ++_sequence);
             if (!_running) { _running = true; _worker = Task.Run(WritePending); }
         }
@@ -35,18 +35,30 @@ public sealed class PageSaveQueue
         {
             Job job;
             string key;
+            Exception? completionError = null;
+            var finished = false;
             lock (_gate)
             {
                 if (_pending.Count == 0)
                 {
                     _running = false;
-                    Completed?.Invoke(_failed.Values.FirstOrDefault().Error);
-                    return;
+                    completionError = _failed.Values.FirstOrDefault().Error;
+                    finished = true;
+                    job = null!;
+                    key = string.Empty;
                 }
-                var first = _pending.MinBy(pair => pair.Value.Sequence);
-                key = first.Key;
-                job = first.Value;
-                _pending.Remove(first.Key);
+                else
+                {
+                    var first = _pending.MinBy(pair => pair.Value.Sequence);
+                    key = first.Key;
+                    job = first.Value;
+                    _pending.Remove(first.Key);
+                }
+            }
+            if (finished)
+            {
+                Completed?.Invoke(completionError);
+                return;
             }
             try
             {
@@ -82,7 +94,7 @@ public sealed class PageSaveQueue
             retries = _failed.Values.Select(value => value.Job).ToArray();
             foreach (var retry in retries)
             {
-                var key = retry.Store.RootDirectory + "/" + retry.Page.NotebookId + "/" + retry.Page.PageId;
+                var key = retry.Store.RootDirectory + "/" + retry.Page.PageId;
                 if (!_pending.TryGetValue(key, out var pending) || pending.Sequence < retry.Sequence) _pending[key] = retry;
             }
             if (!_running && _pending.Count != 0) { _running = true; _worker = Task.Run(WritePending); }

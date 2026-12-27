@@ -20,6 +20,7 @@ internal static class MarkdownTextRenderer
     private static WebView2? _web;
     private static Window? _host;
     private static Task? _initializing;
+    private static bool _exitHooked;
     private static long _sequence;
     public static bool Supports(string? source) => !string.IsNullOrEmpty(source) &&
         (source.Contains('*') || source.Contains('_') || source.Contains('`') || source.Contains('|') || source.Contains("~~") || source.Contains('$') || source.Contains(@"\(") || source.Contains(@"\[") ||
@@ -37,50 +38,70 @@ internal static class MarkdownTextRenderer
     }
     public static void Close()
     {
-        _web?.Dispose(); _web = null;
-        _host?.Close(); _host = null;
-        _initializing = null;
+        Serial.Wait();
+        try
+        {
+            _web?.Dispose(); _web = null;
+            _host?.Close(); _host = null;
+            _initializing = null;
+        }
+        finally { Serial.Release(); }
     }
     private static async Task Initialize()
     {
-        _web = new WebView2();
-        _host = new Window { Content = _web, Width = 2100, Height = 1000, Left = -32000, Top = -32000,
-            ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None };
-        var loaded = new TaskCompletionSource();
-        _web.Loaded += (_, _) => loaded.TrySetResult();
-        _host.Show();
-        _host.UpdateLayout();
-        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mojian", "text-renderer");
-        var environment = await CoreWebView2Environment.CreateAsync(null, profile);
-        await _web.EnsureCoreWebView2Async(environment);
-        _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-        _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
-        _web.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
-        _web.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-        _web.CoreWebView2.WebResourceRequested += (_, args) => {
-            if (args.Request.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
-                args.Request.Uri != "https://mojian-renderer.invalid/renderer.html")
-                args.Response = environment.CreateWebResourceResponse(new MemoryStream(), 403, "Offline renderer", "");
-        };
-        var ready = new TaskCompletionSource();
-        void Loaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) {
-            if (args.IsSuccess) ready.TrySetResult(); else ready.TrySetException(new IOException("文本渲染器未能加载"));
+        try
+        {
+            _web = new WebView2();
+            _host = new Window { Content = _web, Width = 2100, Height = 1000, Left = -32000, Top = -32000,
+                ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None };
+            var loaded = new TaskCompletionSource();
+            _web.Loaded += (_, _) => loaded.TrySetResult();
+            _host.Show();
+            _host.UpdateLayout();
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mojian", "text-renderer");
+            var assetsDir = Path.Combine(profile, "assets");
+            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            await _web.EnsureCoreWebView2Async(environment);
+            _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            _web.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            _web.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
+            _web.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            _web.CoreWebView2.WebResourceRequested += (_, args) => {
+                if (!string.Equals(args.Request.Uri, "https://mojian-renderer.invalid/renderer.html", StringComparison.Ordinal) &&
+                    !args.Request.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) &&
+                    !args.Request.Uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
+                    args.Response = environment.CreateWebResourceResponse(new MemoryStream(), 403, "Offline renderer", "");
+            };
+            var ready = new TaskCompletionSource();
+            void Loaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) {
+                if (args.IsSuccess) ready.TrySetResult(); else ready.TrySetException(new IOException("文本渲染器未能加载"));
+            }
+            _web.NavigationCompleted += Loaded;
+            // NavigateToString is limited to 2 MiB. A virtual local host serves only the isolated asset folder.
+            Directory.CreateDirectory(assetsDir);
+            var html = Path.Combine(assetsDir, "renderer.html");
+            using (var input = typeof(MarkdownTextRenderer).Assembly.GetManifestResourceStream("Mojian.TextRenderer.html")!)
+            using (var output = File.Create(html)) await input.CopyToAsync(output);
+            _web.CoreWebView2.SetVirtualHostNameToFolderMapping("mojian-renderer.invalid", assetsDir, CoreWebView2HostResourceAccessKind.DenyCors);
+            // Only our local asset is navigable; document content cannot initiate navigation.
+            _web.Source = new Uri("https://mojian-renderer.invalid/renderer.html");
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            _web.NavigationCompleted -= Loaded;
+            _web.CoreWebView2.NavigationStarting += (_, args) => args.Cancel = true;
+            if (!_exitHooked && Application.Current != null)
+            {
+                _exitHooked = true;
+                Application.Current.Exit += (_, _) => { _web?.Dispose(); _host?.Close(); };
+            }
         }
-        _web.NavigationCompleted += Loaded;
-        // NavigateToString is limited to 2 MiB. A virtual local host serves the bundled asset
-        // from a temporary immutable file in the renderer's own cache directory.
-        Directory.CreateDirectory(profile);
-        var html = Path.Combine(profile, "renderer.html");
-        using (var input = typeof(MarkdownTextRenderer).Assembly.GetManifestResourceStream("Mojian.TextRenderer.html")!)
-        using (var output = File.Create(html)) await input.CopyToAsync(output);
-        _web.CoreWebView2.SetVirtualHostNameToFolderMapping("mojian-renderer.invalid", profile, CoreWebView2HostResourceAccessKind.DenyCors);
-        // Only our local asset is navigable; document content cannot initiate navigation.
-        _web.Source = new Uri("https://mojian-renderer.invalid/renderer.html");
-        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        _web.NavigationCompleted -= Loaded;
-        _web.CoreWebView2.NavigationStarting += (_, args) => args.Cancel = true;
-        Application.Current.Exit += (_, _) => { _web?.Dispose(); _host?.Close(); };
+        catch
+        {
+            _web?.Dispose(); _web = null;
+            _host?.Close(); _host = null;
+            _initializing = null;
+            throw;
+        }
     }
     private static async Task<Preview?> RenderCore(string key, string source, double width, double font, bool dark)
     {

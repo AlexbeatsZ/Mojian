@@ -347,6 +347,8 @@ class MainActivity : Activity() {
     private var titleEditor: EditText? = null
     private var titleEditorPageId: String? = null
     private var titlePointerClaimed = false
+    private var titleTapDownX = 0f
+    private var titleTapDownY = 0f
     private var canvasChromeTouchActive = false
     private var lastPageTemplateSettings = PageViewSettings()
     private var appearancePreferences = AppearancePreferences()
@@ -569,13 +571,13 @@ class MainActivity : Activity() {
             pageContentRepository.folder.recoverBeforeIncoming()
             if (File(root, ".mojian-sync/incoming.json").isFile) {
                 val configuration = NativeSyncConfiguration.load(this, root)
-                val recovery = NativeSyncClient(root, configuration.endpoint, configuration.token)
+                val recovery = NativeSyncClient.forLocalRecovery(root, configuration.endpoint)
                 check(recovery.recoverIncoming()) { recovery.status }
             }
             if (File(root, "library.json").exists() || File(root, "notebooks").isDirectory && !File(root, "notebooks/${FolderNames.DESCRIPTOR}").isFile) {
                 // The v2 layout is retired once; the folder library arrives through ordinary sync.
                 val configuration = NativeSyncConfiguration.load(this, root)
-                val unsynced = NativeSyncClient(root, configuration.endpoint, configuration.token).retireLegacyLayout()
+                val unsynced = NativeSyncClient.forLocalRecovery(root, configuration.endpoint).retireLegacyLayout()
                 getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit().putString(KEY_LEGACY_NOTICE, if (unsynced.isEmpty()) null else
                     "有 ${unsynced.size} 个旧版笔记未同步，已备份到 .mojian/legacy-v2：${unsynced.take(3).joinToString("、")}").apply()
             }
@@ -3534,14 +3536,30 @@ class MainActivity : Activity() {
                 else -> canvasChromeTouchActive
             }
             if (titlePointerClaimed) {
-                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) titlePointerClaimed = false
-                true
+                if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    titlePointerClaimed = false
+                    observeCanvasPointerEvent(event, overToolbar)
+                } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                    val slop = dp(12).toFloat()
+                    if (kotlin.math.hypot((event.x - titleTapDownX).toDouble(), (event.y - titleTapDownY).toDouble()) > slop) {
+                        titlePointerClaimed = false
+                        observeCanvasPointerEvent(event, overToolbar)
+                    } else true
+                } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    titlePointerClaimed = false
+                    val point = viewport.viewToDocument(event.x, event.y)
+                    if (pageSurfaceForeground.titleContains(point.x, point.y)) beginTitleEditing()
+                    true
+                } else true
             } else {
                 val point = viewport.viewToDocument(event.x, event.y)
-                if (!overToolbar && titleEditor == null && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
+                val toolType = event.getToolType(0)
+                val directTap = toolType == MotionEvent.TOOL_TYPE_FINGER || toolType == MotionEvent.TOOL_TYPE_MOUSE
+                if (!overToolbar && titleEditor == null && directTap && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
                     pageSurfaceForeground.titleContains(point.x, point.y)) {
                     titlePointerClaimed = true
-                    beginTitleEditing()
+                    titleTapDownX = event.x
+                    titleTapDownY = event.y
                     true
                 } else {
                     if (event.actionMasked == MotionEvent.ACTION_DOWN && titleEditor?.hasFocus() == true &&
@@ -3636,17 +3654,31 @@ class MainActivity : Activity() {
         textInputLayer.endEditing()
         titleEditor?.let { paperContainer.removeView(it) }
         titleEditorPageId = page.id
+        pageSurfaceForeground.editingTitle = true
+        val titleTextColor = if (darkCanvasActive) 0xFFEFEFEF.toInt() else 0xFF202020.toInt()
+        val bounds = pageSurfaceForeground.titleDocumentBounds()
+        val initialWidth = ((bounds?.width() ?: (120f * DOCUMENT_UNITS_PER_MM)) + 24f).toInt().coerceAtLeast(dp(120))
         titleEditor = EditText(this).apply {
-            setSingleLine(true); setText(page.title); setTextColor(TEXT_PRIMARY)
-            textSize = 5.2f * DOCUMENT_UNITS_PER_MM / resources.displayMetrics.scaledDensity
-            setPadding(0, 0, 0, 0); setBackgroundColor(chromePalette.high)
+            setSingleLine(true)
+            setText(page.title)
+            setTextColor(titleTextColor)
+            setHintTextColor(if (darkCanvasActive) 0xFF9B9B9B.toInt() else 0xFF646464.toInt())
+            typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 5.2f * DOCUMENT_UNITS_PER_MM)
+            setPadding(0, 0, 0, 0)
+            includeFontPadding = false
+            background = null
+            minWidth = initialWidth
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setOnEditorActionListener { _, _, _ -> finishTitleEditing(); true }
             setOnFocusChangeListener { _, focused -> if (!focused) finishTitleEditing() }
         }.also {
-            paperContainer.addView(it, FrameLayout.LayoutParams(dp(320), dp(40)))
-            positionTitleEditor(); it.requestFocus(); it.selectAll()
-            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(it, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            paperContainer.addView(it, FrameLayout.LayoutParams(WRAP, WRAP))
+            positionTitleEditor()
+            it.requestFocus()
+            it.setSelection(it.text.length)
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(it, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
@@ -3654,7 +3686,7 @@ class MainActivity : Activity() {
         titleEditor?.let {
             it.pivotX = 0f; it.pivotY = 0f; it.scaleX = viewport.scale; it.scaleY = viewport.scale
             it.x = viewport.translationX + 18f * DOCUMENT_UNITS_PER_MM * viewport.scale
-            it.y = viewport.translationY + 16f * DOCUMENT_UNITS_PER_MM * viewport.scale
+            it.y = viewport.translationY + pageSurfaceForeground.titleTextTopDocumentY() * viewport.scale
         }
     }
 
@@ -3663,6 +3695,7 @@ class MainActivity : Activity() {
         titleEditor = null
         val pageId = titleEditorPageId
         titleEditorPageId = null
+        pageSurfaceForeground.editingTitle = false
         val name = editor.text.toString().trim()
         editor.onFocusChangeListener = null
         editor.clearFocus()
@@ -5322,17 +5355,24 @@ class MainActivity : Activity() {
         try {
             val snapshotStarted = android.os.SystemClock.uptimeMillis()
             val snapshot = synchronized(document) {
+                val baseSource = document.baseSharedSource ?: JSONObject().apply {
+                    document.sharedSource.keys().forEach { k -> put(k, document.sharedSource.get(k)) }
+                }
                 document.strokes=org.json.JSONArray().apply { dryInkView.snapshotStrokes().forEach { put(SharedStrokeCodec.encode(it)) } }
                 val source=JSONObject().apply { document.sharedSource.keys().forEach { key->put(key,document.sharedSource.get(key)) } }
                 document.sharedSource=source
                 SharedContentCodec.save(document,tagLayer.snapshotTags(),textInputLayer.snapshotEditors(),resources.displayMetrics.density)
                 PageInsertDocument(document.notebookId,document.pageId,document.objects.mapTo(mutableListOf()) { InsertObject.fromJson(it.toJson()) },
-                    document.strokes,source,document.diskStamp)
+                    document.strokes,source,document.diskStamp,document.diskFingerprint,baseSource)
             }
             val submittedAt = android.os.SystemClock.uptimeMillis()
             val snapshotMillis = submittedAt - snapshotStarted
             pageWrites.submit(pageContentRepository,document,snapshot, failed = { error -> runOnUiThread {
-                if(boundPageKey==key) contentDirty=true
+                if(boundPageKey==key) {
+                    contentDirty=true
+                    paperContainer.removeCallbacks(saveSharedContent)
+                    paperContainer.postDelayed(saveSharedContent, 3000L)
+                }
                 Toast.makeText(this,"笔记未保存：${error.message}",Toast.LENGTH_LONG).show()
                 android.util.Log.e("MojianSync","Save refused",error)
             } }, saved = {
@@ -7020,10 +7060,10 @@ class MainActivity : Activity() {
         val offset = anchor.x - selection.bounds.left
         val offsetY = anchor.y - selection.bounds.top
         try {
-            val directory = pageContentRepository.assetDirectory(target.notebookId, target.pageId)
             val names = selection.assets.mapValues { (name, bytes) ->
-                val newName = "paste-${UUID.randomUUID()}-${PageContentRepository.safeId(name)}"
-                File(directory, newName).writeBytes(bytes)
+                val ext = name.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,10}")) }
+                val newName = if (ext != null) "paste-${UUID.randomUUID()}.$ext" else "paste-${UUID.randomUUID()}"
+                pageContentRepository.writeAsset(target.notebookId, target.pageId, newName) { it.write(bytes) }
                 newName
             }
             val strokes = selection.strokes.map { SelectionClipboard.translatedStroke(it, offset, offsetY) }
@@ -7298,15 +7338,20 @@ class MainActivity : Activity() {
                     PdfRenderer(descriptor).use { renderer ->
                         for (index in 0 until renderer.pageCount) {
                             renderer.openPage(index).use { page ->
-                                val renderWidth = (page.width * 2).coerceAtMost(1800).coerceAtLeast(1)
-                                val renderHeight = (page.height * renderWidth.toFloat() / page.width).roundToInt().coerceAtLeast(1)
+                                val safePageWidth = page.width.coerceAtLeast(1)
+                                val renderWidth = (safePageWidth * 2).coerceAtMost(1800).coerceAtLeast(1)
+                                val renderHeight = (page.height * renderWidth.toFloat() / safePageWidth).roundToInt().coerceAtLeast(1)
                                 val bitmap = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
-                                Canvas(bitmap).drawColor(Color.WHITE)
-                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 val storedName = "${UUID.randomUUID()}-pdf-page-${index + 1}.png"
-                                val file = File(outputDirectory, storedName)
-                                file.outputStream().buffered().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                                bitmap.recycle()
+                                try {
+                                    Canvas(bitmap).drawColor(Color.WHITE)
+                                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    pageContentRepository.writeAsset(target.notebookId, target.pageId, storedName) { out ->
+                                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    }
+                                } finally {
+                                    bitmap.recycle()
+                                }
                                 val height = displayWidth * renderHeight / renderWidth
                                 objects +=
                                     InsertObject.Image(
@@ -7372,13 +7417,20 @@ class MainActivity : Activity() {
             val current = insertContentLayer.currentDocument()
             if (current?.notebookId == target.notebookId && current.pageId == target.pageId) {
                 insertContentLayer.addObjects(objects)
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             } else {
-                pageContentRepository.load(target.notebookId, target.pageId).also { document ->
-                    document.objects += objects
-                    pageContentRepository.save(document)
+                ioExecutor.execute {
+                    runCatching {
+                        pageWrites.flush()
+                        pageContentRepository.load(target.notebookId, target.pageId).also { document ->
+                            document.objects += objects
+                            pageContentRepository.save(document)
+                        }
+                        nativeSyncController.localSaved()
+                    }.onSuccess { runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_SHORT).show() } }
+                        .onFailure { reportBackgroundFailure("保存导入内容失败", it) }
                 }
             }
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -7681,13 +7733,17 @@ class MainActivity : Activity() {
             Toast.makeText(this, "嵌入文件已丢失", Toast.LENGTH_SHORT).show()
             return
         }
-        val contentUri = FileProvider.getUriForFile(this, "$packageName.files", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, mimeType)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(intent) }
-            .onFailure { Toast.makeText(this, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show() }
+        runCatching {
+            val stagingDir = File(cacheDir, "shared-open").apply { mkdirs() }
+            val staged = File(stagingDir, PageContentRepository.safeId(file.name))
+            file.copyTo(staged, overwrite = true)
+            val contentUri = FileProvider.getUriForFile(this, "$packageName.files", staged)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        }.onFailure { Toast.makeText(this, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show() }
     }
 
     private fun openNoteLink(link: InsertObject.NoteLink) {

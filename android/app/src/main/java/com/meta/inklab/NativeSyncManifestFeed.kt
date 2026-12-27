@@ -44,7 +44,15 @@ internal class NativeSyncManifestFeed(private val transport: NativeSyncTransport
             }
             val manifest = page.manifest
             verify(manifest, workspace, minimumRevision)
-            check(partial == null || (manifest.workspaceId == partial.workspaceId && manifest.revision == partial.revision)) { "同步分页锚点变化" }
+            if (partial != null && (manifest.workspaceId != partial.workspaceId || manifest.revision != partial.revision)) {
+                if (restarted) error("同步分页锚点变化")
+                restarted = true
+                if (partialPath.exists()) check(partialPath.delete())
+                partial = null
+                since = null
+                cursor = null
+                continue
+            }
             val base = since
             check(base == null || (view?.workspaceId == manifest.workspaceId && manifest.revision >= base
                 && manifest.files.values.none { it.version <= base })) { "同步增量超出约定范围" }

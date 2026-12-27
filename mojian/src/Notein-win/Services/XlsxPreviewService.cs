@@ -46,13 +46,47 @@ public static class XlsxPreviewService
         return result.Count == 0 ? new List<List<string>> { new() { "（空工作表）" } } : result;
     }
 
+    private const long MaxEntryBytes = 16L * 1024 * 1024;
+    private static readonly System.Xml.XmlReaderSettings SafeXmlSettings = new()
+    {
+        DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+        XmlResolver = null,
+        MaxCharactersInDocument = MaxEntryBytes,
+        MaxCharactersFromEntities = 1024,
+    };
+
+    private sealed class BoundedReadStream(Stream inner, long limit) : Stream
+    {
+        private long _remaining = limit;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_remaining <= 0) throw new InvalidDataException("电子表格内容过大。");
+            var read = inner.Read(buffer, offset, (int)Math.Min(count, _remaining));
+            _remaining -= read;
+            return read;
+        }
+        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+    }
+
     private static List<string> ReadSharedStrings(ZipArchive archive)
     {
         var entry = archive.GetEntry("xl/sharedStrings.xml");
         if (entry == null) return new List<string>();
-        using var stream = entry.Open();
-        var document = XDocument.Load(stream);
+        if (entry.Length > MaxEntryBytes) throw new InvalidDataException("电子表格共享字符串过大。");
+        using var stream = new BoundedReadStream(entry.Open(), MaxEntryBytes);
+        using var reader = System.Xml.XmlReader.Create(stream, SafeXmlSettings);
+        var document = XDocument.Load(reader);
         return document.Descendants(SpreadsheetNs + "si")
+            .Take(20_000)
             .Select(item => string.Concat(item.Descendants(SpreadsheetNs + "t").Select(text => text.Value)))
             .ToList();
     }
@@ -60,8 +94,10 @@ public static class XlsxPreviewService
     private static XDocument LoadXml(ZipArchive archive, string path)
     {
         var entry = archive.GetEntry(path.Replace('\\', '/')) ?? throw new InvalidDataException($"缺少 {path}。");
-        using var stream = entry.Open();
-        return XDocument.Load(stream);
+        if (entry.Length > MaxEntryBytes) throw new InvalidDataException($"电子表格部件过大：{path}");
+        using var stream = new BoundedReadStream(entry.Open(), MaxEntryBytes);
+        using var reader = System.Xml.XmlReader.Create(stream, SafeXmlSettings);
+        return XDocument.Load(reader);
     }
 
     private static string NormalizeZipPath(string root, string target)

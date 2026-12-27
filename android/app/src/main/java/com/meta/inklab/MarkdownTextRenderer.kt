@@ -96,6 +96,17 @@ object MarkdownTextRenderer {
                     main.removeCallbacks(timeout)
                     next()
                 }
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    main.post {
+                        if (web === view) {
+                            runCatching { view.destroy() }
+                            web = null
+                            ready = false
+                        }
+                        finish(null)
+                    }
+                    return true
+                }
             }
             loadDataWithBaseURL("https://mojian.invalid/", checkNotNull(appContext).assets.open("renderer.html")
                 .bufferedReader().use { it.readText() }, "text/html", "UTF-8", null)

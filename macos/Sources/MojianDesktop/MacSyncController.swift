@@ -12,7 +12,9 @@ struct SyncEditorBusy: LocalizedError {
     private let saveConfiguration: (MacSyncConfiguration) throws -> Void
     private var task: Task<Void, Never>?
     private var timer: Timer?
+    private var debouncedSync: DispatchWorkItem?
     private var closed = false
+    private(set) var activeConflict: MacSyncConflictReview?
     var isActivated: Bool { configuration.mode == .twoWay }
     var isPaused: Bool { isActivated && !configuration.enabled }
     var canRequest: Bool { isActivated && task == nil && (!isPaused || window?.session.needsSyncRecovery == true) }
@@ -23,9 +25,20 @@ struct SyncEditorBusy: LocalizedError {
          saveConfiguration: @escaping (MacSyncConfiguration) throws -> Void) {
         self.window = window; self.engine = engine; self.configuration = configuration; self.saveConfiguration = saveConfiguration
         super.init()
+        window.session.onLocalSaved = { [weak self] in self?.scheduleSoon() }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.request() }
         }
+    }
+
+    func scheduleSoon(delay: TimeInterval = 2.0) {
+        guard !closed, isActivated, !isPaused else { return }
+        debouncedSync?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in self?.request() }
+        }
+        debouncedSync = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func presentStatus() {
@@ -58,14 +71,19 @@ struct SyncEditorBusy: LocalizedError {
                     await self?.status(text)
                 })
                 if window.session.needsSyncRecovery { try window.applySync({}) }
+                activeConflict = nil
                 window.session.syncRevision = result.revision
                 if result.skipped.isEmpty {
                     status(result.pending > 0 ? "已同步 · 另有 \(result.pending) 项本机更改待上传" : "笔记已同步")
+                    if result.pending > 0 { scheduleSoon(delay: 2.0) }
                 } else {
                     let shown = result.skipped.sorted { $0.key < $1.key }.prefix(3).map { "\($0.key)（\($0.value)）" }.joined(separator: "；")
                     status("\(result.skipped.count) 项未同步：\(shown)")
                 }
-            } catch { showSyncError(error) }
+            } catch {
+                activeConflict = try? await engine.conflictReview()
+                showSyncError(error)
+            }
         }
     }
 
@@ -227,11 +245,21 @@ struct SyncEditorBusy: LocalizedError {
     private func showSyncError(_ error: Error) {
         if Task.isCancelled {
             status(isPaused ? "同步已暂停 · 编辑将保存在本机" : "同步将在返回前台后继续")
-        } else if error is SyncEditorBusy { status(error.localizedDescription) }
-        else { status("同步未完成：\(error.localizedDescription)") }
+        } else if error is SyncEditorBusy {
+            status(error.localizedDescription)
+        } else if case MacSyncError.busy = error {
+            status("本地有新保存，下一轮继续同步")
+            scheduleSoon(delay: 3.0)
+        } else {
+            status("同步未完成：\(error.localizedDescription)")
+        }
     }
 
     private func status(_ text: String) { window?.session.syncStatus = text; window?.refresh() }
-    func pauseInBackground() { if isActivated { task?.cancel() } }
-    func close() { closed = true; timer?.invalidate(); timer = nil; task?.cancel() }
+    func pauseInBackground() {
+        // Do not cancel an in-flight upload/commit when the app resigns active (e.g., switching windows or sheets).
+        // Periodic timer checks NSApp.isActive, so background polling naturally pauses while active commits complete cleanly.
+        debouncedSync?.cancel(); debouncedSync = nil
+    }
+    func close() { closed = true; debouncedSync?.cancel(); debouncedSync = nil; timer?.invalidate(); timer = nil; task?.cancel() }
 }

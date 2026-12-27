@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
                 NSApplication.shared.setActivationPolicy(.prohibited)
                 let input = URL(fileURLWithPath: CommandLine.arguments[index + 1])
                 let pdf = try MacPDFExport.readOnlyPage(at: input)
-                FileHandle.standardOutput.write(pdf)
+                try FileHandle.standardOutput.write(contentsOf: pdf)
                 exit(0)
             } catch {
                 fputs("墨笺导出失败：\(error.localizedDescription)\n", stderr)
@@ -383,14 +383,14 @@ import UniformTypeIdentifiers
             controller.canvas.rebind(resetViewport: true)
             controller.window!.layoutIfNeeded(); controller.window!.contentView!.layoutSubtreeIfNeeded(); controller.canvas.mouseWriting = true
             let canvas = controller.canvas
-            let diagnostics = "window=\(controller.window!.frame), key=\(controller.window!.isKeyWindow), canvas=\(canvas.frame), bounds=\(canvas.bounds), hit=\(String(describing: controller.window!.contentView!.hitTest(canvas.convert(CGPoint(x: 140, y: 140), to: controller.window!.contentView))))\n"
+            let diagnostics = "window=\(controller.window!.frame), key=\(controller.window!.isKeyWindow), canvas=\(canvas.frame), bounds=\(canvas.bounds), hit=\(String(describing: controller.window!.contentView!.hitTest(canvas.convert(CGPoint(x: 340, y: 140), to: controller.window!.contentView))))\n"
             try diagnostics.write(to: root.appendingPathComponent("input-diagnostic.txt"), atomically: true, encoding: .utf8)
             func send(_ type: NSEvent.EventType, _ point: CGPoint) throws {
                 let p = canvas.convert(point, to: nil)
                 guard let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: controller.window!.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0.5) else { throw MojianError.invalid("无法创建原生输入事件") }
                 controller.window!.sendEvent(event)
             }
-            try send(.leftMouseDown, CGPoint(x: 140, y: 140)); try send(.leftMouseDragged, CGPoint(x: 240, y: 210)); try send(.leftMouseUp, CGPoint(x: 300, y: 180))
+            try send(.leftMouseDown, CGPoint(x: 340, y: 140)); try send(.leftMouseDragged, CGPoint(x: 440, y: 210)); try send(.leftMouseUp, CGPoint(x: 500, y: 180))
             guard controller.session.document?.strokes.count == 1 else { throw MojianError.invalid("原生鼠标书写未保存到模型") }
             let focused = controller.window!.isKeyWindow
             let actionTarget: Any? = focused ? nil : controller

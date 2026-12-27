@@ -73,7 +73,9 @@ public sealed partial class MainViewModel
             {
                 AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip,
             });
-            if (!document.RootElement.TryGetProperty("textItems", out var items) || items.ValueKind != JsonValueKind.Array) return null;
+            var body = document.RootElement.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Object
+                ? content : document.RootElement;
+            if (!body.TryGetProperty("textItems", out var items) || items.ValueKind != JsonValueKind.Array) return null;
             foreach (var item in items.EnumerateArray())
                 if (item.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { } value && value.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return value;

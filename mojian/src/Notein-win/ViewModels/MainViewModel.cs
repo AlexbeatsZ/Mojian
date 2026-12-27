@@ -201,7 +201,9 @@ public sealed partial class MainViewModel : ObservableObject
         get => _saveStateText;
         private set { if (SetField(ref _saveStateText, value)) OnPropertyChanged(nameof(HasSaveError)); }
     }
-    public bool HasSaveError => SaveStateText.StartsWith("保存失败", StringComparison.Ordinal) || SaveStateText.StartsWith("删除失败", StringComparison.Ordinal);
+    public bool HasSaveError => SaveStateText.StartsWith("保存失败", StringComparison.Ordinal) ||
+        SaveStateText.StartsWith("删除失败", StringComparison.Ordinal) ||
+        SaveStateText.StartsWith("重命名失败", StringComparison.Ordinal);
     private bool _nativeSyncRecoveryRequired;
     private bool _structureRecoveryRequired;
     internal bool StructureRecoveryRequired => _structureRecoveryRequired || WorkspaceFolderMutation.RecoveryRequired(_store.RootDirectory);
@@ -873,6 +875,7 @@ public sealed partial class MainViewModel : ObservableObject
                 rename(updated, name);
                 var changed = SaveFolderStructure(candidate);
                 rename(live, updated switch { WorkspaceFolder folder => folder.Title, NotePage page => page.Title, _ => name });
+                SaveStateText = "已保存";
                 if (changed) LocalSaveCompleted?.Invoke();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -983,7 +986,7 @@ public sealed partial class MainViewModel : ObservableObject
     // Content-driven paper growth must surface save failures without escaping input handling.
     public void SavePageMetadata()
     {
-        try { SaveLibrary(); }
+        try { SaveLibrary(); SaveStateText = "已保存"; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             SaveStateText = "保存失败，请重试";
@@ -1105,7 +1108,7 @@ public sealed partial class MainViewModel : ObservableObject
             LockIfStructureRecoveryRequired();
             if (NativeSyncRecoveryRequired) return false;
         }
-        if ((!force && !_store.HasExternalChanges) || HasPendingContentChanges || !_pageSaves.IsIdle || _pageSaves.HasFailures) return false;
+        if (HasPendingContentChanges || !_pageSaves.IsIdle || _pageSaves.HasFailures || (!force && !_store.HasExternalChanges)) return false;
         var notebookId = ActiveWorkspace.Id;
         var primaryId = PrimaryDocument?.PageId;
         var secondaryId = SecondaryDocument?.PageId;
@@ -1689,6 +1692,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!_store.LibraryHasChanges(_library)) return;
         _pageSaves.Flush();
         if (SaveFolderStructure(_library)) LocalSaveCompleted?.Invoke();
+        if (HasSaveError) SaveStateText = "已保存";
     }
 
     private bool SaveFolderStructure(NotebookLibrary candidate)

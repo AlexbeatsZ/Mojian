@@ -71,10 +71,17 @@ public sealed class WorkspaceStore
     // Page path -> (stamp a document was loaded or saved at -> SHA-256 of its content). A save compares the disk content with
     // the version its document derives from: a head-only rewrite by another writer is no conflict, an older document is.
     private readonly Dictionary<string, Dictionary<string, string>> _versionHashes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _lastContentHashes = new(StringComparer.Ordinal);
     private void RememberVersion(string path, string? stamp, string hash)
     {
+        _lastContentHashes[path] = hash;
         if (stamp == null) return;
-        if (!_versionHashes.TryGetValue(path, out var versions) || versions.Count > 32) _versionHashes[path] = versions = new(StringComparer.Ordinal);
+        if (!_versionHashes.TryGetValue(path, out var versions)) _versionHashes[path] = versions = new(StringComparer.Ordinal);
+        if (versions.Count >= 64 && !versions.ContainsKey(stamp))
+        {
+            var oldest = versions.Keys.FirstOrDefault();
+            if (oldest != null) versions.Remove(oldest);
+        }
         versions[stamp] = hash;
     }
     private static string ContentHash(ReadOnlySpan<byte> content) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
@@ -1111,8 +1118,24 @@ public sealed class WorkspaceStore
 
     public PageDocument LoadPage(string notebookId, string pageId)
     {
-        using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
         lock (_sync) return LoadPageCore(notebookId, pageId);
+    }
+
+    /// <summary>Read-only page read for export/preview without mutating observations or sync epoch.</summary>
+    public PageDocument ReadPageReadOnly(string notebookId, string pageId)
+    {
+        lock (_sync)
+        {
+            var path = PagePath(pageId);
+            if (!File.Exists(path)) throw new PageContentMissingException(notebookId, pageId);
+            var inLibrary = _index.Pages.ContainsKey(pageId);
+            var raw = File.ReadAllBytes(path);
+            var content = inLibrary ? PageFileFormat.ReadContent(raw) : raw;
+            var document = JsonSerializer.Deserialize<PageDocument>(content.Span, PageJsonOptions) ?? throw new JsonException("页面为空");
+            document.NotebookId = notebookId;
+            document.PageId = pageId;
+            return document;
+        }
     }
 
     private PageDocument LoadPageCore(string notebookId, string pageId)
@@ -1133,6 +1156,7 @@ public sealed class WorkspaceStore
         try { document = Parse(File.ReadAllBytes(path)); }
         catch (JsonException error)
         {
+            using var mutation = NativeSyncMutationEpoch.ForRoot(RootDirectory).BeginMutation();
             // The damaged bytes are kept; the last successful save (.mojian/previous) replaces them.
             PreserveCorruptFile(path, RootDirectory);
             var recovery = PreviousPath(path);
@@ -1179,9 +1203,11 @@ public sealed class WorkspaceStore
                 if (inLibrary)
                     try { diskContent = PageFileFormat.ReadContent(disk); diskHead = PageFileFormat.ReadHead(path).Page; }
                     catch (Exception error) when (error is JsonException or InvalidDataException) { diskHead = null; }
+                var diskHash = ContentHash(diskContent.Span);
                 var known = snapshot.DiskStamp != null && _versionHashes.TryGetValue(path, out var baseVersions) ? baseVersions.GetValueOrDefault(snapshot.DiskStamp) : null;
+                var matchesLastSaved = _lastContentHashes.TryGetValue(path, out var lastHash) && lastHash == diskHash;
                 // A blank page (the library writes one for a new page before its first stroke) has nothing to lose.
-                if (known != ContentHash(diskContent.Span) && !IsBlankContent(diskContent.Span))
+                if (known != diskHash && !matchesLastSaved && !IsBlankContent(diskContent.Span))
                 {
                     EditorConflicts.Preserve(RelativePath(path), path);
                     _conflictPending = true;

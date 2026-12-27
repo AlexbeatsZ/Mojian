@@ -35,6 +35,12 @@ class PageSurfaceView(
     private val nextMappedPageRect = RectF()
     private var settings = PageViewSettings()
     private var pageTitle = ""
+    var editingTitle: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -51,9 +57,25 @@ class PageSurfaceView(
         invalidate()
     }
 
-    fun titleContains(x: Float, y: Float): Boolean = settings.pageTitleVisible && pageTitle.isNotBlank() &&
-        x >= TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM && x <= (TITLE_LEFT_MM + 90f) * DOCUMENT_UNITS_PER_MM &&
-        y >= (TITLE_BASELINE_MM - 7f) * DOCUMENT_UNITS_PER_MM && y <= (TITLE_BASELINE_MM + 3f) * DOCUMENT_UNITS_PER_MM
+    /** Exact measured rendered title bounds in document units (with small padding), never a full-width strip. */
+    fun titleDocumentBounds(): RectF? {
+        if (!settings.pageTitleVisible || pageTitle.isBlank()) return null
+        titlePaint.textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
+        val metrics = titlePaint.fontMetrics
+        val left = TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM
+        val baseline = TITLE_BASELINE_MM * DOCUMENT_UNITS_PER_MM
+        val measuredWidth = titlePaint.measureText(pageTitle).coerceAtLeast(18f * DOCUMENT_UNITS_PER_MM)
+        val padX = 4f
+        val padY = 3f
+        return RectF(left - padX, baseline + metrics.ascent - padY, left + measuredWidth + padX, baseline + metrics.descent + padY)
+    }
+
+    fun titleTextTopDocumentY(): Float {
+        titlePaint.textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
+        return TITLE_BASELINE_MM * DOCUMENT_UNITS_PER_MM + titlePaint.fontMetrics.ascent
+    }
+
+    fun titleContains(x: Float, y: Float): Boolean = titleDocumentBounds()?.contains(x, y) == true
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -84,7 +106,7 @@ class PageSurfaceView(
             canvas.drawRect(nextMappedPageRect, borderPaint)
         }
 
-        if (settings.pageTitleVisible && pageTitle.isNotBlank()) {
+        if (settings.pageTitleVisible && pageTitle.isNotBlank() && !editingTitle) {
             canvas.save()
             canvas.concat(documentToView)
             setDocumentPageRect(0, documentPageRect)

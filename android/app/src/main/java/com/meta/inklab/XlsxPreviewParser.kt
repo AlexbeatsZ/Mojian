@@ -9,6 +9,24 @@ object XlsxPreviewParser {
     private const val MAX_ROWS = 12
     private const val MAX_COLUMNS = 8
     private const val MAX_SHARED_STRINGS = 20_000
+    private const val MAX_ENTRY_BYTES = 16 * 1024 * 1024L
+
+    private fun boundedStream(input: java.io.InputStream, limit: Long = MAX_ENTRY_BYTES): java.io.InputStream =
+        object : java.io.FilterInputStream(input) {
+            private var remaining = limit
+            override fun read(): Int {
+                if (remaining <= 0) throw java.io.IOException("电子表格内容过大")
+                val b = super.read()
+                if (b >= 0) remaining--
+                return b
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) throw java.io.IOException("电子表格内容过大")
+                val count = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+                if (count > 0) remaining -= count
+                return count
+            }
+        }
 
     fun preview(file: File): MutableList<MutableList<String>> {
         return when (file.extension.lowercase()) {
@@ -29,7 +47,8 @@ object XlsxPreviewParser {
         ZipFile(file).use { zip ->
             val strings =
                 zip.getEntry("xl/sharedStrings.xml")?.let { entry ->
-                    zip.getInputStream(entry).use { input ->
+                    if (entry.size > MAX_ENTRY_BYTES) throw java.io.IOException("电子表格共享字符串过大")
+                    boundedStream(zip.getInputStream(entry)).use { input ->
                         val document = documentBuilderFactory().newDocumentBuilder().parse(input)
                         val nodes = document.getElementsByTagName("si")
                         MutableList(minOf(nodes.length, MAX_SHARED_STRINGS)) { index ->
@@ -41,7 +60,8 @@ object XlsxPreviewParser {
                     }
                 }.orEmpty()
             val sheetEntry = zip.getEntry("xl/worksheets/sheet1.xml") ?: return@use mutableListOf(mutableListOf("工作簿没有可预览的首张工作表"))
-            zip.getInputStream(sheetEntry).use { input ->
+            if (sheetEntry.size > MAX_ENTRY_BYTES) throw java.io.IOException("电子表格工作表过大")
+            boundedStream(zip.getInputStream(sheetEntry)).use { input ->
                 val document = documentBuilderFactory().newDocumentBuilder().parse(input)
                 val rowNodes = document.getElementsByTagName("row")
                 val result = mutableListOf<MutableList<String>>()

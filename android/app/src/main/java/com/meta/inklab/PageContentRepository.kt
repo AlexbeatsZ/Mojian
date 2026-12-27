@@ -176,7 +176,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         if (!file.isFile) restoreJson(file) { json -> requireIdentity(contentOf(json, notebookId, pageId), notebookId, pageId) }
         check(file.isFile || "$notebookId/$pageId" !in receivedPages) { "页面文件尚未同步完成，请稍后重新加载" }
         var generation=stamp(file)
-        loadedPages[file.path]?.get()?.takeIf { it.diskStamp==generation }?.let { return it }
+        loadedPages[file.path]?.get()?.takeIf { it.diskStamp==generation && it.notebookId==notebookId && it.pageId==pageId }?.let { return it }
         removeStaleTemporaries(file)
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         val source = if (file.isFile) try {
@@ -191,6 +191,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         val document = source?.let(SharedWorkspaceCodec::decodeDocument) ?: PageInsertDocument(notebookId,pageId)
         require(document.notebookId == notebookId && document.pageId == pageId) { "Page identity mismatch" }
         document.diskFingerprint = source?.let(WorkspaceJson::fingerprint)
+        document.baseSharedSource = source
         val after = stamp(file)
         val afterPhysical = physical(file)
         check(after==generation || (readHash != null && after != null && hashFile(file) == readHash && physical(file) == afterPhysical)) {
@@ -233,21 +234,31 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         // stamp after a poll or several sheet additions. Match the last saved content first,
         // then verify the current file against that baseline, never against the new edits.
         val baseline = document.diskFingerprint
+        val baseSource = document.baseSharedSource ?: document.sharedSource
         val expected = if (baseline != null && identities[file.path]?.contentFingerprint == baseline)
             observed[file.path] else document.diskStamp
+        var diskVerifiedHash: String? = null
         if (!unchanged(file, expected, verifyContent = true) && file.isFile) {
-            val disk = file.bufferedReader(Charsets.UTF_8).use(StreamingJson::readObject)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val disk = readJson(file, digest)
+            diskVerifiedHash = hex(digest.digest())
             diskHead = disk.optJSONObject("page")
+            if (diskHead != null && folder.index.pages.containsKey(document.pageId)) {
+                folder.index.pageMeta[document.pageId] = diskHead.toString()
+                disk.optString("sortKey").takeIf(FractionalIndex::isValid)?.let { folder.index.keys[document.pageId] = it }
+            }
             val diskContent = contentOf(disk, document.notebookId, document.pageId)
-            if (!isBlank(diskContent) && !sameContent(diskContent, document.sharedSource)) {
+            if (!isBlank(diskContent) && !sameContent(diskContent, baseSource)) {
                 editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
                 conflicted = true
             }
         }
         val verified = System.nanoTime()
-        // Content was verified above; continue from the stamp the disk reports now. The pre-replace
-        // check below only guards the short encode/write window, so its stamp fast path is enough.
         val expectedStamp = stamp(file)
+        if (diskVerifiedHash != null && file.isFile) {
+            remember(file, diskVerifiedHash, physical(file), baseline, expectedStamp, observed[file.path])
+            observed[file.path] = expectedStamp
+        }
         document.diskStamp = expectedStamp
         val json = SharedWorkspaceCodec.encodeDocument(document)
         if(WorkspaceJson.fingerprint(json)==document.diskFingerprint) return
@@ -259,9 +270,10 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         val output = folder.index.pages[pageId]?.let {
             PageFileFormat.compose(pageId, folder.index.keys[pageId].orEmpty(), diskHead ?: JSONObject(folder.index.pageMeta[pageId] ?: "{}"), json)
         } ?: json
-        val writtenHash = atomicWrite(file,output,expectedStamp,strokeText)
+        val writtenHash = atomicWrite(file,output,expectedStamp,strokeText,document.notebookId,pageId,baseSource)
         val written = System.nanoTime()
         document.sharedSource = json
+        document.baseSharedSource = json
         document.diskFingerprint = WorkspaceJson.fingerprint(json)
         fun ms(from: Long, to: Long) = (to - from) / 1_000_000
         lastSaveTimings = "verify ${ms(started, verified)} ms, encode ${ms(verified, encoded)} ms, " +
@@ -270,7 +282,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         val savedStamp = stamp(file)
         observed[file.path] = savedStamp; document.diskStamp = savedStamp
         remember(file, writtenHash, physical(file), document.diskFingerprint, savedStamp)
-        loadedPages[file.path]=java.lang.ref.WeakReference(document)
+        loadedPages[file.path] = java.lang.ref.WeakReference(document)
         if (conflicted) onEditorConflict?.invoke()
     }
 
@@ -316,12 +328,28 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     }.getOrNull()
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun atomicWrite(file: File,json: JSONObject,expectedStamp: String?,cache: StrokeTextCache?) = atomicWrite(file,
+    private fun atomicWrite(
+        file: File,
+        json: JSONObject,
+        expectedStamp: String?,
+        cache: StrokeTextCache?,
+        notebookId: String? = null,
+        pageId: String? = null,
+        baseSource: JSONObject? = null,
+    ) = atomicWrite(file,
         beforeReplace={
-            // Changed during encoding: never refuse; keep that version for review and publish the editor's.
+            // Changed during encoding: verify content (immune to HyperOS mtime drift) before recording a conflict.
             if (!unchanged(file, expectedStamp) && file.isFile) {
-                editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
-                onEditorConflict?.invoke()
+                val different = if (notebookId != null && pageId != null && baseSource != null) {
+                    runCatching {
+                        val diskContent = contentOf(readJson(file), notebookId, pageId)
+                        !isBlank(diskContent) && !sameContent(diskContent, baseSource)
+                    }.getOrDefault(true)
+                } else true
+                if (different) {
+                    editorConflicts.record(file.relativeTo(root).invariantSeparatorsPath, file)
+                    onEditorConflict?.invoke()
+                }
             }
         }) { WorkspaceJson.write(json,it,cache) }
     /** Returns the SHA-256 of the bytes published at [file]. */
@@ -338,8 +366,19 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                     write(writer);writer.flush();stream.fd.sync()
                 }
                 beforeReplace()
-                if (rotatePrevious && file.isFile) file.copyTo(folder.previousFile(file).also { it.parentFile!!.mkdirs() },overwrite=true)
+                if (rotatePrevious && file.isFile) {
+                    val previous = folder.previousFile(file).also { it.parentFile!!.mkdirs() }
+                    val prevTemp = folder.temporaryFile(previous).also { it.parentFile!!.mkdirs() }
+                    try {
+                        java.io.FileOutputStream(prevTemp).use { out ->
+                            file.inputStream().use { inp -> inp.copyTo(out, 256 * 1024) }
+                            out.fd.sync()
+                        }
+                        java.nio.file.Files.move(prevTemp.toPath(), previous.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    } finally { prevTemp.delete() }
+                }
                 java.nio.file.Files.move(temp.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                FolderMutationJournal.syncDirectory(file.parentFile!!)
             } finally { temp.delete() }
             return hex(digest.digest())
         }
@@ -398,6 +437,9 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         FolderMutationJournal.requireReady(root)
         return folder.assetDirectory(pageId).apply { mkdirs() }
     }
+
+    /** Read-only asset folder lookup without mutation-journal checks or mkdirs side effects (safe on UI thread). */
+    fun readOnlyAssetDirectory(pageId: String): File = folder.assetDirectory(pageId)
 
     fun notebookDirectory(notebookId: String): File = folder.index.folders[notebookId]?.let { File(root, it) } ?: File(root, ".mojian/missing/$notebookId")
 

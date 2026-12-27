@@ -755,7 +755,7 @@ class DryInkView(context: Context) : View(context) {
             val entry = iterator.next()
             if (!predicate(ViewportSceneCache.column(entry.key), ViewportSceneCache.row(entry.key))) continue
             entry.value.discardDisplayList()
-            spareTiles.addLast(entry.value)
+            if (spareTiles.size < 24) spareTiles.addLast(entry.value)
             iterator.remove()
         }
     }

@@ -82,11 +82,10 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(writer.selectedFolder?.id, second); XCTAssertTrue(writer.isCollapsed(second))
         XCTAssertEqual(writer.page?.id, firstPage); XCTAssertEqual(writer.document, firstDoc); XCTAssertTrue(writer.dirty)
         XCTAssertEqual(win.canvas.viewport, view); XCTAssertEqual(win.canvas.selected, ["active-selection"])
-        XCTAssertEqual(win.pageList.table.numberOfRows, 1)
-        XCTAssertEqual(try row("顶层页", in: win.pageList).model.title, "顶层页")
         try row("另一组", in: win.sectionList).onClick?(true, false)
+        XCTAssertEqual(try row("顶层页", in: win.sectionList).model.title, "顶层页")
         XCTAssertTrue(try row("子文件夹", in: win.sectionList).accessibilityPerformPress())
-        XCTAssertTrue(try row("第二页", in: win.pageList).accessibilityPerformPress())
+        XCTAssertTrue(try row("第二页", in: win.sectionList).accessibilityPerformPress())
         XCTAssertEqual(writer.page?.id, secondPage); XCTAssertEqual(writer.selectedFolder?.id, child)
 
         let reader = try DesktopSession(store: CanonicalStore(root: writer.store.root), preferences: prefs)
@@ -383,6 +382,23 @@ final class WorkspaceUITests: XCTestCase {
         let zoomedIn = viewport.scale
         NoteCanvas.applyScroll(to: &viewport, deltaX: 0, deltaY: -2, hasPreciseDeltas: false, commandPressed: true, shiftPressed: false, anchor: anchor)
         XCTAssertLessThan(viewport.scale, zoomedIn)
+    }
+
+    @MainActor func testTitleHitBoundsStayTightAroundRenderedText() async throws {
+        _ = NSApplication.shared
+        let s = try seededSession()
+        let win = MacWindow(session: s, persistWindowFrame: false)
+        let page = try XCTUnwrap(s.displayPage)
+        let bounds = win.canvas.renderer.titleDocumentBounds(for: page)
+        XCTAssertEqual(bounds.minX, 24, accuracy: 0.1)
+        XCTAssertEqual(bounds.minY, 20, accuracy: 0.1)
+        XCTAssertLessThan(bounds.width, 160) // Tight around "反应", never full page width
+        XCTAssertLessThan(bounds.height, 44)
+        win.canvas.beginInlineTitleEdit()
+        XCTAssertTrue(win.canvas.isEditingTitle)
+        XCTAssertTrue(win.canvas.hasActiveEdit)
+        win.canvas.cancelOperation(nil)
+        XCTAssertFalse(win.canvas.isEditingTitle)
     }
 }
 

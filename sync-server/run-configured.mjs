@@ -15,8 +15,15 @@ export async function startConfigured(configPath) {
   if (typeof configuration.dataRoot !== 'string' || !configuration.dataRoot) {
     throw new Error('A dedicated data directory is required');
   }
+  const configDir = path.dirname(path.resolve(configPath));
+  const resolvePath = value => typeof value === 'string' && value ? path.resolve(configDir, value) : value;
+  const directTls = configuration.directTls ? {
+    ...configuration.directTls,
+    keyFile: resolvePath(configuration.directTls.keyFile),
+    certificateFile: resolvePath(configuration.directTls.certificateFile),
+  } : undefined;
   let configured;
-  const service = await createSyncServer({ root: configuration.dataRoot, token: configuration.token,
+  const service = await createSyncServer({ root: resolvePath(configuration.dataRoot), token: configuration.token,
     maintenanceActions: { shutdown: async dryRun => {
       if (!dryRun) setTimeout(() => void configured.close().catch(() => { process.exitCode = 1; }), 50);
       return { accepted: !dryRun, dryRun };
@@ -28,7 +35,7 @@ export async function startConfigured(configPath) {
       service.server.once('error', reject);
       service.server.listen(configuration.port, '127.0.0.1', resolve);
     });
-    direct = await listenDirectTls(service.server, configuration.directTls);
+    direct = await listenDirectTls(service.server, directTls);
   } catch (error) {
     await service.close();
     throw error;
@@ -56,7 +63,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const service = await startConfigured(process.argv[2]);
     console.log(`Mojian sync ready on loopback:${service.server.address().port}`);
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
-      void service.close().then(() => process.exit(0));
+      void service.close().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
     });
   }
 }

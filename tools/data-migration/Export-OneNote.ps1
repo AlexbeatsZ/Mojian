@@ -199,8 +199,8 @@ function Export-PageContent {
         try { $bytes = [Convert]::FromBase64String($dataNode.InnerText) }
         catch { $warnings.Add([ordered]@{ kind = 'attachment-decode'; message = $_.Exception.Message }); continue }
         $preferredName = $file.GetAttribute('preferredName')
-        $extension = [IO.Path]::GetExtension($preferredName)
-        if ([string]::IsNullOrWhiteSpace($extension)) { $extension = '.bin' }
+        $extension = [IO.Path]::GetExtension($preferredName).ToLowerInvariant()
+        if ($extension -notmatch '^\.[a-z0-9]{1,10}$') { $extension = '.bin' }
         $name = ('attachment-{0:D4}{1}' -f $objects.Count, $extension)
         [IO.File]::WriteAllBytes((Join-Path $AssetDirectory $name), $bytes)
         $objects.Add([ordered]@{

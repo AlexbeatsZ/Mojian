@@ -12,9 +12,24 @@ internal sealed class NativeSyncBlobTransfer(HttpClient transport)
     private const long MaxBlobSize = 1024L * 1024 * 1024;
     private sealed record Progress(long Offset, long Total, bool Complete = false);
 
+    private static async Task<HttpResponseMessage> SendWithBusyRetryAsync(Func<Task<HttpResponseMessage>> send, CancellationToken cancellation)
+    {
+        int[] delays = [1000, 2000, 4000, 8000];
+        for (var attempt = 0; ; attempt++)
+        {
+            var response = await send().ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.ServiceUnavailable || attempt >= delays.Length) return response;
+            var body = await response.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
+            if (!body.Contains("maintenance_busy", StringComparison.Ordinal) && !body.Contains("upload_busy", StringComparison.Ordinal))
+                return response;
+            response.Dispose();
+            await Task.Delay(delays[attempt], cancellation).ConfigureAwait(false);
+        }
+    }
+
     public async Task UploadAsync(string hash, string source, CancellationToken cancellation)
     {
-        await using var file = File.OpenRead(source);
+        await using var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         if (file.Length <= ChunkSize)
         {
             await UploadLegacy(hash, file, cancellation).ConfigureAwait(false);
@@ -22,7 +37,7 @@ internal sealed class NativeSyncBlobTransfer(HttpClient transport)
         }
 
         var route = "uploads/" + hash;
-        using var status = await transport.GetAsync(route, cancellation).ConfigureAwait(false);
+        using var status = await SendWithBusyRetryAsync(() => transport.GetAsync(route, cancellation), cancellation).ConfigureAwait(false);
         long offset;
         if (status.StatusCode == HttpStatusCode.NotFound)
         {
@@ -42,10 +57,13 @@ internal sealed class NativeSyncBlobTransfer(HttpClient transport)
             var count = (int)Math.Min(file.Length - offset, buffer.Length);
             file.Position = offset;
             await file.ReadExactlyAsync(buffer.AsMemory(0, count), cancellation).ConfigureAwait(false);
-            using var content = new ByteArrayContent(buffer, 0, count);
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            content.Headers.ContentRange = new ContentRangeHeaderValue(offset, offset + count - 1, file.Length);
-            using var result = await transport.PutAsync(route, content, cancellation).ConfigureAwait(false);
+            using var result = await SendWithBusyRetryAsync(() =>
+            {
+                var content = new ByteArrayContent(buffer, 0, count);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                content.Headers.ContentRange = new ContentRangeHeaderValue(offset, offset + count - 1, file.Length);
+                return transport.PutAsync(route, content, cancellation);
+            }, cancellation).ConfigureAwait(false);
             if (result.StatusCode == HttpStatusCode.NotFound)
             {
                 file.Position = 0;

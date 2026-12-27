@@ -23,16 +23,20 @@ const legacy = /^(library\.json|notebooks\/[A-Za-z0-9_-][A-Za-z0-9._-]*\/(pages\
 
 function request(resource, { method = 'GET', body, type } = {}) {
   const url = new URL(resource, address);
+  const expectedPin = pin?.toLowerCase().replace(/:/g, '');
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method, headers: { Authorization: `Bearer ${config.token}`, ...(type ? { 'Content-Type': type } : {}) },
-      // Self-signed LAN/Tailnet addresses are trusted only through the configured SHA-256 certificate pin.
-      ...(pin ? { rejectUnauthorized: false, checkServerIdentity: () => undefined } : {}),
+      // Self-signed LAN/Tailnet addresses are verified during the TLS handshake before sending the Bearer token.
+      ...(expectedPin ? {
+        rejectUnauthorized: false,
+        checkServerIdentity: (_host, cert) => {
+          const raw = cert?.raw;
+          if (!raw || sha256(raw) !== expectedPin) return new Error('certificate pin mismatch');
+          return undefined;
+        },
+      } : {}),
     }, response => {
-      if (pin) {
-        const certificate = response.socket.getPeerX509Certificate?.() ?? new X509Certificate(response.socket.getPeerCertificate(true).raw);
-        if (sha256(certificate.raw) !== pin) { response.destroy(); reject(new Error('certificate pin mismatch')); return; }
-      }
       const chunks = [];
       response.on('data', chunk => chunks.push(chunk));
       response.on('end', () => {

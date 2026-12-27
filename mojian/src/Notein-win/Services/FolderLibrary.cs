@@ -24,7 +24,7 @@ public static class FolderNames
         ['"'] = '＂', ['<'] = '＜', ['>'] = '＞', ['|'] = '｜',
     };
     private const RegexOptions IgnoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\.|$)", IgnoreCase);
+    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?=\.|$)", IgnoreCase);
     private static readonly Regex TemporaryPart = new(@"\.tmp-|-sync-conflict-", IgnoreCase);
     private static readonly Regex TemporaryEnd = new(@"\.(tmp|previous)$", IgnoreCase);
     private static readonly Regex Dedup = new(@"^(.*) \(([0-9]+)\)$", RegexOptions.CultureInvariant);

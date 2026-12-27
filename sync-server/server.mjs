@@ -7,6 +7,8 @@ export { prefix, validPath } from './protocol.mjs';
 
 // Mojian owns its wire namespace and allowed notebook paths. Persistence, blobs,
 // exact-version commits and durable replay are owned by the pinned shared core.
+const loopbackRemote = address => !address || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address);
+
 export function createSyncServer({ root, token, maxBlobBytes = 1024 * 1024 * 1024, lifecycle, maintenanceActions }) {
   return createFileSyncServer({
     root, token, maxBlobBytes, routePrefix: prefix, validPath, validateManifest, lifecycle, maintenanceActions,
@@ -14,6 +16,11 @@ export function createSyncServer({ root, token, maxBlobBytes = 1024 * 1024 * 102
       if (typeof value !== 'string' || Buffer.byteLength(value) < 32 || /[\r\n]/.test(value)) {
         throw new Error('MOJIAN_SYNC_TOKEN must contain at least 32 bytes');
       }
+    },
+    validateRequest(request, url) {
+      if (request.headers.origin) return false;
+      if (url.pathname === `${prefix}/maintenance` && !loopbackRemote(request.socket?.remoteAddress)) return false;
+      return true;
     },
     onError: ({ code }) => console.error('Mojian sync request failed:', code),
   });
@@ -26,5 +33,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   });
   const port = Number(process.env.MOJIAN_SYNC_PORT ?? 18742);
   service.server.listen(port, '127.0.0.1', () => console.log(`Mojian sync listening on 127.0.0.1:${port}${prefix}`));
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close().then(() => process.exit(0)));
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+    service.close().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+  });
 }

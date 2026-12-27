@@ -1,24 +1,27 @@
 import AppKit
 import MojianCore
 
-/// Dark workspace palette shared with Android/Windows (`docs/design/windows-desktop.md`, visual system).
+/// Material 3 dark workspace palette shared with Windows (`Themes/DarkColors.xaml`) and Android.
 enum Palette {
-    static let chrome = NSColor(hex: "#111111")
-    static let toolbar = NSColor(hex: "#232323")
-    static let rail = NSColor(hex: "#141414")
-    static let sectionPane = NSColor(hex: "#0F0F0F")
-    static let pagePane = NSColor(hex: "#2A2A2A")
+    static let chrome = NSColor(hex: "#141218")
+    static let toolbar = NSColor(hex: "#2B2930")
+    static let surface = NSColor(hex: "#211F26")
+    static let rail = NSColor(hex: "#141218")
+    static let sectionPane = NSColor(hex: "#1D1B20")
+    static let pagePane = NSColor(hex: "#211F26")
     static let workspace = NSColor(hex: "#0A0A0A")
-    static let border = NSColor(hex: "#3D3D3D")
-    static let selected = NSColor(hex: "#374048")
-    static let selectedBorder = NSColor(hex: "#56616C")
-    static let hover = NSColor(hex: "#2D2D2D")
-    static let pressed = NSColor(hex: "#3A3A3A")
-    static let canvasAction = NSColor(hex: "#1B1B1B")
-    static let accent = NSColor(hex: "#DAB2E9")
-    static let text = NSColor(hex: "#F4F4F4")
-    static let secondary = NSColor(hex: "#B9B9B9")
-    static let muted = NSColor(hex: "#828282")
+    static let border = NSColor(hex: "#49454F")
+    static let selected = NSColor(hex: "#4A4458")
+    static let selectedBorder = NSColor(hex: "#938F99")
+    static let hover = NSColor(hex: "#36343B")
+    static let pressed = NSColor(hex: "#4A4458")
+    static let canvasAction = NSColor(hex: "#2B2930")
+    static let accent = NSColor(hex: "#D0BCFF")
+    static let text = NSColor(hex: "#E6E0E9")
+    static let secondary = NSColor(hex: "#CAC4D0")
+    static let muted = NSColor(hex: "#938F99")
+    static let warning = NSColor(hex: "#F0CA88")
+    static let error = NSColor(hex: "#FFB4AB")
     static let sections = ["#7719AA", "#185ABD", "#C239B3", "#CA5010"].map { NSColor(hex: $0) }
     /// Ribbon/preset display color: logical black is shown light on the dark chrome, as on Windows.
     static func ink(_ color: Int) -> NSColor { NSColor(hex: color == 1 ? "#185ABD" : color == 2 ? "#C42B1C" : "#EFEFEF") }
@@ -37,7 +40,8 @@ enum Palette {
     static let filePath = NSFont.monospacedSystemFont(ofSize: detail.pointSize, weight: .regular)
 }
 
-/// Fluent UI System Icons generated from the Android drawables by `macos/tools/generate-icons.py`.
+/// Fluent UI System Icons generated from the Android drawables by `macos/tools/generate-icons.py`,
+/// plus crisp native SF Symbol fallback for newer Material navigation icons.
 @MainActor enum FluentIcon {
     static let catalog: JSON = {
         guard let url = Bundle.module.url(forResource: "fluent-icons", withExtension: "json"), let data = try? Data(contentsOf: url) else { return .object([:]) }
@@ -82,6 +86,21 @@ enum Palette {
         image.accessibilityDescription = name
         return image
     }
+    static func symbol(_ systemName: String, size: CGFloat = 17, tint: NSColor = Palette.text) -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: size * 0.85, weight: .regular)
+        let base = NSImage(systemSymbolName: systemName, accessibilityDescription: systemName)?.withSymbolConfiguration(config)
+        let rendered = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            guard let base else { return false }
+            let s = base.size
+            let target = CGRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height)
+            base.draw(in: target)
+            tint.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        rendered.accessibilityDescription = systemName
+        return rendered
+    }
     static func swatch(_ color: NSColor, size: CGFloat = 18, ring: Bool = false) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             let oval = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)); color.setFill(); oval.fill()
@@ -109,7 +128,25 @@ enum Palette {
     }
 }
 
-/// Compact icon-only ribbon command with Windows hover/pressed/selected states.
+/// Rounded Material pill container for floating zoom bar, full-page toolbar, and sync conflict banner.
+@MainActor final class PillView: NSView {
+    var fill: NSColor { didSet { needsDisplay = true } }
+    var cornerRadius: CGFloat
+    init(_ fill: NSColor = Palette.toolbar, cornerRadius: CGFloat = 14) {
+        self.fill = fill; self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: cornerRadius, yRadius: cornerRadius)
+        fill.setFill(); shape.fill()
+        Palette.border.setStroke(); shape.lineWidth = 1; shape.stroke()
+    }
+}
+
+/// Compact icon-only ribbon command with Material 3 hover/pressed/selected states.
 @MainActor final class RibbonButton: NSView {
     var icon: NSImage? { didSet { needsDisplay = true } }
     var text: String? { didSet { needsDisplay = true } }
@@ -120,12 +157,14 @@ enum Palette {
     var dropdown = false
     /// Canvas actions keep a visible resting surface over paper.
     var resting: NSColor?
+    var cornerRadius: CGFloat = 9
     var onPress: ((RibbonButton) -> Void)?
     private var hovering = false, pressing = false, tracking: NSTrackingArea?
-    init(icon: String? = nil, text: String? = nil, tip: String, size: NSSize = NSSize(width: 40, height: 42), iconSize: CGFloat = 21, tint: NSColor = Palette.text, onPress: ((RibbonButton) -> Void)? = nil) {
+    init(icon: String? = nil, symbol: String? = nil, text: String? = nil, tip: String, size: NSSize = NSSize(width: 40, height: 42), iconSize: CGFloat = 21, tint: NSColor = Palette.text, onPress: ((RibbonButton) -> Void)? = nil) {
         self.text = text; self.onPress = onPress
         super.init(frame: CGRect(origin: .zero, size: size))
         if let icon { self.icon = FluentIcon.image(icon, size: iconSize, tint: tint) }
+        else if let symbol { self.icon = FluentIcon.symbol(symbol, size: iconSize, tint: tint) }
         toolTip = tip; setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(tip)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: size.width).isActive = true
@@ -153,7 +192,7 @@ enum Palette {
     override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; onPress?(self); return true }
     override func draw(_ dirtyRect: NSRect) {
         let box = resting == nil ? bounds.insetBy(dx: 2, dy: 3) : bounds.insetBy(dx: 0.5, dy: 0.5)
-        let shape = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+        let shape = NSBezierPath(roundedRect: box, xRadius: cornerRadius, yRadius: cornerRadius)
         if pressing && isEnabled { Palette.pressed.setFill(); shape.fill() }
         else if isSelected { Palette.selected.setFill(); shape.fill(); Palette.selectedBorder.setStroke(); shape.lineWidth = 1; shape.stroke() }
         else if hovering && isEnabled { Palette.hover.setFill(); shape.fill() }
@@ -169,14 +208,14 @@ enum Palette {
             (text as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2 - shift, y: (bounds.height - size.height) / 2), withAttributes: attributes)
         }
         if dropdown || (showsCaret && isSelected) {
-            let caret = FluentIcon.image("caret_down", size: dropdown ? 9 : 8, tint: dropdown ? Palette.secondary : Palette.text, fit: true)
+            let caret = FluentIcon.image("caret_down", size: dropdown ? 9 : 8, tint: dropdown ? Palette.secondary : Palette.accent, fit: true)
             let origin = dropdown ? CGPoint(x: bounds.width - 15, y: (bounds.height - 9) / 2) : CGPoint(x: bounds.width - 13, y: bounds.height - 14)
             caret.draw(in: CGRect(origin: origin, size: caret.size), from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
         }
     }
 }
 
-/// Ribbon tab in the unified title bar: lavender text and underline mark the active tab.
+/// Ribbon tab in the unified title bar: Material 3 pill/lavender accent marks the active tab.
 @MainActor final class TabButton: NSView {
     let title: String
     var isSelected = false { didSet { needsDisplay = true; setAccessibilityValue(isSelected ? "已选中" : nil) } }
@@ -203,11 +242,16 @@ enum Palette {
     override func mouseDown(with event: NSEvent) { onPress?() }
     override func accessibilityPerformPress() -> Bool { onPress?(); return true }
     override func draw(_ dirtyRect: NSRect) {
-        if hovering && !isSelected { Palette.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 3, yRadius: 3).fill() }
+        if isSelected {
+            Palette.selected.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 8, yRadius: 8).fill()
+        } else if hovering {
+            Palette.hover.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 8, yRadius: 8).fill()
+        }
         let attributes: [NSAttributedString.Key: Any] = [.font: isSelected ? WorkspaceFont.emphasizedLabel : WorkspaceFont.label, .foregroundColor: isSelected ? Palette.accent : Palette.text]
         let size = (title as NSString).size(withAttributes: attributes)
-        (title as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2 - 1), withAttributes: attributes)
-        if isSelected { Palette.accent.setFill(); NSBezierPath(roundedRect: CGRect(x: (bounds.width - size.width) / 2 - 4, y: bounds.height - 3, width: size.width + 8, height: 2), xRadius: 1, yRadius: 1).fill() }
+        (title as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attributes)
     }
 }
 

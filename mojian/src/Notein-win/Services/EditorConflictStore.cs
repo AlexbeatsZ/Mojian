@@ -78,26 +78,39 @@ public sealed class EditorConflictStore(string root)
         {
             var record = Records().FirstOrDefault(item => item.Path == path);
             if (record == null) return;
-            var page = System.IO.Path.Combine(root, path);
+            var page = ResolveSafe(path);
             var staged = page + ".mojian-conflict.tmp";
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(page)!);
             switch (choice)
             {
                 case NativeSyncChoice.Remote:
-                    File.Copy(record.Other, staged, overwrite: true);
-                    File.Move(staged, page, overwrite: true);
+                    NativeSyncStorage.CopyDurable(record.Other, staged);
+                    NativeSyncStorage.RetryLock(() => File.Move(staged, page, overwrite: true));
                     break;
                 case NativeSyncChoice.Both:
                     if (!File.Exists(page)) throw new IOException("本机页面已不存在，无法保留两边");
-                    File.WriteAllText(staged, NativeSyncMerge.Union(Read(page), Read(record.Other)).ToJsonString());
-                    File.Move(staged, page, overwrite: true);
+                    NativeSyncStorage.Write(staged, System.Text.Encoding.UTF8.GetBytes(NativeSyncMerge.Union(Read(page), Read(record.Other)).ToJsonString()));
+                    NativeSyncStorage.RetryLock(() => File.Move(staged, page, overwrite: true));
                     break;
             }
             Directory.Delete(record.Folder, recursive: true);
         }
     }
 
+    private string ResolveSafe(string path)
+    {
+        RequireInside(path);
+        var fullRoot = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+        var target = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, path.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+        if (!target.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException($"冲突路径越界：{path}");
+        NativeSyncStorage.NoLinks(System.IO.Path.GetDirectoryName(target)!);
+        return target;
+    }
+
     private const long MergeLimit = 24L * 1024 * 1024;
     private static JsonObject Read(string file) => JsonNode.Parse(File.ReadAllBytes(file)) as JsonObject ?? throw new System.Text.Json.JsonException("页面不是 JSON 对象");
-    private static bool Inside(string path) => path.Length > 0 && !path.StartsWith('/') && path.Split('/').All(part => part.Length > 0 && part != "." && part != "..");
+    private static bool Inside(string path) => !string.IsNullOrEmpty(path) && !path.Contains('\\') && !path.Contains(':') &&
+        !path.StartsWith('/') && path.Split('/').All(part => part.Length > 0 && part != "." && part != "..") &&
+        NativeSyncStorage.ValidPath(path);
     private static void RequireInside(string path) { if (!Inside(path)) throw new ArgumentException($"冲突路径无效：{path}"); }
 }

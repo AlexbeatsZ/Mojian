@@ -12,7 +12,7 @@ internal static class NativeSyncStorage
     /// <summary>v2 names retired by the folder library: a v3 client never uploads, receives or deletes them.</summary>
     public static bool IsLegacy(string path) => LegacyPath.IsMatch(path);
     private static readonly Regex LegacyPath = new(@"^(library\.json|notebooks/[A-Za-z0-9_-][A-Za-z0-9._-]*/(pages/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json|assets/[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*))\z", RegexOptions.CultureInvariant);
-    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Reserved = new(@"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static bool StorableName(string part) => part.Length is > 0 and <= 240 && part is not ("." or "..") &&
         !part.Any(character => character < 0x20 || character == 0x7f || "\\:*?\"<>|".Contains(character)) &&
         !part.EndsWith('.') && !part.EndsWith(' ') && !Reserved.IsMatch(part);
@@ -20,19 +20,21 @@ internal static class NativeSyncStorage
     /// <summary>The folder-library v3 path policy, identical to sync-server/protocol.mjs.</summary>
     internal static bool ValidPath(string path)
     {
-        if (string.IsNullOrEmpty(path) || path.Length >= 1000 || path.Contains('\r') || path.Contains('\n') ||
+        if (string.IsNullOrEmpty(path) || path.Length >= 1000 || !path.IsNormalized(System.Text.NormalizationForm.FormC) ||
+            path.Contains('\r') || path.Contains('\n') ||
             path.EndsWith(".previous", StringComparison.Ordinal) || path.EndsWith(".tmp", StringComparison.Ordinal) ||
             path.Contains(".tmp-", StringComparison.Ordinal) || path.Contains("-sync-conflict-", StringComparison.Ordinal)) return false;
         var parts = path.Split('/');
         if (!parts.All(StorableName)) return false;
         if (LegacyPath.IsMatch(path)) return true;
         if (parts[0] == ".mojian") return parts.Length <= 4 && (parts.Length < 2 || parts[1] == "assets");
-        return parts.All(part => !part.StartsWith('.') || part == FolderNames.Descriptor);
+        return parts.Take(parts.Length - 1).All(part => !part.StartsWith('.')) &&
+            (!parts[^1].StartsWith('.') || parts[^1] == FolderNames.Descriptor);
     }
 
     /// <summary>Files that may exist on the server: pages, folder descriptors and page assets (legacy names only as tombstones).</summary>
     internal static bool IsLibraryFile(string path) => path.EndsWith(FolderNames.PageExtension, StringComparison.Ordinal) ||
-        path == FolderNames.Descriptor || path.EndsWith("/" + FolderNames.Descriptor, StringComparison.Ordinal) ||
+        path.EndsWith("/" + FolderNames.Descriptor, StringComparison.Ordinal) ||
         (path.StartsWith(".mojian/assets/", StringComparison.Ordinal) && path.Split('/').Length == 4);
 
     internal static bool ValidHash(string? hash) => hash == null || hash == NativeSyncIdentity.Directory ||
@@ -65,6 +67,24 @@ internal static class NativeSyncStorage
         catch (JsonException error) { throw new IOException("同步记录损坏，请保留目录并恢复备份", error); }
     }
     internal static void Save<T>(string path, T value) => Write(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    internal static bool IsTransientLock(Exception error)
+    {
+        if (error is UnauthorizedAccessException) return true;
+        var win32 = (error.InnerException as System.ComponentModel.Win32Exception)?.NativeErrorCode ?? (error.HResult & 0xFFFF);
+        return win32 is 5 or 32 or 33 or 1175 or 1176 or 1177;
+    }
+
+    internal static void RetryLock(Action action, int budgetMs = 3000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var attempt = 0; ; attempt++)
+        {
+            try { action(); return; }
+            catch (Exception error) when ((error is IOException or UnauthorizedAccessException) && IsTransientLock(error) && clock.ElapsedMilliseconds < budgetMs)
+            { Thread.Sleep(Math.Min(250, 20 << Math.Min(attempt, 4))); }
+        }
+    }
+
     internal static void Write(string target, byte[] bytes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -73,9 +93,9 @@ internal static class NativeSyncStorage
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { output.Write(bytes); output.Flush(true); }
-            File.Move(temporary, target, true);
+            RetryLock(() => File.Move(temporary, target, true));
         }
-        finally { File.Delete(temporary); }
+        finally { if (File.Exists(temporary)) RetryLock(() => File.Delete(temporary)); }
     }
     internal static string? Hash(string path)
     {
@@ -96,9 +116,9 @@ internal static class NativeSyncStorage
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { input.CopyTo(output); output.Flush(true); }
-            File.Move(temporary, target, true);
+            RetryLock(() => File.Move(temporary, target, true));
         }
-        finally { File.Delete(temporary); }
+        finally { if (File.Exists(temporary)) RetryLock(() => File.Delete(temporary)); }
     }
     internal static void NoLinks(string root)
     {
