@@ -110,7 +110,7 @@ public sealed class EditorConflictStore(string root)
     private const long MergeLimit = 24L * 1024 * 1024;
     private static JsonObject Read(string file) => JsonNode.Parse(File.ReadAllBytes(file)) as JsonObject ?? throw new System.Text.Json.JsonException("页面不是 JSON 对象");
     private static bool Inside(string path) => !string.IsNullOrEmpty(path) && !path.Contains('\\') && !path.Contains(':') &&
-        !path.StartsWith('/') && path.Split('/').All(part => part.Length > 0 && part != "." && part != "..") &&
-        NativeSyncStorage.ValidPath(path);
+        !path.StartsWith('/') && !path.Contains('\0') &&
+        path.Split('/').All(part => part.Length > 0 && part != "." && part != "..");
     private static void RequireInside(string path) { if (!Inside(path)) throw new ArgumentException($"冲突路径无效：{path}"); }
 }

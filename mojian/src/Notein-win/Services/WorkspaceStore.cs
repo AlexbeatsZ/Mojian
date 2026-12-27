@@ -1341,7 +1341,7 @@ public sealed class WorkspaceStore
             string? sharedSource = null;
             var metadata = _index.PageRaw.GetValueOrDefault(sourcePageId);
             var head = metadata == null ? new JsonObject() : JsonNode.Parse(metadata)!.AsObject();
-            var references = sourceDocument.Objects.SelectMany(item => new[] { (item.AssetName, false), (item.SourceAssetName, true) });
+            var references = sourceDocument.Objects.SelectMany(item => new (string?, bool)[] { (item.AssetName, false), (item.SourceAssetName, true) });
             if (MissingPageAsset(sourcePageId, head, references, out sharedSource) is { } missing)
                 throw new FileNotFoundException("源页面附件尚未同步，已停止复制。", Absolute(missing));
             if (target != null && head["pdfPage"] is JsonObject pdf &&

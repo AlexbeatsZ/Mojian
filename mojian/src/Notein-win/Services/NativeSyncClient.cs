@@ -150,10 +150,7 @@ public sealed class NativeSyncClient : IDisposable
             throw new IOException("副本路径必须是原笔记库之外尚不存在的新目录");
         var mutations = NativeSyncMutationEpoch.ForRoot(source);
         var epoch = mutations.Capture() ?? throw new IOException("源笔记库正在修改，请稍后重试");
-        var allItems = NativeSyncStorage.EnumerateItems(source).ToArray();
-        var failedItem = allItems.FirstOrDefault(item => item.Failure != null);
-        if (failedItem != null) throw new IOException($"存在无法同步的项目，未创建副本：{failedItem.Path}（{failedItem.Failure}）");
-        var items = allItems;
+        var items = NativeSyncStorage.EnumerateItems(source).Where(item => item.Failure == null).ToArray();
         if (!items.Any(item => item.Directory && !item.Path.Contains('/') && !item.Path.StartsWith('.')))
             throw new IOException("源目录没有墨笺文件夹");
         var files = items.Where(item => !item.Directory).ToDictionary(item => item.Path, item => NativeSyncStorage.Hash(Path.Combine(source, item.Path)), StringComparer.Ordinal);
@@ -971,9 +968,9 @@ public sealed class NativeSyncClient : IDisposable
             !NativeSyncIdentity.IsBlob(baseHash) || !NativeSyncIdentity.IsBlob(localHash) || !NativeSyncIdentity.IsBlob(remoteHash)) return null;
         var localFile = LocalPath(path);
         if (!File.Exists(localFile) || new FileInfo(localFile).Length > MergeLimit) return null;
-        try { await Download(baseHash, cancellation).ConfigureAwait(false); }
+        try { await Download(baseHash!, cancellation).ConfigureAwait(false); }
         catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
-        await Download(remoteHash, cancellation).ConfigureAwait(false);
+        await Download(remoteHash!, cancellation).ConfigureAwait(false);
         return await Task.Run(() =>
         {
             if (new FileInfo(BlobPath(baseHash)).Length > MergeLimit || new FileInfo(BlobPath(remoteHash)).Length > MergeLimit) return null;
