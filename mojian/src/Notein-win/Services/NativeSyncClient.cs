@@ -973,13 +973,13 @@ public sealed class NativeSyncClient : IDisposable
         await Download(remoteHash!, cancellation).ConfigureAwait(false);
         return await Task.Run(() =>
         {
-            if (new FileInfo(BlobPath(baseHash)).Length > MergeLimit || new FileInfo(BlobPath(remoteHash)).Length > MergeLimit) return null;
+            if (new FileInfo(BlobPath(baseHash!)).Length > MergeLimit || new FileInfo(BlobPath(remoteHash!)).Length > MergeLimit) return null;
             try
             {
                 var ours = File.ReadAllBytes(localFile);
                 if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(ours)) != localHash) return null;
                 JsonObject? Read(byte[] bytes) => JsonNode.Parse(bytes) as JsonObject;
-                var (b, l, r) = (Read(File.ReadAllBytes(BlobPath(baseHash))), Read(ours), Read(File.ReadAllBytes(BlobPath(remoteHash))));
+                var (b, l, r) = (Read(File.ReadAllBytes(BlobPath(baseHash!))), Read(ours), Read(File.ReadAllBytes(BlobPath(remoteHash!))));
                 if (b == null || l == null || r == null) return null;
                 switch (NativeSyncMerge.Merge(b, l, r))
                 {

@@ -47,21 +47,11 @@ export function validateManifest(manifest) {
     if (live.has(name.toLowerCase()) || (entry.hash !== null && !pageFile(name))) throw new Error('Invalid stored entry');
     live.set(name.toLowerCase(), entry.directory === true);
   }
-  const liveOriginal = new Map();
-  for (const [name, entry] of Object.entries(manifest.files)) {
-    if (isLive(entry)) liveOriginal.set(name.toLowerCase(), name);
-  }
-  for (const [folded, exact] of liveOriginal) {
-    const parts = exact.split('/'); parts.pop();
-    const foldedParts = folded.split('/'); foldedParts.pop();
+  for (const name of live.keys()) {
+    const parts = name.split('/'); parts.pop();
     while (parts.length) {
-      const parentFolded = foldedParts.join('/');
-      if (live.get(parentFolded) === false) throw new Error('Sync file/directory collision');
-      const parentExact = parts.join('/');
-      if (Object.hasOwn(manifest.files, parentExact) && !isLive(manifest.files[parentExact]) && !live.has(parentFolded)) {
-        throw new Error('Sync live child under deleted directory');
-      }
-      parts.pop(); foldedParts.pop();
+      if (live.get(parts.join('/')) === false) throw new Error('Sync file/directory collision');
+      parts.pop();
     }
   }
 }
