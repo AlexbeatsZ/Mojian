@@ -40,6 +40,12 @@ Content errors, an unexpected workspace or revision rollback
 stop the operation. Redirects are refused. HTTPS uses system trust or the exact configured leaf
 certificate pin for that route. Loopback HTTP is reserved for isolated tests.
 
+A standalone command-line TLS probe can accept a private anchor while the signed application
+rejects a public-style DNS name under App Transport Security. For a private host use its
+existing local name resolving to the peer, with matching DNS SAN, SNI and per-address pin.
+Confirm the chosen route in the signed application's Sync log. Keep system trust and
+App Transport Security unchanged.
+
 Keep the checkpoint, device identity, lock, verified transfers, incoming journal, outbox and
 recovery/conflict copies under `.mojian-sync/macos-readonly`. Preserve that location during upgrades.
 Outgoing changes use the last acknowledged path versions, tombstones and immutable staged

@@ -9,7 +9,7 @@
 
 # Current State
 
-- **2026-12-27 macOS 0.4.1/code12、sync-server 0.4.2**：打开的库每 30 秒检查，后台及最小化继续，十分钟内优先复用已验证线路，最多三个并发下载。独立页可先发布，部分检查点仍需完整复核。ROG 可用同一监听端口提供额外 DNS 证书，保留 IP 指纹。见 macos-sync.md 与 native-sync.md。
+- **2026-12-27 macOS 0.4.1/code12、sync-server 0.4.3**：打开的库每 30 秒检查，后台及最小化继续，十分钟内优先复用已验证线路，最多三个并发下载。独立页可先发布，部分检查点仍需完整复核。ROG 可用同一监听端口提供额外 DNS 证书，保留 IP 指纹。见 macos-sync.md 与 native-sync.md。
 
 - **全平台综合修复与升级（2026-12-26）：Windows 0.9.14、Android 0.9.14/code65、macOS 0.4.0/code11、sync-server 0.4.1（file-sync-core 0.4.1）**：
   - 根除单人单设备高频保存/同步误冲突：修复后台备份持锁与 503 重试、Windows 文件锁共享重试、Android/macOS 时间戳漂移与只读加载误推 epoch、未发布 `waitingForIdle` 延迟队列恢复为三方合并、macOS `.DS_Store` preflight 误报及三方 JSON 合并、保存后自动触发防抖同步。

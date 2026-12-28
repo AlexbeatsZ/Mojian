@@ -1,6 +1,6 @@
 {
   "name": "@alexbeatsz/mojian-sync-server",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Independent Mojian file synchronization server",
   "private": true,
   "type": "module",

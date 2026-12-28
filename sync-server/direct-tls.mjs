@@ -1,4 +1,5 @@
 import { X509Certificate } from 'node:crypto';
+import { isIP } from 'node:net';
 import https from 'node:https';
 import { readFile } from 'node:fs/promises';
 
@@ -17,7 +18,7 @@ export async function listenDirectTls(backend, configuration) {
     const cert = await readFile(named.certificateFile);
     const leaf = new X509Certificate(cert);
     if (typeof hostname !== 'string' || hostname.length > 253 ||
-        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(hostname) ||
+        isIP(hostname) || !hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
         !leaf.checkHost(hostname, { subject: 'never', wildcards: false })) {
       throw new Error('Invalid named TLS certificate or DNS name');
     }

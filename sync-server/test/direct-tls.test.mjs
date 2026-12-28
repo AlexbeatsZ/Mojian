@@ -20,7 +20,7 @@ test('named TLS identity shares the handler and leaves IP pins unchanged', async
     { stdio: 'ignore' });
     return { keyFile, certificateFile };
   }
-  const hostname = 'sync.example.test';
+  const hostname = 'sync-device';
   const backend = createServer((req, res) => res.end('same backend'));
   backend.listen(0, '127.0.0.1');
   await once(backend, 'listening');
