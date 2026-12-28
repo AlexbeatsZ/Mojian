@@ -90,7 +90,6 @@ import UniformTypeIdentifiers
         if !flag { if let first = controllers.first { first.showWindow(nil) } else { showWelcome() } }; return true
     }
     public func applicationDidBecomeActive(_ notification: Notification) { for controller in controllers { controller.sync?.request() } }
-    public func applicationDidResignActive(_ notification: Notification) { for controller in controllers { controller.sync?.pauseInBackground() } }
     private var active: MacWindow? { controllers.first { $0.window?.isKeyWindow == true } ?? controllers.last }
     static func isIsolated(_ url: URL) -> Bool {
         let base = URL(fileURLWithPath: "/tmp/.agents").resolvingSymlinksInPath().path + "/"

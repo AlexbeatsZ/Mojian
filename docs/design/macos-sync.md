@@ -33,8 +33,10 @@ references intact. Never include real credentials or diagnostic copies of this f
 ## Transport, publication and recovery
 
 Use the existing v1 manifest and immutable blob GET, blob PUT and commit POST endpoints.
-Each pass tries routes in configured order for connection or service failures and uses one
-validated workspace for the pass. Content errors, an unexpected workspace or revision rollback
+Each open library initially tries the configured order. A route with a validated manifest
+is tried first for ten minutes, then the original order is retried. Failover still checks the
+remaining routes in order on connection or service failure, validating the workspace every pass.
+Content errors, an unexpected workspace or revision rollback
 stop the operation. Redirects are refused. HTTPS uses system trust or the exact configured leaf
 certificate pin for that route. Loopback HTTP is reserved for isolated tests.
 
@@ -46,8 +48,17 @@ is uncertain. A receipt only acknowledges its covered paths. The next manifest p
 independent changes. A folder rename synchronizes its old and new paths together with affected
 descendants, retaining folder and page IDs.
 
-Downloads stream to disk and verify every required blob before publication. Prepare recovery and
-replacement files on the worker executor. The AppKit publication gate flushes pending saves and
+Download up to three distinct hashes concurrently into the verified cache. Publish only
+verified bytes. In a clean, ordinary receive of independent page files, the first completed
+page can publish separately if its remote version is unique among changes. Existing pages
+must retain their ID. Initial reception, pending receipts, assets, deletes, folder changes,
+and conflict resolution skip this optimization. A separate incoming journal covers that
+page. A partial checkpoint keeps the old entries for unreceived paths and sets receiptOnly.
+Keep other in-flight blobs, rescan and check identities before applying the remainder. If
+interrupted, recover any journal offline and resume from the partial checkpoint. A complete
+pass clears receiptOnly. Never use the revision alone to skip the local scan or assume success.
+
+Prepare recovery and replacement files on the worker executor. The AppKit publication gate flushes pending saves and
 checks the editor and local mutation epoch. Publish the verified files, retain replaced or
 removed bytes in private recovery storage, then advance the checkpoint and retire the journal.
 Already matching targets count as complete during offline replay. Unexpected local bytes stop
@@ -61,8 +72,11 @@ records. Conflict review lets the user keep this Mac's version or receive the se
 retains captured backups. Review resolution must recheck the recorded local and remote versions.
 Clean browsing never saves canonical page content. Reload resolves the browsed folder and open page
 independently by stable ID and keeps the viewport for the same page. Opening or activating the app,
-the 30-second foreground timer and File → 立即同步 request one serialized active pass. An inactive
-or closed window cancels network work and preserves its journals and checkpoint.
+File → 立即同步, local saves (two-second debounce) and the 30-second timer request a
+serialized pass. An open library keeps polling when inactive, hidden or minimized. Switching
+apps leaves work running. Pause or close stops network work and preserves recovery records.
+The status badge reports route, verification, transfers and publication. Unified log category
+Sync records route index, foreground/background and pending count without names or credentials.
 
 ## Verification
 

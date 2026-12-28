@@ -47,9 +47,10 @@ struct SyncEditorBusy: LocalizedError {
         else { status("正在检查笔记更新") }
     }
 
-    func request(manual: Bool = false) {
-        guard !closed, canRequest, let window,
-              manual || (NSApp.isActive && window.window?.isVisible == true) else { return }
+    // The open library, including a minimized window, owns the timer. App activation
+    // also requests a pass; both share the same pause, recovery and single-flight gate.
+    func request() {
+        guard !closed, canRequest, let window else { return }
         task = Task { [weak self, engine] in
             defer { self?.task = nil }
             guard let self else { return }
@@ -73,6 +74,8 @@ struct SyncEditorBusy: LocalizedError {
                 if window.session.needsSyncRecovery { try window.applySync({}) }
                 activeConflict = nil
                 window.session.syncRevision = result.revision
+                let background = !NSApp.isActive || window.window?.isVisible != true
+                MacSync.logger.info("Pass complete, background: \(background, privacy: .public), pending: \(result.pending, privacy: .public)")
                 if result.skipped.isEmpty {
                     status(result.pending > 0 ? "已同步 · 另有 \(result.pending) 项本机更改待上传" : "笔记已同步")
                     if result.pending > 0 { scheduleSoon(delay: 2.0) }
@@ -183,7 +186,7 @@ struct SyncEditorBusy: LocalizedError {
             await engine.setEnabled(next.enabled)
             guard let self else { return }
             presentStatus()
-            if next.enabled { request(manual: true) }
+            if next.enabled { request() }
         }
     }
 
@@ -237,14 +240,14 @@ struct SyncEditorBusy: LocalizedError {
                     try await self.prepare()
                 }, apply: application)
                 status(isPaused ? "冲突已处理 · 同步已暂停" : "冲突已处理")
-                Task { @MainActor [weak self] in self?.request(manual: true) }
+                Task { @MainActor [weak self] in self?.request() }
             } catch { showSyncError(error) }
         }
     }
 
     private func showSyncError(_ error: Error) {
         if Task.isCancelled {
-            status(isPaused ? "同步已暂停 · 编辑将保存在本机" : "同步将在返回前台后继续")
+            status(isPaused ? "同步已暂停 · 编辑将保存在本机" : "同步已取消")
         } else if error is SyncEditorBusy {
             status(error.localizedDescription)
         } else if case MacSyncError.busy = error {
@@ -256,10 +259,5 @@ struct SyncEditorBusy: LocalizedError {
     }
 
     private func status(_ text: String) { window?.session.syncStatus = text; window?.refresh() }
-    func pauseInBackground() {
-        // Do not cancel an in-flight upload/commit when the app resigns active (e.g., switching windows or sheets).
-        // Periodic timer checks NSApp.isActive, so background polling naturally pauses while active commits complete cleanly.
-        debouncedSync?.cancel(); debouncedSync = nil
-    }
     func close() { closed = true; debouncedSync?.cancel(); debouncedSync = nil; timer?.invalidate(); timer = nil; task?.cancel() }
 }

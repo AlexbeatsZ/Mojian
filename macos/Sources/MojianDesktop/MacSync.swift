@@ -1,12 +1,13 @@
 import Foundation
 import Darwin
+import OSLog
 import MojianCore
 
 struct MacSyncState: Codable, Sendable {
     var endpoint: String
     var manifest: MacSyncManifest
     var stamps: [String: MacSyncStamp]
-    // A receipt acknowledges only its changed paths; other entries still need a full manifest pass.
+    // Receipts and early page publication acknowledge only covered paths until a full pass.
     var receiptOnly: Bool? = nil
 }
 struct MacSyncChange: Codable, Sendable {
@@ -21,6 +22,7 @@ struct MacSyncIncoming: Codable, Sendable {
     var changes: [String: MacSyncChange]
     var format: Int? = nil
     var conflictResolution: Bool? = nil
+    var independentPage: Bool? = nil
 }
 struct MacSyncResult: Codable, Sendable {
     var revision: Int64
@@ -49,6 +51,7 @@ actor MacSync {
     typealias Apply = @Sendable (@escaping @Sendable () throws -> Void) async throws -> Void
     typealias Progress = @Sendable (String) async -> Void
 
+    static let logger = Logger(subsystem: "com.meta.mojian.macos", category: "Sync")
     private static let metadataPath = ".mojian-sync/macos-readonly"
     let root: URL
     private let directory: URL
@@ -57,6 +60,7 @@ actor MacSync {
     private let fm = FileManager.default
     private var descriptor: Int32 = -1
     private var busy = false
+    private var preferredRoute: (url: URL, retryOrderAt: ContinuousClock.Instant)?
     private var state: MacSyncState?
     private(set) var authorization: MacWorkspaceAuthorization?
     private var activated = false
@@ -218,9 +222,8 @@ actor MacSync {
         }
         try await prepare()
         try verify(device)
-        await progress("正在检查笔记更新")
-
-        let (transport, firstRemote) = try await connect()
+        let (transport, firstRemote) = try await connect(progress: progress)
+        await progress("正在核对本地笔记")
         defer {
             (transport as? MacSyncHTTP)?.close()
             clearUnusedTransfers()
@@ -265,17 +268,33 @@ actor MacSync {
                 pending.pending = after.outgoing.count + after.incoming.count
                 return pending
             }
-            return try await finish(remote, changes: after.incoming, snapshot: current, uploaded: uploaded, through: transport, apply: apply)
+            return try await finish(remote, changes: after.incoming, snapshot: current, uploaded: uploaded, through: transport, apply: apply, progress: progress)
         }
-        return try await finish(remote, changes: plan.incoming, snapshot: snapshot, uploaded: uploaded, through: transport, apply: apply)
+        return try await finish(remote, changes: plan.incoming, snapshot: snapshot, uploaded: uploaded, through: transport, apply: apply, progress: progress)
     }
 
-    private func connect() async throws -> (any MacSyncTransport, MacSyncManifest) {
-        for address in try configuration.routes() {
+    private func connect(progress: Progress = { _ in }) async throws -> (any MacSyncTransport, MacSyncManifest) {
+        let routes = try configuration.routes()
+        var order = Array(routes.indices)
+        if let preferredRoute, preferredRoute.retryOrderAt > .now, let index = routes.firstIndex(of: preferredRoute.url) {
+            order.remove(at: index)
+            order.insert(index, at: 0)
+        } else {
+            preferredRoute = nil
+        }
+        for index in order {
+            let address = routes[index]
+            await progress("正在连接同步线路 \(index + 1)/\(routes.count)")
             try Task.checkCancellation()
             let candidate = factory(address, configuration)
             do {
-                return (candidate, try await nextManifest(through: candidate))
+                let manifest = try await nextManifest(through: candidate)
+                // A healthy fallback must not indefinitely mask a recovered earlier route.
+                if preferredRoute?.url != address {
+                    preferredRoute = (address, .now.advanced(by: .seconds(600)))
+                }
+                Self.logger.info("Validated manifest on route \(index + 1, privacy: .public)")
+                return (candidate, manifest)
             } catch {
                 (candidate as? MacSyncHTTP)?.close()
                 try Task.checkCancellation()
@@ -311,12 +330,13 @@ actor MacSync {
     }
 
     private func finish(_ remote: MacSyncManifest, changes: [String: MacSyncChange], snapshot: MacSyncSnapshot,
-                        uploaded: Int, through transport: any MacSyncTransport, apply: Apply) async throws -> MacSyncResult {
+                        uploaded: Int, through transport: any MacSyncTransport, apply: Apply, progress: Progress) async throws -> MacSyncResult {
         if changes.isEmpty {
             try acknowledge(remote, snapshot: snapshot)
             return result(remote, snapshot: snapshot, uploaded: uploaded)
         }
-        var received = try await receive(remote, changes: changes, snapshot: snapshot, through: transport, apply: apply)
+        var received = try await receive(remote, changes: changes, snapshot: snapshot, through: transport,
+                                         apply: apply, allowEarlyPage: true, progress: progress)
         received.uploaded = uploaded
         return received
     }
@@ -1049,15 +1069,62 @@ private extension MacSync {
     }
 
     func receive(_ remote: MacSyncManifest, changes: [String: MacSyncChange], snapshot: MacSyncSnapshot,
-                 through transport: any MacSyncTransport, apply: Apply, conflictResolution: Bool = false) async throws -> MacSyncResult {
+                 through transport: any MacSyncTransport, apply: Apply, conflictResolution: Bool = false,
+                 allowEarlyPage: Bool = false, progress: Progress = { _ in }) async throws -> MacSyncResult {
         let hashes = Set(changes.values.compactMap(\.targetHash)).subtracting([MacSyncFiles.directory])
-        for hash in hashes.sorted() {
-            try Task.checkCancellation()
-            _ = try await download(hash, through: transport)
+        var remaining = changes
+        var current = snapshot
+        // Only ordinary, clean, page-only receives may publish a first result early.
+        // Never split an atomic remote version or a page from assets, moves or deletions.
+        let independent = allowEarlyPage && hashes.count > 1 && hashes.count == changes.count &&
+            state?.receiptOnly != true && state?.manifest.identities == snapshot.identities &&
+            changes.keys.allSatisfy { $0.hasSuffix(FolderNames.pageExtension) && !$0.hasPrefix(".") }
+        let versions = Dictionary(grouping: changes.keys, by: { remote.files[$0]?.version })
+        var queue = hashes.sorted().makeIterator()
+        let total = hashes.count
+        if total > 0 { await progress("正在下载笔记 0/\(total)") }
+        try await withThrowingTaskGroup(of: String.self) { group in
+            func enqueue(_ hash: String) {
+                group.addTask {
+                    try Task.checkCancellation()
+                    _ = try await self.download(hash, through: transport)
+                    return hash
+                }
+            }
+            for _ in 0..<min(3, total) {
+                if let hash = queue.next() { enqueue(hash) }
+            }
+            var completed = 0
+            while let hash = try await group.next() {
+                try Task.checkCancellation()
+                if let next = queue.next() { enqueue(next) }
+                completed += 1
+                await progress("下载并校验笔记 \(completed)/\(total)")
+                guard independent, completed == 1,
+                      let (path, change) = changes.first(where: { $0.value.targetHash == hash }),
+                      let version = remote.files[path]?.version, versions[version]?.count == 1 else { continue }
+                if change.expectedHash != nil {
+                    let prior = try MacSyncFiles.checked(path, root: root)
+                    let incoming = try localURL("blobs/" + hash)
+                    guard let id = logicalID(at: path, file: prior),
+                          id == logicalID(at: path, file: incoming) else { continue }
+                }
+                let first = MacSyncIncoming(operationId: UUID().uuidString, endpoint: configuration.endpoint,
+                                            manifest: remote, changes: [path: change], format: 3, independentPage: true)
+                await progress("正在应用笔记 1/\(total)")
+                _ = try await publish(first, snapshot: current, apply: apply, replay: false)
+                remaining.removeValue(forKey: path)
+                current = try scan()
+                guard current.identities == state?.manifest.identities else { throw MacSyncError.busy }
+                await progress("已更新 1 篇 · 正在下载其余笔记")
+            }
         }
         let incoming = MacSyncIncoming(operationId: UUID().uuidString, endpoint: configuration.endpoint,
-                                       manifest: remote, changes: changes, format: 3, conflictResolution: conflictResolution ? true : nil)
-        return try await publish(incoming, snapshot: snapshot, apply: apply, replay: false)
+                                       manifest: remote, changes: remaining, format: 3, conflictResolution: conflictResolution ? true : nil)
+        await progress("正在核验并应用 \(remaining.count) 项更新")
+        var result = try await publish(incoming, snapshot: current, apply: apply, replay: false)
+        result.changed = changes.count
+        return result
     }
 
     struct Prepared: Sendable {
@@ -1075,8 +1142,9 @@ private extension MacSync {
         let affected = Set(incoming.changes.keys)
         var remote = desired
         var acknowledged = incoming.manifest
-        if incoming.conflictResolution == true {
-            guard let base = state?.manifest else { throw MojianError.invalid("缺少处理同步冲突所需的检查点") }
+        let partial = incoming.conflictResolution == true || incoming.independentPage == true
+        if partial {
+            guard let base = state?.manifest else { throw MojianError.invalid("缺少分批同步所需的检查点") }
             for path in Set(local.keys).union(desired.keys) where !affected.contains(path) && local[path] != desired[path] {
                 remote[path] = local[path]
                 acknowledged.files[path] = base.files[path]
@@ -1137,7 +1205,7 @@ private extension MacSync {
         }
         stamps = stamps.filter { acknowledged.files[$0.key]?.hash == remote[$0.key] }
         let next = MacSyncState(endpoint: configuration.endpoint, manifest: acknowledged, stamps: stamps,
-                                receiptOnly: incoming.conflictResolution == true ? true : nil)
+                                receiptOnly: partial ? true : nil)
         let stateStage = try localURL("state.next.json"), stateTarget = try localURL("state.json")
         try MacSyncFiles.write(next, to: stateStage)
         let journalStage = try localURL("incoming.next.json"), journalTarget = try localURL("incoming.json")
@@ -1201,7 +1269,7 @@ private extension MacSync {
         }
         guard !fm.fileExists(atPath: stateStage.path) else { throw MojianError.invalid("同步尚未完成发布") }
         state = next
-        clearUnusedTransfers()
+        if incoming.independentPage != true || replay { clearUnusedTransfers() }
         return result(incoming.manifest, snapshot: snapshot, changed: incoming.changes.count)
     }
 

@@ -94,6 +94,9 @@ and body so a lost receipt cannot become a second mutation. Each connection has 
 connect budget; Windows manifest headers have an eight-second probe budget. No global proxy
 settings are modified; these explicit server requests connect to their configured destinations.
 
+Mac 0.4.1 can temporarily reuse a verified fallback within one open library. Windows and
+Android address selection is unchanged. See macos-sync.md for the Mac retry window.
+
 An optional `directTls` listener in the ROG backend serves the same request handler and data root
 on port 18743. The existing loopback 18742 and Sakura gateway remain unchanged. User-specific
 self-signed listener certificates can be trusted by an exact SHA-256 leaf fingerprint stored in
@@ -101,6 +104,8 @@ private `certificatePins` for that address; validity and hostname checks remain 
 global trust-store installation or accept-all verifier is used. Ordinary public HTTPS retains
 system certificate trust. Changing/renewing a pinned certificate requires updating that private
 trust entry; no key, token or user certificate is embedded in source or release artifacts.
+Server 0.4.2 supports an additional exact DNS SNI identity on that same listener for Mac.
+The IP certificate remains the default for existing pinned clients. See sync-server/README.md.
 
 - The existing workspace remains authoritative until the user explicitly creates/selects a
   dedicated clone. A new `.mojian-native-workspace` marker identifies the clone. Reject existing

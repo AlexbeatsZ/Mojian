@@ -208,6 +208,19 @@ final class WorkspaceUITests: XCTestCase {
         for _ in 0..<100 where !controller.canRequest { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(saved, .twoWay); XCTAssertTrue(controller.isActivated)
         XCTAssertTrue(session.canEdit); XCTAssertEqual(session.page?.id, page); XCTAssertEqual(window.canvas.viewport, viewport)
+        // An open but hidden window must poll just like the foreground window.
+        XCTAssertFalse(window.window?.isVisible == true)
+        controller.request()
+        controller.request()
+        for _ in 0..<100 where !controller.canRequest { try await Task.sleep(nanoseconds: 10_000_000) }
+        let count = await transport.requests
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(session.syncRevision, 1)
+        controller.togglePause()
+        controller.request()
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let pausedCount = await transport.requests
+        XCTAssertEqual(pausedCount, count)
         session.mutate { $0.texts.append(.object(["id": .string("after"), "text": .string("启用后编辑")])) }
         try session.flush()
         XCTAssertEqual(try session.store.loadPage(notebook: owner, page: page).texts.first?["text"].string, "启用后编辑")

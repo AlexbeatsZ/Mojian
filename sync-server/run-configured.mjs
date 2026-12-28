@@ -19,6 +19,11 @@ export async function startConfigured(configPath) {
   const resolvePath = value => typeof value === 'string' && value ? path.resolve(configDir, value) : value;
   const directTls = configuration.directTls ? {
     ...configuration.directTls,
+    namedCertificate: configuration.directTls.namedCertificate && {
+      ...configuration.directTls.namedCertificate,
+      keyFile: resolvePath(configuration.directTls.namedCertificate.keyFile),
+      certificateFile: resolvePath(configuration.directTls.namedCertificate.certificateFile),
+    },
     keyFile: resolvePath(configuration.directTls.keyFile),
     certificateFile: resolvePath(configuration.directTls.certificateFile),
   } : undefined;

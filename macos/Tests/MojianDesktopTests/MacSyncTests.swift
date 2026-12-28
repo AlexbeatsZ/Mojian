@@ -104,6 +104,36 @@ private final class InterruptedTransport: MacSyncTransport, @unchecked Sendable 
     }
 }
 
+private actor DownloadGate: MacSyncTransport {
+    let http: MacSyncHTTP
+    var blocked: String?
+    private(set) var waiting = false
+    private(set) var downloaded = [String]()
+    init(_ configuration: MacSyncConfiguration) throws {
+        http = MacSyncHTTP(base: try configuration.routes()[0], configuration: configuration)
+    }
+    deinit { http.close() }
+    func block(_ hash: String?) { blocked = hash }
+    func manifest() async throws -> MacSyncManifest { try await http.manifest() }
+    func download(_ hash: String) async throws -> URL {
+        downloaded.append(hash)
+        if hash == blocked {
+            waiting = true
+            defer { waiting = false }
+            for _ in 0..<400 where blocked != nil { try await Task.sleep(nanoseconds: 5_000_000) }
+            if blocked != nil { throw URLError(.timedOut) }
+        }
+        return try await http.download(hash)
+    }
+    func upload(_ hash: String, file: URL) async throws { throw URLError(.unsupportedURL) }
+    func commit(_ operation: MacSyncOperation) async throws -> MacSyncReceipt { throw URLError(.unsupportedURL) }
+}
+
+private actor SyncEvents {
+    var messages = [String]()
+    func record(_ value: String) { messages.append(value) }
+}
+
 final class MacSyncTests: XCTestCase {
     private var temp: URL!
     private let folder = "测试本"
@@ -156,6 +186,76 @@ final class MacSyncTests: XCTestCase {
 
     private func fail(_ message: String, _ operation: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
         do { try await operation(); XCTFail(message, file: file, line: line) } catch {}
+    }
+
+    func testIndependentPageAvailableDuringSlowDownloadAndResumeAfterInterruption() async throws {
+        let (server, roots) = try setup()
+        let root = roots[0], config = server.configuration
+        let gate = try DownloadGate(config)
+        let sync = try MacSync(root: root, configuration: config, factory: { _, _ in gate })
+        try await sync.activate()
+        _ = try server.request(Bool.self, "update", text: "slow")
+        _ = try server.request(Bool.self, "add-independent", text: "fast")
+        let remote = try server.request(MacSyncManifest.self, "manifest")
+        let fast = folder + "/远端独立.mojian"
+        await gate.block(try XCTUnwrap(remote.files[page]?.hash))
+        let task = Task { try await sync.synchronize() }
+        for _ in 0..<300 {
+            if await gate.waiting, fm.fileExists(atPath: root.appendingPathComponent(fast).path) { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let waiting = await gate.waiting
+        XCTAssertTrue(waiting)
+        XCTAssertEqual(try pageText(root), "initial")
+        XCTAssertEqual(try MacSyncFiles.hash(root.appendingPathComponent(fast)), remote.files[fast]?.hash)
+        let state = root.appendingPathComponent(metadata + "/state.json")
+        let partial = try JSONDecoder().decode(MacSyncState.self, from: Data(contentsOf: state))
+        XCTAssertEqual(partial.receiptOnly, true)
+        XCTAssertNotEqual(partial.manifest.files[page], remote.files[page])
+        task.cancel()
+        await fail("Slow transfer should have been interrupted") { _ = try await task.value }
+        await gate.block(nil)
+        let resumed = try await sync.synchronize()
+        XCTAssertEqual(resumed.changed, 1)
+        XCTAssertEqual(try pageText(root), "slow")
+        let final = try JSONDecoder().decode(MacSyncState.self, from: Data(contentsOf: state))
+        XCTAssertNil(final.receiptOnly)
+        XCTAssertEqual(final.manifest, remote)
+        let downloads = await gate.downloaded
+        XCTAssertEqual(downloads.filter { $0 == remote.files[fast]?.hash }.count, 1)
+    }
+
+    func testSameCommitPagesPublishTogetherAndNoOpDoesNotDownload() async throws {
+        let (server, roots) = try setup()
+        let sync = try engine(server, root: roots[0])
+        try await sync.activate()
+        _ = try server.request(Bool.self, "atomic-pages")
+        let events = SyncEvents()
+        let result = try await sync.synchronize(apply: { action in
+            try action()
+            await events.record("publish")
+        }, progress: { await events.record($0) })
+        let messages = await events.messages
+        XCTAssertEqual(result.changed, 2)
+        XCTAssertEqual(messages.filter { $0 == "publish" }.count, 1)
+        XCTAssertTrue(messages.contains("下载并校验笔记 2/2"))
+        let before = try server.request([[String]].self, "requests").count
+        _ = try await sync.synchronize()
+        XCTAssertEqual(try server.request([[String]].self, "requests").dropFirst(before).map { $0.last },
+                       ["/mojian-sync/v1/manifest"])
+    }
+
+    func testValidatedFallbackReusedWithoutRepeatingFailedProbe() async throws {
+        let (server, roots) = try setup()
+        var config = server.configuration
+        config.addresses = ["http://127.0.0.1:1/mojian-sync/v1/", config.endpoint]
+        let sync = try MacSync(root: roots[0], configuration: config)
+        try await sync.activate()
+        let events = SyncEvents()
+        _ = try await sync.synchronize(progress: { await events.record($0) })
+        let messages = await events.messages
+        XCTAssertEqual(messages.first, "正在连接同步线路 2/2")
+        XCTAssertFalse(messages.contains("正在连接同步线路 1/2"))
     }
 
     func testExplicitActivationAndBidirectionalRealServerRoundTrip() async throws {

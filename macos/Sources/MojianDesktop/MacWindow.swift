@@ -338,7 +338,7 @@ enum RibbonTab: Int, CaseIterable {
         canvas.rebind(); refresh(reloadTree: true)
     }
 
-    @objc func synchronize(_ sender: Any?) { sync?.request(manual: true) }
+    @objc func synchronize(_ sender: Any?) { sync?.request() }
     func restoreWorkspace() throws {
         guard canApplySync else { throw SyncEditorBusy() }
         try session.store.recoverStructure()

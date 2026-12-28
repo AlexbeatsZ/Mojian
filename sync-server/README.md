@@ -28,6 +28,13 @@ certificate and client pins during upgrades. SIGINT/SIGTERM drain the listeners 
 pending operations before releasing the writer lock. A Windows scheduled-task stop can
 terminate Node abruptly; do not treat it as proof of graceful shutdown.
 
+For devices with different leaf lifetime policies, optional `directTls.namedCertificate`
+takes an exact DNS `hostname`, `keyFile` and `certificateFile` relative to the private config.
+Use a DNS SAN matching the hostname. Only clients sending that SNI name get the extra leaf.
+IP and other clients retain the original certificate on the same listener. Verify the new
+leaf and provision its per-address pin independently before use. Renew the leaf and update
+its paired pin before expiry. Keep both private keys outside the package.
+
 Upgrade one writer at a time: retain the private config/data, stop the old instance,
 take a consistent backup, switch the task's program/working directory, start the new
 package and check the existing workspace identity/revision and authenticated routes.

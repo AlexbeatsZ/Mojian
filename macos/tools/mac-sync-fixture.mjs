@@ -51,6 +51,9 @@ for await (const line of lines) {
     switch (command.action) {
       case 'update': await update({ [page]: makePage(command.text) }); console.log('true'); break;
       case 'add-independent': await update({ [folder + '/远端独立.mojian']: makePage(command.text, 'fixture-remote-independent') }); console.log('true'); break;
+      case 'atomic-pages':
+        await update({ [page]: makePage('together'), [folder + '/远端独立.mojian']: makePage('together', 'fixture-remote-independent') });
+        console.log('true'); break;
       case 'delete-page': await update({ [page]: null }); console.log('true'); break;
       case 'delete-library': await update({ [page]: null, [descriptor]: null, [folder]: null }); console.log('true'); break;
       case 'manifest': console.log(JSON.stringify(await manifest())); break;
