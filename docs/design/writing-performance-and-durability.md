@@ -1,5 +1,24 @@
 # Writing performance and durability
 
+## Android automatic page growth (0.9.15, 2026-12-29)
+
+On liuqin the 0.9.14 pen-up handoff entered a full library save. The ANR trace caught
+the main thread waiting for GC inside a page-header comparison. Rewriting a dense page
+also required decoding its existing ink while the editor still held the live strokes.
+
+Update the visible geometry immediately. Keep an immutable growth request on the bound
+document and copy it into each pending content snapshot. A new selection may already
+be active when the outgoing page is saved. The worker clears only the exact request it
+published. Skipping an older snapshot must retain the latest dimensions. Opening a page
+alone does not schedule an ink rewrite.
+
+During the normal verified page write, increase A4 sheet count or each boundless extent
+independently, preserving the disk paper kind and unrelated fields. Publish the header and
+ink in one atomic replacement. Keep the actual disk header in the folder index and the
+editor's requested growth in the library baseline, since a remote sheet count may be
+larger. Check the baseline generation before publishing a concurrent structure edit.
+Exercise these paths with SharedWorkspaceTest and the online sync wire tests.
+
 ## Android foreground polling and whole-stroke erasing (0.9.11, 2026-12-20)
 
 On Xiaomi Pad 6 Pro the old three-second foreground poll repeatedly skipped 31–60 frames.

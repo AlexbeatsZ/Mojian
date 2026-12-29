@@ -170,6 +170,125 @@ class SharedWorkspaceTest {
         assertEquals(normalized(source),normalized(SharedWorkspaceCodec.encodeLibrary(SharedWorkspaceCodec.decodeLibrary(source),source)))
     }
 
+    // The editor replaces its stroke array. Mutating the loaded array would edit the baseline too.
+    private fun PageInsertDocument.appendStroke(id: String) {
+        strokes = JSONArray(SharedWorkspaceCodec.items(strokes)).put(JSONObject().put("id", id))
+    }
+
+    @Test fun queuedGrowthPublishesInkAndSheetsTogetherAndKeepsTheLibraryBaseline() {
+        val root = Files.createTempDirectory("mojian-queued-growth").toFile()
+        val queue = PageWriteQueue()
+        try {
+            val file = folderLibrary(root, page())
+            val repo = PageContentRepository(root)
+            val library = repo.loadLibrary()
+            val settings = library.findPage("page")!!.page.viewSettings
+            val live = repo.load("book", "page")
+            val previous = repo.folder.previousFile(file)
+            val original = file.readBytes()
+            settings.a4PageCount = 3
+            live.pendingGrowth = PageGrowth(settings)
+            live.appendStroke("edge")
+            val snapshot = live.copy()
+            settings.a4PageCount = 4
+            live.pendingGrowth = PageGrowth(settings)
+            library.clearOpenPage()
+            queue.submit(repo, live, snapshot) {}
+            queue.flush()
+            assertNotNull(live.pendingGrowth)
+            assertArrayEquals(original, previous.readBytes())
+            fun appearance() = PageFileFormat.readHead(file).page!!.getJSONObject("appearance")
+            assertEquals(3, appearance().getInt("sheetCount"))
+            assertEquals("retain", appearance().getString("sourceAppearance"))
+            live.appendStroke("next")
+            queue.submit(repo, live, live.copy()) {}
+            queue.flush()
+            assertNull(live.pendingGrowth)
+            assertFalse(repo.saveLibrary(library))
+            assertEquals(4, appearance().getInt("sheetCount"))
+            live.appendStroke("after")
+            queue.submit(repo, live, live.copy()) {}
+            queue.flush()
+            val reopened = PageContentRepository(root)
+            assertEquals(4, reopened.loadLibrary().findPage("page")!!.page.viewSettings.a4PageCount)
+            assertEquals(4, reopened.load("book", "page").strokes.length())
+            assertTrue(repo.editorConflicts.records().isEmpty())
+        } finally { queue.close(); root.deleteRecursively() }
+    }
+
+    @Test fun queuedGrowthKeepsALargerRemoteHeadAndItsOtherFields() {
+        val root = Files.createTempDirectory("mojian-remote-growth").toFile()
+        val queue = PageWriteQueue()
+        try {
+            val file = folderLibrary(root, page())
+            val repo = PageContentRepository(root)
+            val library = repo.loadLibrary()
+            val settings = library.findPage("page")!!.page.viewSettings
+            val live = repo.load("book", "page")
+            val head = PageFileFormat.readHead(file)
+            head.page!!.getJSONObject("appearance").put("sheetCount", 8).put("theme", 0)
+            val replacement = File(root, "external.tmp")
+            writeContent(replacement, page(), head)
+            Files.move(replacement.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            settings.a4PageCount = 3
+            live.pendingGrowth = PageGrowth(settings)
+            live.appendStroke("mine")
+            queue.submit(repo, live, live.copy()) {}
+            queue.flush()
+            assertFalse(repo.saveLibrary(library))
+            val appearance = PageFileFormat.readHead(file).page!!.getJSONObject("appearance")
+            assertEquals(8, appearance.getInt("sheetCount"))
+            assertEquals(0, appearance.getInt("theme"))
+            assertEquals("mine", contentOf(file).getJSONArray("strokes").getJSONObject(1).getString("id"))
+            assertTrue(repo.editorConflicts.records().isEmpty())
+        } finally { queue.close(); root.deleteRecursively() }
+    }
+
+    @Test fun boundlessGrowthIsIndependentPerAxisAndNeverConvertsPaper() {
+        val settings = PageViewSettings(paperSize = PaperSize.BOUNDLESS)
+        val appearance = SharedWorkspaceCodec.encodeAppearance(settings, null)
+        val growth = PageGrowth(settings.copy(boundlessDocumentWidth = settings.boundlessDocumentWidth * 2))
+        val taller = settings.boundlessDocumentHeight * 3
+        appearance.put("infiniteHeight", taller * SharedWorkspaceCodec.TO_SHARED)
+        assertTrue(growth.applyTo(appearance))
+        val result = SharedWorkspaceCodec.decodeAppearance(appearance)
+        assertEquals(taller, result.boundlessDocumentHeight, .001f)
+        assertEquals(settings.boundlessDocumentWidth * 2, result.boundlessDocumentWidth, .001f)
+        assertFalse(growth.applyTo(appearance))
+        assertFalse(growth.applyTo(JSONObject().put("paperKind", PaperSize.PDF.ordinal)))
+    }
+
+    @Test fun boundlessGrowthAndInkSurviveQueuedSaveAndReopen() {
+        val root = Files.createTempDirectory("mojian-boundless-growth").toFile()
+        val queue = PageWriteQueue()
+        try {
+            val file = folderLibrary(root, page())
+            val head = PageFileFormat.readHead(file)
+            head.page!!.getJSONObject("appearance").put("paperKind", PaperSize.BOUNDLESS.ordinal)
+            writeContent(file, page(), head)
+            val repo = PageContentRepository(root)
+            val library = repo.loadLibrary()
+            val settings = library.findPage("page")!!.page.viewSettings
+            val live = repo.load("book", "page")
+            repeat(3) { index ->
+                val right = settings.boundlessDocumentWidth
+                val bottom = settings.boundlessDocumentHeight
+                assertTrue(BoundlessPageLayout.ensureCapacity(settings, sequenceOf(StrokeViewportBounds(0f, 0f, right, bottom))))
+                live.pendingGrowth = PageGrowth(settings)
+                live.appendStroke("edge-$index")
+                queue.submit(repo, live, live.copy()) {}
+            }
+            queue.flush()
+            assertFalse(repo.saveLibrary(library))
+            val reopened = PageContentRepository(root)
+            val restored = reopened.loadLibrary().findPage("page")!!.page.viewSettings
+            assertEquals(settings.boundlessDocumentWidth, restored.boundlessDocumentWidth, .001f)
+            assertEquals(settings.boundlessDocumentHeight, restored.boundlessDocumentHeight, .001f)
+            assertEquals(4, reopened.load("book", "page").strokes.length())
+            assertTrue(repo.editorConflicts.records().isEmpty())
+        } finally { queue.close(); root.deleteRecursively() }
+    }
+
     @Test fun sheetGrowthDoesNotAdoptAnotherWritersInkAsTheEditorBaseline() {
         val root = Files.createTempDirectory("mojian-growth-external").toFile()
         val queue = PageWriteQueue()

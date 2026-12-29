@@ -110,7 +110,7 @@ object SharedWorkspaceCodec {
         return result
     }
 
-    private fun visitPages(notebook: JSONObject, action: (JSONObject) -> Unit) {
+    internal fun visitPages(notebook: JSONObject, action: (JSONObject) -> Unit) {
         fun visit(nodes: JSONArray?) { items(nodes).forEach { node -> items(node.optJSONArray("pages")).forEach(action); visit(node.optJSONArray("children")) } }
         visit(notebook.optJSONArray("sections"))
     }

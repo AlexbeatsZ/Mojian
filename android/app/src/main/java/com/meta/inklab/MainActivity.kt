@@ -3469,8 +3469,8 @@ class MainActivity : Activity() {
                 onTransformFinished = {
                     insertContentLayer.finishSelectionTransform()
                     pageHistory.end()
-                    saveBoundPageSession()
                     expandPageIfNeeded()
+                    saveBoundPageSession()
                     renderToolDetails()
                 }
                 selectedContentHitTest = ::selectedContentHitAt
@@ -5054,7 +5054,6 @@ class MainActivity : Activity() {
                 override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
                     dryInkView.addStrokes(strokes.values)
                     dryInkView.invalidate()
-                    expandPageIfNeeded()
                     wetInkView.removeFinishedStrokes(strokes.keys)
                 }
             },
@@ -5363,7 +5362,7 @@ class MainActivity : Activity() {
                 document.sharedSource=source
                 SharedContentCodec.save(document,tagLayer.snapshotTags(),textInputLayer.snapshotEditors(),resources.displayMetrics.density)
                 PageInsertDocument(document.notebookId,document.pageId,document.objects.mapTo(mutableListOf()) { InsertObject.fromJson(it.toJson()) },
-                    document.strokes,source,document.diskStamp,document.diskFingerprint,baseSource)
+                    document.strokes,source,document.diskStamp,document.diskFingerprint,baseSource,document.pendingGrowth)
             }
             val submittedAt = android.os.SystemClock.uptimeMillis()
             val snapshotMillis = submittedAt - snapshotStarted
@@ -6270,7 +6269,15 @@ class MainActivity : Activity() {
     private fun expandPageIfNeeded() {
         val page = workspace.selectedPage() ?: return
         val grew = ensureA4Capacity(page) || ensureBoundlessCapacity(page)
-        if (grew) persistPageViewSettings()
+        if (grew) {
+            // The stroke handoff runs on the UI thread. Keep growth with the bound document
+            // until its next content snapshot, even if navigation changes the selection first.
+            if (pageContentRepository.hasLoadedLibrary) {
+                insertContentLayer.currentDocument()?.takeIf { it.pageId == page.id }?.let { document ->
+                    synchronized(document) { document.pendingGrowth = PageGrowth(page.viewSettings) }
+                }
+            } else persistPageViewSettings(saveLibrary = false)
+        }
         if (ImportedPagePresentation.applies(page.id)) {
             applySelectedPageAppearance()
             return
@@ -7077,8 +7084,8 @@ class MainActivity : Activity() {
                 textInputLayer.appendEditors(selection.text.map { it.copy(documentX = it.documentX + offset, documentY = it.documentY + offsetY) })
                 insertContentLayer.appendSelectedObjects(objects)
             }
-            saveBoundPageSession()
             expandPageIfNeeded()
+            saveBoundPageSession()
             updateSelectionInteraction()
         } catch (error: Exception) {
             Toast.makeText(this, "粘贴失败：${error.message}", Toast.LENGTH_SHORT).show()

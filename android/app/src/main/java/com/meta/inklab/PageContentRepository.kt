@@ -12,7 +12,20 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     val folder = FolderLibrary(root)
     private val observed = mutableMapOf<String, String?>()
     private val loadedPages = mutableMapOf<String, java.lang.ref.WeakReference<PageInsertDocument>>()
-    private var librarySource: JSONObject? = null
+    // Page writes patch a single indexed appearance after publication. Library encoding reads
+    // the same JSON under a separate lock so it never waits for a dense page's file I/O.
+    private class LibrarySource(val json: JSONObject) {
+        val appearances = buildMap {
+            SharedWorkspaceCodec.items(json.optJSONArray("notebooks")).forEach { notebook ->
+                SharedWorkspaceCodec.visitPages(notebook) { page ->
+                    page.optJSONObject("appearance")?.let { put(page.getString("id"), it) }
+                }
+            }
+        }
+        var generation = 0L
+    }
+    @Volatile private var librarySource: LibrarySource? = null
+    val hasLoadedLibrary get() = librarySource != null
     /** Structure signature (folders, page names, descriptors) when the library was last read or written. */
     @Volatile private var libraryIdentity: String? = null
     private val receivedPages = mutableSetOf<String>()
@@ -39,7 +52,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     fun loadLibrary(): NotebookLibrary {
         val source = folder.read()
         val library = SharedWorkspaceCodec.decodeLibrary(source)
-        librarySource = source
+        librarySource = LibrarySource(source)
         libraryIdentity = folder.signature()
         receivedPages.clear()
         library.notebooks.forEach { notebook -> notebook.allSections().forEach { section ->
@@ -64,10 +77,13 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
     internal fun saveLibrary(library: NotebookLibrary, metadataSources: Map<String, String>, stagedCopyAssets: Map<String, File>): Boolean {
         FolderMutationJournal.requireReady(root)
         val source = librarySource ?: return false
-        val next = SharedWorkspaceCodec.encodeLibrary(library, source, metadataSources)
-        if (shared(next) == shared(source)) return false
+        val (next, generation) = synchronized(source) {
+            val encoded = SharedWorkspaceCodec.encodeLibrary(library, source.json, metadataSources)
+            if (shared(encoded) == shared(source.json)) return false
+            encoded to source.generation
+        }
         synchronized(this) {
-            check(librarySource === source) { "笔记库已重新加载，请重试操作" }
+            check(librarySource === source && source.generation == generation) { "笔记库已重新加载，请重试操作" }
             localMutations.begin().use {
                 synchronized(FolderMutationJournal.gate(root)) {
                     FolderMutationJournal.requireReady(root)
@@ -115,7 +131,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
                         observed[path] = stamp
                         loadedPages[path]?.get()?.diskStamp = stamp
                     }
-                    librarySource = next
+                    librarySource = LibrarySource(next)
                     libraryIdentity = folder.signature()
                 }
             }
@@ -267,10 +283,19 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
         if (strokeTextPath != file.path) { strokeTextPath = file.path; strokeText = StrokeTextCache() }
         // A library page keeps its stored head; content staged before the page joins the library is written bare.
         val pageId = document.pageId
-        val output = folder.index.pages[pageId]?.let {
-            PageFileFormat.compose(pageId, folder.index.keys[pageId].orEmpty(), diskHead ?: JSONObject(folder.index.pageMeta[pageId] ?: "{}"), json)
-        } ?: json
+        val growth = document.pendingGrowth
+        val head = folder.index.pages[pageId]?.let { diskHead ?: JSONObject(folder.index.pageMeta[pageId] ?: "{}") }
+        val grew = growth != null && head?.optJSONObject("appearance")?.let(growth::applyTo) == true
+        val output = if (head == null) json else PageFileFormat.compose(pageId, folder.index.keys[pageId].orEmpty(), head, json)
         val writtenHash = atomicWrite(file,output,expectedStamp,strokeText,document.notebookId,pageId,baseSource)
+        if (grew) folder.index.pageMeta[pageId] = head.toString()
+        // Track the local editor's request separately from the actual (possibly larger)
+        // disk head. A later preferences save must not reissue the same growth as a library edit.
+        if (growth != null && head != null) librarySource?.let { source ->
+            synchronized(source) {
+                if (source.appearances[pageId]?.let(growth::applyTo) == true) source.generation++
+            }
+        }
         val written = System.nanoTime()
         document.sharedSource = json
         document.baseSharedSource = json
@@ -449,7 +474,7 @@ class PageContentRepository(val root: File, private val hashFile: (File) -> Stri
             FolderMutationJournal.requireReady(root)
             check(!isShared || !libraryChanged()) { "笔记库已更新，删除清理待重新加载后重试" }
             if (folder.pagePath(pageId) != null) return
-            if (librarySource?.let { source -> SharedWorkspaceCodec.decodeLibrary(source).notebooks.flatMap { it.allSections() }
+            if (librarySource?.let { source -> SharedWorkspaceCodec.decodeLibrary(source.json).notebooks.flatMap { it.allSections() }
                     .flatMap { it.pages }.any { it.pdfPage?.sourceOwnerPageId == pageId } } == true) return
             val page = folder.pendingFile(pageId)
             check(!page.exists() || page.delete()) { "Unable to delete page data" }

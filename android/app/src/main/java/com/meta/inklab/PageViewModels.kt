@@ -74,6 +74,27 @@ object PageAppearanceCatalog {
     val backgroundFormats: List<CanvasBackgroundFormat> = CanvasBackgroundFormat.entries.toList()
 }
 
+/** Immutable, grow-only patch. Never replace another writer's paper kind or appearance. */
+class PageGrowth(settings: PageViewSettings) {
+    private val paper = settings.paperSize
+    private val sheets = settings.a4PageCount
+    private val width = settings.boundlessDocumentWidth
+    private val height = settings.boundlessDocumentHeight
+
+    fun applyTo(appearance: JSONObject): Boolean {
+        if (appearance.optInt("paperKind") != paper.ordinal) return false
+        if (paper == PaperSize.A4 && sheets > appearance.optInt("sheetCount", 1)) {
+            appearance.put("sheetCount", sheets)
+            return true
+        }
+        if (paper != PaperSize.BOUNDLESS) return false
+        val stored = SharedWorkspaceCodec.decodeAppearance(appearance)
+        if (width > stored.boundlessDocumentWidth) appearance.put("infiniteWidth", width * SharedWorkspaceCodec.TO_SHARED)
+        if (height > stored.boundlessDocumentHeight) appearance.put("infiniteHeight", height * SharedWorkspaceCodec.TO_SHARED)
+        return width > stored.boundlessDocumentWidth || height > stored.boundlessDocumentHeight
+    }
+}
+
 data class PageViewSettings(
     var paperSize: PaperSize = PaperSize.BOUNDLESS,
     var pageColor: PageColor = PageColor.WHITE,

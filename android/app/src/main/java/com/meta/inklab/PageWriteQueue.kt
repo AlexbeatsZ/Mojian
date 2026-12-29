@@ -50,6 +50,8 @@ class PageWriteQueue {
                 repository.save(snapshot)
                 revisions[key] = snapshot.sharedSource.optLong("revision")
                 synchronized(live) {
+                    // A second growth may have arrived while this snapshot was being written.
+                    if (live.pendingGrowth === snapshot.pendingGrowth) live.pendingGrowth = null
                     live.diskStamp = snapshot.diskStamp
                     live.diskFingerprint = snapshot.diskFingerprint
                     live.baseSharedSource = snapshot.sharedSource

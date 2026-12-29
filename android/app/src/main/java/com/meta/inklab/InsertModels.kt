@@ -240,6 +240,7 @@ data class PageInsertDocument(
     var diskStamp: String? = null,
     var diskFingerprint: String? = null,
     var baseSharedSource: JSONObject? = null,
+    var pendingGrowth: PageGrowth? = null,
 ) {
     fun toJson(): JSONObject =
         JSONObject().apply {
