@@ -138,6 +138,11 @@ Android uses `PassiveStatusView` (no click listener, no tooltip, touch/hover dis
 false). Do not add a tooltip on Android: a tooltip alone makes the view consume touches.
 On Android 0.9.8 the successful canvas status is `本轮已同步`. Route choice belongs to the
 transport and the ordered addresses in settings.
+Android 0.9.17 keeps routine connection attempts and manifest checks in logcat during
+foreground polling. Only transfers still active after 500 ms show intermediate progress.
+Final results cancel pending progress. First receive retains detailed progress. Build the
+conflict page index on the sync worker when the review changes. Binary assets alone mark
+a page M, and the page file takes precedence. Look up the library-wide page ID after moves.
 Configuration (addresses, token, enable switch, dedicated clone) lives only in settings:
 Windows Backstage `原生同步设置`, Android `选项 → 常规 → 同步 → 原生 HTTPS 同步` (also the
 left `同步` entry). Android keeps ordinary note-folder selection, reloading and permissions

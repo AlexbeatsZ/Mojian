@@ -281,8 +281,20 @@ separate action area. The current page plan gates these actions.
 
 Android sync settings use labeled address, token and dedicated-directory fields and a Material
 switch. Sync status and conflict review surfaces use the workspace palette. Conflict markers select
-their foreground color against the active surface. The file tree, Settings transition and floating
-zoom strip use emphasized Material fades when Android animations are enabled.
+their foreground color against the active surface. The file tree and Settings use emphasized
+Material fades when Android animations are enabled.
+
+### Android transient feedback (0.9.17)
+
+Keep the zoom strip hidden on launch, page restore, tag jumps and pans. Show it immediately
+on a zoom command or a pinch past scale slop, including a locked attempt. Keep it opaque
+throughout the gesture. Hide 3.5 seconds after release or the last discrete operation.
+Repeated wheel events extend one deadline. Page changes and pause cancel it. Keep the
+separate delayed page-loading indicator and its immediate input lock.
+
+Routine route checks stay in diagnostics. The passive sync label retains the previous result
+until the next result or a transfer lasting at least 500 ms. Local saves, errors and conflict
+notifications remain immediate.
 
 ## Android editor controls (0.9.9)
 

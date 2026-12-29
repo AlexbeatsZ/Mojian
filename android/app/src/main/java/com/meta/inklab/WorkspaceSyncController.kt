@@ -13,12 +13,12 @@ internal class WorkspaceSyncController(
     private val context: Context,
     private val applyIncoming: (() -> Unit) -> Boolean,
     private val stateChanged: (String, Boolean) -> Unit,
-    private val conflictsChanged: (List<NativeSyncConflictItem>) -> Unit = {},
+    private val conflictsChanged: (ConflictIndex) -> Unit = {},
 ) : AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val generation = AtomicLong()
-    private val statusGeneration = AtomicLong()
+    private var passGeneration = 0L // Only the single sync worker reads or changes this.
     private val queued = AtomicBoolean()
     private val saveGeneration = AtomicLong()
     private var root: File? = null
@@ -29,6 +29,11 @@ internal class WorkspaceSyncController(
     @Volatile private var enabled = false
     /** conflict.json text of the last published review; the review is recomputed only when it changes. */
     private var conflictKey: String? = UNKNOWN
+    private val feedback = SyncStatusFeedback(
+        schedule = { delay, task -> handler.postDelayed(task, delay) },
+        cancel = { task -> handler.removeCallbacks(task) },
+        render = stateChanged,
+    )
     private val tick = object : Runnable {
         override fun run() {
             request()
@@ -41,6 +46,7 @@ internal class WorkspaceSyncController(
         foreground = true
         if (root != workspace.canonicalFile) {
             generation.incrementAndGet()
+            feedback.cancelPending()
             root = workspace.canonicalFile
             client = null
             activeConfiguration = null
@@ -54,12 +60,13 @@ internal class WorkspaceSyncController(
         foreground = false
         generation.incrementAndGet()
         handler.removeCallbacks(tick)
+        feedback.cancelPending()
     }
 
     fun localSaved() {
         if (!enabled || closed) return
         saveGeneration.incrementAndGet()
-        handler.post { if (foreground && !closed) stateChanged("本地已保存，待同步", true) }
+        publish("本地已保存，待同步", true, generation.get())
         request()
     }
 
@@ -81,7 +88,7 @@ internal class WorkspaceSyncController(
                 val configuration = NativeSyncConfiguration.load(context, workspace)
                 enabled = configuration.enabled
                 if (!enabled) { publish("同步已暂停", false, request); return@execute }
-                statusGeneration.set(request)
+                passGeneration = request
                 sync = clientFor(workspace, configuration)
                 sync.sync(onIdle(cancelled), cancelled)
                 publish(sync.status, true, request)
@@ -108,7 +115,7 @@ internal class WorkspaceSyncController(
             var result = false
             var status = "冲突处理未完成"
             try {
-                val cancelled = { closed || !foreground }
+                val cancelled = { closed || !foreground || generation.get() != request }
                 // Versions an editor save displaced are resolved locally without requiring remote sync configuration.
                 val editor = EditorConflictStore(workspace)
                 val (local, synced) = choices.entries.partition { editor.contains(it.key) }
@@ -120,6 +127,7 @@ internal class WorkspaceSyncController(
                 }
                 if (result && synced.isNotEmpty()) {
                     val configuration = NativeSyncConfiguration.load(context, workspace)
+                    passGeneration = request
                     sync = clientFor(workspace, configuration)
                     result = sync.resolveConflicts(synced.associate { it.key to it.value }, onIdle(cancelled), cancelled)
                     status = sync.status
@@ -130,15 +138,23 @@ internal class WorkspaceSyncController(
             } catch (error: Exception) {
                 status = error.message ?: status
             }
-            handler.post { if (!closed) done(result, status) }
+            handler.post { if (!closed && root == workspace) done(result, status) }
             if (result) request()
         }
     }
 
     private fun clientFor(workspace: File, configuration: NativeSyncConfiguration): NativeSyncClient =
-        client?.takeIf { activeConfiguration == configuration } ?: NativeSyncClient(workspace, configuration.endpoint, configuration.token,
-            { value -> publish(value, true, statusGeneration.get()) }, NativeSyncAddressTransport(configuration,
-                { value -> publish(value, true, statusGeneration.get()) })).also { client = it; activeConfiguration = configuration }
+        client?.takeIf { activeConfiguration == configuration } ?: NativeSyncClient(
+            workspace, configuration.endpoint, configuration.token,
+            statusChanged = ::logStatus,
+            transport = NativeSyncAddressTransport(configuration, ::logStatus),
+            transferChanged = { value ->
+                val request = passGeneration
+                handler.post {
+                    if (!closed && foreground && root == workspace && generation.get() == request) feedback.transfer(value)
+                }
+            },
+        ).also { client = it; activeConfiguration = configuration }
 
     private fun onIdle(cancelled: () -> Boolean): (() -> Unit) -> Boolean = { action ->
         if (cancelled()) false else {
@@ -153,26 +169,34 @@ internal class WorkspaceSyncController(
         val marker = File(workspace, ".mojian-sync/conflict.json")
         val synced = if (marker.isFile) runCatching { marker.readText(Charsets.UTF_8) }.getOrDefault(UNKNOWN) else null
         val editor = EditorConflictStore(workspace)
-        val key = "${synced ?: ""}\u0001${editor.signature()}"
+        val key = "${synced ?: ""}\u0001${sync != null}\u0001${editor.signature()}"
         if (key == conflictKey && synced != UNKNOWN) return
+        var complete = true
         val items = (if (synced == null || sync == null) emptyList() else runCatching { sync.conflictReview() }.getOrElse { error ->
+            complete = false
             android.util.Log.e("MojianSync", "Conflict review unavailable", error); emptyList()
         }) + runCatching { editor.items() }.getOrElse { error ->
+            complete = false
             android.util.Log.e("MojianSync", "Editor conflict review unavailable", error); emptyList()
         }
-        conflictKey = key
-        handler.post { if (!closed) conflictsChanged(items) }
+        val index = ConflictIndex(items)
+        conflictKey = if (complete) key else UNKNOWN
+        handler.post { if (!closed && root == workspace) conflictsChanged(index) }
     }
 
     @Volatile private var lastLoggedStatus: String? = null
 
-    private fun publish(value: String, visible: Boolean, request: Long) {
-        // Status was screen-only; keep transitions in logcat so sync failures can be diagnosed later.
+    // Route probing and no-op checks are useful diagnostics but should not flash on the canvas.
+    private fun logStatus(value: String) {
         if (value != lastLoggedStatus) {
             lastLoggedStatus = value
             android.util.Log.i("MojianSync", "status: $value")
         }
-        handler.post { if (!closed && foreground && generation.get() == request) stateChanged(value, visible) }
+    }
+
+    private fun publish(value: String, visible: Boolean, request: Long) {
+        logStatus(value)
+        handler.post { if (!closed && foreground && generation.get() == request) feedback.result(value, visible) }
     }
 
     private companion object { const val UNKNOWN = "\u0000unknown" }

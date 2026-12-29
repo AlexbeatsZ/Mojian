@@ -34,6 +34,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.core.graphics.withTranslation
 import kotlin.math.roundToInt
 
 enum class FormatPainterResult {
@@ -78,6 +79,12 @@ class CanvasTextInputLayer(
     private val viewport: ViewportState,
 ) : FrameLayout(context) {
     private var activeEditor: EditText? = null
+        set(value) {
+            if (field === value) return
+            val refreshScene = sceneComposed && (field?.text?.isNotBlank() == true || value?.text?.isNotBlank() == true)
+            field = value
+            if (refreshScene) onPreviewChanged?.invoke()
+        }
     var onPreviewChanged: (() -> Unit)? = null
     private val printPreviews = java.util.IdentityHashMap<EditText, MarkdownTextRenderer.Preview>()
     private val previews = java.util.IdentityHashMap<EditText, MarkdownTextRenderer.Preview>()
@@ -149,7 +156,6 @@ class CanvasTextInputLayer(
             forEachEditor { editor ->
                 val preview = previews[editor]
                 if (editor !== activeEditor && preview != null) {
-                    val st = state(editor)
                     canvas.save(); canvas.translate(editor.x, editor.y); canvas.scale(editor.scaleX, editor.scaleY)
                     canvas.drawBitmap(preview.bitmap, null, RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat()), null)
                     canvas.restore()
@@ -157,7 +163,7 @@ class CanvasTextInputLayer(
             }
             return
         }
-        forEachEditor { editor -> if(editor==activeEditor) drawChild(canvas,editor,drawingTime) }
+        currentEditor()?.let { drawChild(canvas, it, drawingTime) }
     }
 
     init {
@@ -373,9 +379,9 @@ class CanvasTextInputLayer(
             .maxOrNull()
             ?: 0f
 
-    fun sceneEditorIds(): List<String> = buildList {
+    internal fun sceneEditors(): List<Pair<String, EditText>> = buildList {
         forEachEditor { editor ->
-            if (editor !in temporaryEditors || editor.text.isNotBlank()) add(state(editor).id)
+            if (editor !in temporaryEditors || editor.text.isNotBlank()) add(state(editor).id to editor)
         }
     }
 
@@ -409,62 +415,68 @@ class CanvasTextInputLayer(
             }
         }
 
-    fun renderForExport(canvas: android.graphics.Canvas, documentMatrix: android.graphics.Matrix, selectedOnly: Boolean = false, output: OutputAppearance = OutputAppearance(), onlyId: String? = null) {
+    /** Scene order already filters hidden layers. The focused editor draws in dispatchDraw. */
+    internal fun drawSceneEditor(canvas: android.graphics.Canvas, editor: EditText, output: OutputAppearance) {
+        if (editor.parent === this && editor !== activeEditor) drawEditor(canvas, editor, output)
+    }
+
+    fun renderForExport(canvas: android.graphics.Canvas, documentMatrix: android.graphics.Matrix, selectedOnly: Boolean = false, output: OutputAppearance = OutputAppearance()) {
         canvas.save()
         canvas.concat(documentMatrix)
         forEachEditor { editor ->
-            if(onlyId!=null && state(editor).id!=onlyId) return@forEachEditor
-            if(!contentVisible(state(editor).id)) return@forEachEditor
             if (selectedOnly && editor !in selectedEditors) return@forEachEditor
-            if (editor.text.isBlank()) return@forEachEditor
-            val preview = (if (output.printsDark(darkBackground)) printPreviews[editor] else previews[editor])?.takeIf { editor !== activeEditor || output.printsDark(darkBackground) }
-            if (preview != null) {
-                val st = state(editor)
-                val extent = RectF(st.documentX, st.documentY, st.documentX + preview.width * st.contentScale,
-                    st.documentY + preview.height * st.contentScale)
-                if (!canvas.rejects(extent)) canvas.drawBitmap(preview.bitmap, null, extent, null)
-                return@forEachEditor
-            }
-            val originalLayout = editor.layout ?: return@forEachEditor
-            val extent = documentBounds(editor).apply {
-                bottom = maxOf(bottom, top + (originalLayout.height + editor.compoundPaddingTop +
-                    editor.compoundPaddingBottom) * state(editor).contentScale)
-            }
-            if (canvas.rejects(extent)) return@forEachEditor
-            val exportText = SpannableString(editor.text)
-            exportText.getSpans(0, exportText.length, ForegroundColorSpan::class.java).forEach { span ->
-                val displayed = if (span is ImportedForegroundSpan) span.displayColor() else span.foregroundColor
-                val color = if (output.printsDark(darkBackground)) {
-                    if (span is ImportedForegroundSpan && displayed == PageColor.WHITE.displayArgb(true)) OutputAppearance.printPaper(displayed)
-                    else OutputAppearance.printInk(displayed)
-                } else displayed
-                if (color != span.foregroundColor || span is ImportedForegroundSpan) {
-                    val start = exportText.getSpanStart(span)
-                    val end = exportText.getSpanEnd(span)
-                    val flags = exportText.getSpanFlags(span)
-                    exportText.removeSpan(span)
-                    exportText.setSpan(ForegroundColorSpan(color), start, end, flags)
-                }
-            }
-            val exportPaint = TextPaint(originalLayout.paint).apply {
-                color=if(output.printsDark(darkBackground)) OutputAppearance.printInk(editor.currentTextColor) else editor.currentTextColor
-            }
-            val textLayout = StaticLayout.Builder.obtain(exportText, 0, exportText.length, exportPaint, originalLayout.width)
-                .setAlignment(originalLayout.alignment)
-                .setIncludePad(editor.includeFontPadding)
-                .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
-                .setBreakStrategy(editor.breakStrategy)
-                .setHyphenationFrequency(editor.hyphenationFrequency)
-                .build()
-            val state = state(editor)
-            canvas.save()
-            canvas.translate(state.documentX, state.documentY)
-            canvas.scale(state.contentScale, state.contentScale)
-            canvas.translate(editor.compoundPaddingLeft.toFloat(), editor.compoundPaddingTop.toFloat())
-            textLayout.draw(canvas)
-            canvas.restore()
+            if (contentVisible(state(editor).id)) drawEditor(canvas, editor, output)
         }
         canvas.restore()
+    }
+
+    private fun drawEditor(canvas: android.graphics.Canvas, editor: EditText, output: OutputAppearance) {
+        if (editor.text.isBlank()) return
+        val preview = (if (output.printsDark(darkBackground)) printPreviews[editor] else previews[editor])?.takeIf { editor !== activeEditor || output.printsDark(darkBackground) }
+        if (preview != null) {
+            val st = state(editor)
+            val extent = RectF(st.documentX, st.documentY, st.documentX + preview.width * st.contentScale,
+                st.documentY + preview.height * st.contentScale)
+            if (!canvas.rejects(extent)) canvas.drawBitmap(preview.bitmap, null, extent, null)
+            return
+        }
+        val originalLayout = editor.layout ?: return
+        val extent = documentBounds(editor).apply {
+            bottom = maxOf(bottom, top + (originalLayout.height + editor.compoundPaddingTop +
+                editor.compoundPaddingBottom) * state(editor).contentScale)
+        }
+        if (canvas.rejects(extent)) return
+        val exportText = SpannableString(editor.text)
+        exportText.getSpans(0, exportText.length, ForegroundColorSpan::class.java).forEach { span ->
+            val displayed = if (span is ImportedForegroundSpan) span.displayColor() else span.foregroundColor
+            val color = if (output.printsDark(darkBackground)) {
+                if (span is ImportedForegroundSpan && displayed == PageColor.WHITE.displayArgb(true)) OutputAppearance.printPaper(displayed)
+                else OutputAppearance.printInk(displayed)
+            } else displayed
+            if (color != span.foregroundColor || span is ImportedForegroundSpan) {
+                val start = exportText.getSpanStart(span)
+                val end = exportText.getSpanEnd(span)
+                val flags = exportText.getSpanFlags(span)
+                exportText.removeSpan(span)
+                exportText.setSpan(ForegroundColorSpan(color), start, end, flags)
+            }
+        }
+        val exportPaint = TextPaint(originalLayout.paint).apply {
+            color=if(output.printsDark(darkBackground)) OutputAppearance.printInk(editor.currentTextColor) else editor.currentTextColor
+        }
+        val textLayout = StaticLayout.Builder.obtain(exportText, 0, exportText.length, exportPaint, originalLayout.width)
+            .setAlignment(originalLayout.alignment)
+            .setIncludePad(editor.includeFontPadding)
+            .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+            .setBreakStrategy(editor.breakStrategy)
+            .setHyphenationFrequency(editor.hyphenationFrequency)
+            .build()
+        val state = state(editor)
+        canvas.withTranslation(state.documentX, state.documentY) {
+            scale(state.contentScale, state.contentScale)
+            translate(editor.compoundPaddingLeft.toFloat(), editor.compoundPaddingTop.toFloat())
+            textLayout.draw(this)
+        }
     }
 
     fun replaceEditors(snapshots: List<CanvasTextSnapshot>) {

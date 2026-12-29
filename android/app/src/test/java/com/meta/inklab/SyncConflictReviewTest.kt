@@ -35,11 +35,10 @@ class SyncConflictReviewTest {
             NativeSyncConflictItem("数学/gone.mojian", "delete", pageFile(directory, "gone"), null, null),
             NativeSyncConflictItem("数学/.mojian-folder.json", "modify", File("l"), File("r"), null),
         )
-        val entries = SyncConflictReview.entries(items) { page -> if (page == "p") "n" else null }
+        val entries = SyncConflictReview.entries(items)
         assertEquals(listOf("gone", "作业 4", ".mojian-folder.json", "scan.png"), entries.map { it.label })
         val page = entries.single { it.label == "作业 4" }
         assertTrue(page.isPage && page.canKeepBoth)
-        assertEquals("n", page.notebookId)
         assertEquals(ConflictMark.MODIFY, page.mark)
         assertEquals(ConflictMark.DELETE, entries.single { it.label == "gone" }.mark)
         val asset = entries.single { it.label == "scan.png" }
@@ -47,6 +46,21 @@ class SyncConflictReviewTest {
         assertFalse(asset.isPage || asset.canKeepBoth)
         assertEquals("p", asset.pageId)
         assertTrue(entries.single { it.label == ".mojian-folder.json" }.canKeepBoth)
+    }
+
+    @Test fun pageReviewUsesOneSnapshotAndOverridesAssetMarks() {
+        val file = pageFile(createTempDirectory(), "p")
+        val index = ConflictIndex(listOf(
+            NativeSyncConflictItem(".mojian/assets/p/image.png", "add", null, File("r"), null),
+            NativeSyncConflictItem(".mojian/assets/q/image.png", "delete", File("l"), null, null),
+            NativeSyncConflictItem("folder/title.mojian", "delete", file, null, null),
+        ))
+        file.delete()
+        assertEquals(ConflictMark.DELETE, index.mark("p"))
+        assertEquals("title", index.page("p")?.label)
+        assertEquals(ConflictMark.MODIFY, index.mark("q"))
+        assertNull(index.page("q"))
+        assertNull(index.mark("unknown"))
     }
 
     private fun createTempDirectory() = kotlin.io.path.createTempDirectory("conflict-review").toFile().apply { deleteOnExit() }

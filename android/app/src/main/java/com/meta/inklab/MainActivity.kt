@@ -170,13 +170,17 @@ class MainActivity : Activity() {
     private var nativeSyncStatusVisible = false
     private val nativeSyncController by lazy {
         WorkspaceSyncController(this, ::applyNativeSyncIncoming, stateChanged = { status, visible ->
-            nativeSyncStatus = status
-            nativeSyncStatusVisible = visible
-            nativeSyncStatusView?.apply { text = status; contentDescription = status }
-            applySyncStatusVisibility()
+            if (nativeSyncStatus != status) {
+                nativeSyncStatus = status
+                nativeSyncStatusView?.apply { text = status; contentDescription = status }
+            }
+            if (nativeSyncStatusVisible != visible) {
+                nativeSyncStatusVisible = visible
+                applySyncStatusVisibility()
+            }
         }, conflictsChanged = ::onSyncConflictsChanged)
     }
-    private var syncConflictItems: List<NativeSyncConflictItem> = emptyList()
+    private var conflicts = ConflictIndex(emptyList())
     private lateinit var conflictPreview: ConflictPreviewLayer
     private var conflictReviewBar: ConflictReviewBar? = null
     private var conflictChip: TextView? = null
@@ -313,35 +317,22 @@ class MainActivity : Activity() {
     private var darkCanvasActive = true
     private var legacyBackgroundFormat = CanvasBackgroundFormat.GRID_STANDARD
     private var zoomLocked = false
-    private val hideFloatingZoom = Runnable {
-        val bar = floatingZoomBar ?: return@Runnable
-        bar.animate().cancel()
-        if (android.animation.ValueAnimator.areAnimatorsEnabled() && bar.visibility == View.VISIBLE) {
-            bar.animate().alpha(0f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_ACCELERATE)
-                .withEndAction { bar.visibility = View.GONE; bar.alpha = 1f }.start()
-        } else {
-            bar.visibility = View.GONE
-            bar.alpha = 1f
-        }
-    }
     private var floatingZoomBar: HorizontalScrollView? = null
-    private fun revealFloatingZoom() {
-        val bar = floatingZoomBar ?: return
-        bar.animate().cancel()
-        if (bar.visibility != View.VISIBLE) {
-            bar.visibility = View.VISIBLE
-            if (android.animation.ValueAnimator.areAnimatorsEnabled() && bar.isLaidOut) {
-                bar.alpha = 0f
-                bar.animate().alpha(1f).setDuration(M3Motion.SHORT_MS).setInterpolator(M3Motion.EMPHASIZED_DECELERATE).start()
-            } else {
-                bar.alpha = 1f
-            }
-        } else {
-            bar.alpha = 1f
-        }
-        mainHandler.removeCallbacks(hideFloatingZoom)
-        mainHandler.postDelayed(hideFloatingZoom, 3500)
+    private val floatingZoomFeedback = FloatingZoomFeedback(
+        now = SystemClock::uptimeMillis,
+        schedule = { delay, task -> mainHandler.postDelayed(task, delay) },
+        cancel = { task -> mainHandler.removeCallbacks(task) },
+        render = { visible -> floatingZoomBar?.visibility = if (visible) View.VISIBLE else View.GONE },
+    )
+    private fun revealFloatingZoom() = floatingZoomFeedback.reveal()
+
+    private fun toggleZoomLock() {
+        zoomLocked = !zoomLocked
+        persistWorkspacePreferences()
+        refreshZoomLocks()
+        revealFloatingZoom()
     }
+
     private var floatingZoomLabel: TextView? = null
     private var floatingZoomLock: View? = null
     private var titleEditor: EditText? = null
@@ -467,8 +458,7 @@ class MainActivity : Activity() {
         editorPages.close()
         pageLoadingFeedback.finished()
         mainHandler.removeCallbacks(removePageLoadingOverlay)
-        mainHandler.removeCallbacks(hideFloatingZoom)
-        floatingZoomBar?.animate()?.cancel()
+        floatingZoomFeedback.reset()
         pageWrites.close()
         super.onDestroy()
     }
@@ -756,7 +746,7 @@ class MainActivity : Activity() {
             historyParts += part
             pageHistory.changed()
         }
-        markPageContentChanged()
+        markPageContentChanged(inkOnly = part == HistoryPart.INK)
     }
 
     private fun capturePageEdit(): PageEditSnapshot {
@@ -843,8 +833,9 @@ class MainActivity : Activity() {
         if (erasingHistory) { erasingHistory = false; pageHistory.end() }
     }
 
-    private fun markPageContentChanged() {
-        sceneContentRevision++
+    private fun markPageContentChanged(inkOnly: Boolean = false) {
+        // DryInkView tracks ink revisions and invalidates just the touched tiles.
+        if (!inkOnly) sceneContentRevision++
         if(restoringPageInk || boundPageKey==null) return
         pageEditRevision++
         val now = android.os.SystemClock.uptimeMillis()
@@ -906,38 +897,37 @@ class MainActivity : Activity() {
 
     // --- Sync conflict review (docs/design/native-sync.md "Conflict review") ---
 
-    private fun onSyncConflictsChanged(items: List<NativeSyncConflictItem>) {
-        syncConflictItems = items
+    private fun onSyncConflictsChanged(next: ConflictIndex) {
+        if (conflicts.entries.isEmpty() && next.entries.isEmpty()) return
+        conflicts = next
         conflictPreviewKey = null
         applySyncStatusVisibility()
-        if (workspaceLoaded && ::sectionList.isInitialized) renderWorkspace()
+        if (workspaceLoaded && ::sectionList.isInitialized) {
+            renderSections()
+            updateConflictReview()
+        }
     }
 
-    private fun conflictEntries(): List<ConflictEntry> = SyncConflictReview.entries(syncConflictItems) { pageId ->
-        notebookLibrary.notebooks.firstOrNull { notebook -> notebook.allSections().any { section -> section.pages.any { it.id == pageId } } }?.id
-    }
-
-    private fun pageConflictMark(notebookId: String, pageId: String): ConflictMark? {
-        val related = conflictEntries().filter { it.notebookId == notebookId && it.pageId == pageId }
-        return related.firstOrNull { it.isPage }?.mark ?: if (related.isNotEmpty()) ConflictMark.MODIFY else null
-    }
+    private fun conflictCountLabel(count: Int) = "同步冲突 $count"
 
     private fun applySyncStatusVisibility() {
-        val conflicts = syncConflictItems.size
-        nativeSyncStatusView?.visibility = if (nativeSyncStatusVisible && conflicts == 0) View.VISIBLE else View.GONE
+        val count = conflicts.entries.size
+        nativeSyncStatusView?.visibility = if (nativeSyncStatusVisible && count == 0) View.VISIBLE else View.GONE
         conflictChip?.apply {
-            text = "同步冲突 $conflicts"
-            contentDescription = text
-            visibility = if (conflicts > 0) View.VISIBLE else View.GONE
+            if (count > 0) {
+                text = conflictCountLabel(count)
+                contentDescription = text
+            }
+            visibility = if (count > 0) View.VISIBLE else View.GONE
         }
     }
 
     private fun renderConflictGroup() {
-        val entries = conflictEntries()
+        val entries = conflicts.entries
         if (entries.isEmpty()) return
         sectionList.addView(
             TextView(this).apply {
-                text = "同步冲突 ${entries.size}"
+                text = conflictCountLabel(entries.size)
                 setTextColor(ConflictMark.MODIFY.colorForBackground(NAV_BACKGROUND))
                 setUiTextSize(R.dimen.ui_text_section)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -948,7 +938,7 @@ class MainActivity : Activity() {
         )
         val selectedPage = workspace.selectedPageId.takeIf(String::isNotEmpty)
         for (entry in entries) {
-            val selected = entry.isPage && entry.notebookId == workspace.id && entry.pageId == selectedPage
+            val selected = entry.isPage && entry.pageId == selectedPage
             val backgroundColor = if (selected) SELECTED_LAVENDER else NAV_BACKGROUND
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -985,7 +975,7 @@ class MainActivity : Activity() {
 
     private fun selectedPageConflict(): ConflictEntry? {
         val pageId = workspace.selectedPageId.takeIf(String::isNotEmpty) ?: return null
-        return conflictEntries().firstOrNull { it.isPage && it.notebookId == workspace.id && it.pageId == pageId }
+        return conflicts.page(pageId)
     }
 
     /** Shows the review bar and the red/green stroke preview for the selected page when it is conflicted. */
@@ -1336,12 +1326,15 @@ class MainActivity : Activity() {
                         ctrlPressed = event.hasCtrlModifier(),
                     )
                 when (decision.intent) {
-                    WheelIntent.ZOOM -> viewport.applyGesture(localX, localY, localX, localY, 1.12f.pow(decision.amount))
-                    WheelIntent.PAN_HORIZONTAL -> viewport.applyGesture(0f, 0f, decision.amount * dp(48), 0f, 1f)
-                    WheelIntent.PAN_VERTICAL -> viewport.applyGesture(0f, 0f, 0f, decision.amount * dp(48), 1f)
+                    WheelIntent.ZOOM -> {
+                        revealFloatingZoom()
+                        if (zoomLocked) return true
+                        applyViewportGesture(localX, localY, localX, localY, 1.12f.pow(decision.amount))
+                    }
+                    WheelIntent.PAN_HORIZONTAL -> applyViewportGesture(0f, 0f, decision.amount * dp(48), 0f, 1f)
+                    WheelIntent.PAN_VERTICAL -> applyViewportGesture(0f, 0f, 0f, decision.amount * dp(48), 1f)
                     WheelIntent.NONE -> return super.dispatchGenericMotionEvent(event)
                 }
-                applyViewportToLayers()
                 return true
             }
         }
@@ -1383,11 +1376,11 @@ class MainActivity : Activity() {
         readingPanPointerId = null
         readingPassThrough = false
         twoFingerNavigation.cancel()
-        mouseCanvasGesture = CanvasDragIntent.NONE
+        floatingZoomFeedback.reset()
+        endMouseCanvasGesture()
         resetMouseSecondaryGesture(cancelPreview = true)
         resetXiaomiSecondaryGesture(cancelPreview = true)
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         dryInkView.setEraserCursor(null)
         clearContentSelection()
         if (::textInputLayer.isInitialized) {
@@ -1587,8 +1580,7 @@ class MainActivity : Activity() {
         panoramaPointerId = null
         dryInkView.setInsertSpaceHoverY(null)
         dryInkView.setInsertSpaceGuide(null, null)
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         toolDetailPopup?.dismiss()
         toolDetailPopup = null
         updateSelectionInteraction()
@@ -1684,7 +1676,7 @@ class MainActivity : Activity() {
             "view:full-page" -> { setFullPageMode(true); true }
             "view:normal" -> { setFullPageMode(false); true }
             "view:split" -> { toggleSplitView(); true }
-            "view:zoom-lock" -> { zoomLocked = !zoomLocked; persistWorkspacePreferences(); refreshViewRibbonState(); true }
+            "view:zoom-lock" -> { toggleZoomLock(); true }
             "view:zoom-in" -> { zoomByStep(1); true }
             "view:zoom-out" -> { zoomByStep(-1); true }
             "view:zoom-reset" -> { setZoomScale(1f); true }
@@ -1767,6 +1759,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(8)
             })
         }
+        applySyncStatusVisibility()
         workspaceChrome = MaterialWorkspaceLayout(this, navigationPane, canvasArea)
         rootLayout.addView(workspaceChrome, FrameLayout.LayoutParams(MATCH, MATCH))
         // Anchor the corners to the whole editor even when the active page is one split slot.
@@ -2611,12 +2604,7 @@ class MainActivity : Activity() {
                     addView(splitViewButton, toolbarTarget())
                     addView(verticalDivider())
 
-                    zoomLockButton =
-                        commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
-                            zoomLocked = !zoomLocked
-                            persistWorkspacePreferences()
-                            refreshViewRibbonState()
-                        }
+                    zoomLockButton = zoomLockControl()
                     addView(zoomLockButton, toolbarTarget())
                     zoomPercentButton = zoomValueButton()
                     addView(zoomPercentButton, toolbarTarget(70).apply { marginEnd = dp(3) })
@@ -2810,8 +2798,7 @@ class MainActivity : Activity() {
             readingViewEnabled = false
             renderToolShelf()
         }
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         tagLayer.beginPlacement(kind)
         selectionOverlay.selectionEnabled = false
         Toast.makeText(this, "点击页面放置${kind.label}标记", Toast.LENGTH_SHORT).show()
@@ -2829,10 +2816,7 @@ class MainActivity : Activity() {
             tags.mapIndexed { index, tag ->
                 MojianCommandMenu.Item("${index + 1}. ${tag.kind.label}", icon = "tag_search", action = {
                     viewport.centerDocumentPoint(tag.documentX, tag.documentY, tagLayer.width * 0.5f, tagLayer.height * 0.5f)
-                    dryInkView.setViewport(viewport.documentToViewMatrix())
-                    insertContentLayer.invalidate()
-                    tagLayer.invalidate()
-                    selectionOverlay.invalidate()
+                    applyViewportToLayers()
                     tagLayer.focusTag(index)
                 })
             },
@@ -2846,8 +2830,7 @@ class MainActivity : Activity() {
         tagLayer.cancelPlacement()
         singleFingerPanEnabled = false
         readingViewEnabled = false
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         toolDetailPopup?.dismiss()
         toolDetailPopup = null
         insertSpaceActive = false
@@ -2880,8 +2863,7 @@ class MainActivity : Activity() {
         readingPanPointerId = null
         readingPassThrough = false
         panoramaPointerId = null
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         toolDetailPopup?.dismiss()
         toolDetailPopup = null
         updateSelectionInteraction()
@@ -3557,11 +3539,7 @@ class MainActivity : Activity() {
                     true
                 } else true
             } else {
-                val point = viewport.viewToDocument(event.x, event.y)
-                val toolType = event.getToolType(0)
-                val directTap = toolType == MotionEvent.TOOL_TYPE_FINGER || toolType == MotionEvent.TOOL_TYPE_MOUSE
-                if (!overToolbar && titleEditor == null && directTap && event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    pageSurfaceForeground.titleContains(point.x, point.y)) {
+                if (!overToolbar && titleEditor == null && isTitleTapStart(event)) {
                     titlePointerClaimed = true
                     titleTapDownX = event.x
                     titleTapDownY = event.y
@@ -3626,12 +3604,7 @@ class MainActivity : Activity() {
                 addView(it, toolbarTarget(64))
             }
             addView(commandButton("zoom_in", "放大 25%", false) { zoomByStep(1) }, toolbarTarget())
-            floatingZoomLock = commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
-                revealFloatingZoom()
-                zoomLocked = !zoomLocked
-                persistWorkspacePreferences()
-                refreshViewRibbonState()
-            }.also { addView(it, toolbarTarget()) }
+            floatingZoomLock = zoomLockControl().also { addView(it, toolbarTarget()) }
         }
         val zoom = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -3639,8 +3612,9 @@ class MainActivity : Activity() {
             background = chromeBackground(this@MainActivity, chromePalette.high, ACCENT_PURPLE, 16f)
             addView(zoomControls, FrameLayout.LayoutParams(WRAP, WRAP))
         }
+        floatingZoomFeedback.reset()
+        zoom.visibility = View.GONE
         floatingZoomBar = zoom
-        revealFloatingZoom()
         paperContainer.addView(
             zoom,
             FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
@@ -3653,6 +3627,14 @@ class MainActivity : Activity() {
         return paperContainer
     }
 
+    private fun isTitleTapStart(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_DOWN || event.pointerCount != 1) return false
+        val tool = event.getToolType(0)
+        if (tool != MotionEvent.TOOL_TYPE_FINGER && tool != MotionEvent.TOOL_TYPE_MOUSE) return false
+        val point = viewport.viewToDocument(event.x, event.y)
+        return pageSurfaceForeground.titleContains(point.x, point.y)
+    }
+
     private fun beginTitleEditing() {
         val page = workspace.selectedPage() ?: return
         if (editorPages.isLoading || selectedPageConflict() != null) return
@@ -3663,13 +3645,13 @@ class MainActivity : Activity() {
         val titleTextColor = if (darkCanvasActive) 0xFFEFEFEF.toInt() else 0xFF202020.toInt()
         val bounds = pageSurfaceForeground.titleDocumentBounds()
         val initialWidth = ((bounds?.width() ?: (120f * DOCUMENT_UNITS_PER_MM)) + 24f).toInt().coerceAtLeast(dp(120))
-        titleEditor = EditText(this).apply {
+        val editor = EditText(this).apply {
             setSingleLine(true)
             setText(page.title)
             setTextColor(titleTextColor)
             setHintTextColor(if (darkCanvasActive) 0xFF9B9B9B.toInt() else 0xFF646464.toInt())
             typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 5.2f * DOCUMENT_UNITS_PER_MM)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, pageSurfaceForeground.titleTextSize)
             setPadding(0, 0, 0, 0)
             includeFontPadding = false
             background = null
@@ -3677,20 +3659,20 @@ class MainActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setOnEditorActionListener { _, _, _ -> finishTitleEditing(); true }
             setOnFocusChangeListener { _, focused -> if (!focused) finishTitleEditing() }
-        }.also {
-            paperContainer.addView(it, FrameLayout.LayoutParams(WRAP, WRAP))
-            positionTitleEditor()
-            it.requestFocus()
-            it.setSelection(it.text.length)
-            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
-                .showSoftInput(it, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
         }
+        titleEditor = editor
+        paperContainer.addView(editor, FrameLayout.LayoutParams(WRAP, WRAP))
+        positionTitleEditor()
+        editor.requestFocus()
+        editor.setSelection(editor.text.length)
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun positionTitleEditor() {
         titleEditor?.let {
             it.pivotX = 0f; it.pivotY = 0f; it.scaleX = viewport.scale; it.scaleY = viewport.scale
-            it.x = viewport.translationX + 18f * DOCUMENT_UNITS_PER_MM * viewport.scale
+            it.x = viewport.translationX + pageSurfaceForeground.titleTextLeftDocumentX * viewport.scale
             it.y = viewport.translationY + pageSurfaceForeground.titleTextTopDocumentY() * viewport.scale
         }
     }
@@ -3869,11 +3851,6 @@ class MainActivity : Activity() {
             addView(fullPageToggle, toolbarTarget())
         }
 
-    private fun renderWorkspace() {
-        renderSections()
-        renderPages()
-    }
-
     private fun renderSections() {
         sectionList.removeAllViews()
         renderConflictGroup()
@@ -3929,11 +3906,11 @@ class MainActivity : Activity() {
                         notebookLibrary.selectManagementFolder(folder.id)
                         notebookLibrary.openPage(page.id)
                         persistWorkspacePreferences()
-                        renderPages()
+                        renderWorkspace()
                         workspaceChrome.dismissDrawer()
                     }, toggle = {})
                 val source = PageRowTag(folder.notebook.id, folder.id, page.id)
-                pageConflictMark(folder.notebook.id, page.id)?.let { mark ->
+                conflicts.mark(page.id)?.let { mark ->
                     val backgroundColor = if (selected) SELECTED_LAVENDER else NAV_BACKGROUND
                     pageRow.addView(conflictLetter(this, mark, backgroundColor), LinearLayout.LayoutParams(dp(18), MATCH))
                 }
@@ -3952,7 +3929,7 @@ class MainActivity : Activity() {
         addPageButton.alpha = if (addPageButton.isEnabled) 1f else .4f
     }
 
-    private fun renderPages() {
+    private fun renderWorkspace() {
         bindSelectedPageContent()
         renderSections()
         applySelectedPageAppearance()
@@ -4330,7 +4307,7 @@ class MainActivity : Activity() {
                 persistWorkspacePreferences()
                 persistPageViewSettings(saveLibrary = false)
             }
-            renderPages()
+            renderWorkspace()
         }
         if (success) nativeSyncController.localSaved()
         return success
@@ -4370,6 +4347,7 @@ class MainActivity : Activity() {
                 return
             }
             val repository = pageContentRepository
+            floatingZoomFeedback.reset()
             beginPageLoading()
             editorPages.load(nextKey, nextOwner, repository, appearancePreferences.darkBackground, pageWrites,
                 releaseLiveContent = {
@@ -4559,6 +4537,8 @@ class MainActivity : Activity() {
 
     private fun configureSharedScene(document: PageInsertDocument?) {
         val layerCache = SceneOrderCache<SharedSceneComposer.TileLayers<Any>>()
+        val identity = Matrix()
+        val output = OutputAppearance()
         insertContentLayer.sceneComposed=document!=null
         textInputLayer.sceneComposed=document!=null
         textInputLayer.contentVisible={ id -> document?.let { doc ->
@@ -4568,28 +4548,16 @@ class MainActivity : Activity() {
         dryInkView.sceneRevision={ sceneContentRevision }
         dryInkView.sceneRenderer=if(document==null) null else { canvas,strokes,draw ->
             val source=document.sharedSource
-            val layers = layerCache.get(source, sceneContentRevision, dryInkView.contentRevision) {
-                val objects = SharedWorkspaceCodec.items(source.optJSONArray("objects")).associateBy { it.optString("id") }
-                val textItems = SharedWorkspaceCodec.items(source.optJSONArray("textItems")).associateBy { it.optString("id") }
-                SharedSceneComposer.TileLayers<Any>(
-                    document.objects.map { item ->
-                        val metadata = objects[item.id] ?: JSONObject().put("isPageBackground", item is InsertObject.Image && item.pageBackground)
-                        SharedSceneComposer.Item(item, metadata)
-                    },
-                    textInputLayer.sceneEditorIds().map { id ->
-                        SharedSceneComposer.Item(id, textItems[id] ?: JSONObject())
-                    },
-                )
+            val layers = layerCache.get(source, sceneContentRevision) {
+                document.sceneLayers(textInputLayer)
             }
             // DryInkView has already culled the immutable strokes to the recording bounds.
-            val ordered = layers.orderedTile(source, strokes) { stroke ->
-                SharedSceneComposer.Item(stroke, SharedStrokeCodec.metadata(stroke) ?: JSONObject(), SharedStrokeCodec.visible(stroke))
-            }
+            val ordered = layers.orderedTile(source, strokes, ::sceneStroke)
             ordered.forEach { item ->
                 when(item) {
-                    is InsertObject -> insertContentLayer.renderSceneObject(canvas,item, includeCropPreview = true)
+                    is InsertObject -> insertContentLayer.renderSceneObject(canvas, item, identity, output, includeCropPreview = true)
                     is androidx.ink.strokes.Stroke -> draw(item)
-                    is String -> textInputLayer.renderForExport(canvas,android.graphics.Matrix(),onlyId=item)
+                    is EditText -> textInputLayer.drawSceneEditor(canvas, item, output)
                 }
             }
         }
@@ -5410,8 +5378,7 @@ class MainActivity : Activity() {
         insertSpacePointerId = null
         dryInkView.setInsertSpaceHoverY(null)
         dryInkView.setInsertSpaceGuide(null, null)
-        transformGestureActive = false
-        dryInkView.endViewportGesture()
+        endTransformGesture()
         toolDetailPopup?.dismiss()
         toolDetailPopup = null
         mainHandler.removeCallbacks(activatePressureEraser)
@@ -5473,47 +5440,39 @@ class MainActivity : Activity() {
 
     private fun handleFingerGesture(event: MotionEvent): Boolean {
         if (hasStylusPointer(event) || activeStrokes.isNotEmpty()) return false
-        if (event.pointerCount >= 2) revealFloatingZoom()
-        val fingerIndices = (0 until event.pointerCount).filter { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
-        if (fingerIndices.size < 2 && !transformGestureActive) return false
+        val action = event.actionMasked
+        val lifted = if (action == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+        var first = -1
+        var second = -1
+        for (index in 0 until event.pointerCount) {
+            if (index == lifted || event.getToolType(index) != MotionEvent.TOOL_TYPE_FINGER) continue
+            if (first < 0) first = index else {
+                second = index
+                break
+            }
+        }
+        if (second < 0 || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
+            if (!transformGestureActive) return false
+            if (lifted >= 0 || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) endTransformGesture()
+            return true
+        }
 
-        when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> if (fingerIndices.size >= 2) {
-                beginTransformGesture(event, fingerIndices)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (fingerIndices.size >= 2) {
-                    val (focusX, focusY, span) = gestureGeometry(event, fingerIndices)
-                    if (!transformGestureActive) {
-                        beginTransformGesture(event, fingerIndices)
-                    } else {
-                        transformGestureArbiter
-                            .update(focusX, focusY, span, allowScale = !zoomLocked)
-                            ?.let { update ->
-                                viewport.applyGesture(
-                                    previousFocusX = update.previousFocusX,
-                                    previousFocusY = update.previousFocusY,
-                                    focusX = update.focusX,
-                                    focusY = update.focusY,
-                                    requestedScaleFactor = update.scaleFactor,
-                                )
-                                applyViewportToLayers()
-                            }
-                    }
-                }
-            }
-            MotionEvent.ACTION_POINTER_UP -> {
-                val remaining = fingerIndices.filter { it != event.actionIndex }
-                when {
-                    remaining.size >= 2 -> beginTransformGesture(event, remaining)
-                    else -> endTransformGesture()
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                endTransformGesture()
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                endTransformGesture()
+        // Rebase on pointer changes, using only the two remaining fingers.
+        val x1 = event.getX(first)
+        val y1 = event.getY(first)
+        val x2 = event.getX(second)
+        val y2 = event.getY(second)
+        val focusX = (x1 + x2) * 0.5f
+        val focusY = (y1 + y2) * 0.5f
+        val span = sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+        if (action == MotionEvent.ACTION_POINTER_DOWN || lifted >= 0 || !transformGestureActive) {
+            beginPan(focusX, focusY)
+            transformGestureArbiter.begin(focusX, focusY, span)
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            val update = transformGestureArbiter.update(focusX, focusY, span, allowScale = !zoomLocked)
+            if (transformGestureArbiter.pinchAttempted) floatingZoomFeedback.beginZoom()
+            if (update != null) {
+                applyViewportGesture(update.previousFocusX, update.previousFocusY, update.focusX, update.focusY, update.scaleFactor)
             }
         }
         return true
@@ -5523,42 +5482,11 @@ class MainActivity : Activity() {
         val mouseIndex = (0 until event.pointerCount).firstOrNull { event.getToolType(it) == MotionEvent.TOOL_TYPE_MOUSE }
             ?: return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                val middlePressed = event.buttonState and MotionEvent.BUTTON_TERTIARY != 0
-                mouseCanvasGesture =
-                    CanvasInputRouting.mouseDragIntent(
-                        middlePressed = middlePressed,
-                        ctrlPressed = event.hasCtrlModifier(),
-                    )
-                if (mouseCanvasGesture != CanvasDragIntent.NONE) beginSpringLoadedPanorama()
-                when (mouseCanvasGesture) {
-                    CanvasDragIntent.PAN -> beginSingleFingerPan(event, mouseIndex)
-                    CanvasDragIntent.ZOOM -> lastMouseGestureY = event.getY(mouseIndex)
-                    CanvasDragIntent.NONE -> Unit
-                }
+            MotionEvent.ACTION_DOWN -> if (event.buttonState and MotionEvent.BUTTON_TERTIARY != 0) {
+                beginMouseCanvasGesture(event, event.getX(mouseIndex), event.getY(mouseIndex))
             }
-            MotionEvent.ACTION_MOVE -> when (mouseCanvasGesture) {
-                CanvasDragIntent.PAN -> applySingleFingerPan(event.getX(mouseIndex), event.getY(mouseIndex))
-                CanvasDragIntent.ZOOM -> {
-                    val x = event.getX(mouseIndex)
-                    val y = event.getY(mouseIndex)
-                    val factor = kotlin.math.exp((lastMouseGestureY - y) / dp(240).toFloat())
-                    viewport.applyGesture(x, y, x, y, factor)
-                    lastMouseGestureY = y
-                    applyViewportToLayers()
-                }
-                CanvasDragIntent.NONE -> Unit
-            }
-            MotionEvent.ACTION_UP -> {
-                if (mouseCanvasGesture == CanvasDragIntent.PAN) endTransformGesture()
-                mouseCanvasGesture = CanvasDragIntent.NONE
-                endSpringLoadedPanorama()
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                endTransformGesture()
-                mouseCanvasGesture = CanvasDragIntent.NONE
-                endSpringLoadedPanorama()
-            }
+            MotionEvent.ACTION_MOVE -> moveMouseCanvasGesture(event.getX(mouseIndex), event.getY(mouseIndex))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endMouseCanvasGesture()
         }
         return true
     }
@@ -5668,17 +5596,7 @@ class MainActivity : Activity() {
         if (pressedButton and MotionEvent.BUTTON_TERTIARY != 0) {
             MojianCommandMenu.dismissActive()
             resetMouseSecondaryGesture(cancelPreview = true)
-            mouseCanvasGesture = CanvasInputRouting.mouseDragIntent(middlePressed = true, ctrlPressed = event.hasCtrlModifier())
-            beginSpringLoadedPanorama()
-            if (mouseCanvasGesture == CanvasDragIntent.PAN) {
-                transformGestureActive = true
-                dryInkView.beginViewportGesture()
-                transformGestureArbiter.cancel()
-                lastGestureFocusX = viewX
-                lastGestureFocusY = viewY
-            } else {
-                lastMouseGestureY = viewY
-            }
+            beginMouseCanvasGesture(event, viewX, viewY)
             return true
         }
         if (pressedButton and MotionEvent.BUTTON_SECONDARY != 0) {
@@ -5692,16 +5610,7 @@ class MainActivity : Activity() {
         }
 
         if (action == MotionEvent.ACTION_MOVE && mouseCanvasGesture != CanvasDragIntent.NONE) {
-            when (mouseCanvasGesture) {
-                CanvasDragIntent.PAN -> applySingleFingerPan(viewX, viewY)
-                CanvasDragIntent.ZOOM -> {
-                    val factor = kotlin.math.exp((lastMouseGestureY - viewY) / dp(240).toFloat())
-                    viewport.applyGesture(viewX, viewY, viewX, viewY, factor)
-                    lastMouseGestureY = viewY
-                    applyViewportToLayers()
-                }
-                CanvasDragIntent.NONE -> Unit
-            }
+            moveMouseCanvasGesture(viewX, viewY)
             return true
         }
         if (
@@ -5750,8 +5659,32 @@ class MainActivity : Activity() {
         return false
     }
 
+    private fun beginMouseCanvasGesture(event: MotionEvent, viewX: Float, viewY: Float) {
+        mouseCanvasGesture = CanvasInputRouting.mouseDragIntent(middlePressed = true, ctrlPressed = event.hasCtrlModifier())
+        beginSpringLoadedPanorama()
+        beginPan(viewX, viewY)
+        if (mouseCanvasGesture == CanvasDragIntent.ZOOM) {
+            lastMouseGestureY = viewY
+            floatingZoomFeedback.beginZoom()
+        }
+    }
+
+    private fun moveMouseCanvasGesture(viewX: Float, viewY: Float) {
+        when (mouseCanvasGesture) {
+            CanvasDragIntent.PAN -> applySingleFingerPan(viewX, viewY)
+            CanvasDragIntent.ZOOM -> {
+                if (zoomLocked) return
+                val factor = kotlin.math.exp((lastMouseGestureY - viewY) / dp(240).toFloat())
+                lastMouseGestureY = viewY
+                applyViewportGesture(viewX, viewY, viewX, viewY, factor)
+            }
+            CanvasDragIntent.NONE -> Unit
+        }
+    }
+
     private fun endMouseCanvasGesture() {
-        if (mouseCanvasGesture == CanvasDragIntent.PAN) endTransformGesture()
+        if (mouseCanvasGesture == CanvasDragIntent.NONE) return
+        endTransformGesture()
         mouseCanvasGesture = CanvasDragIntent.NONE
         endSpringLoadedPanorama()
     }
@@ -6013,31 +5946,38 @@ class MainActivity : Activity() {
     private fun beginSingleFingerPan(event: MotionEvent, fingerIndex: Int) {
         resetMouseSecondaryGesture(cancelPreview = true)
         resetXiaomiSecondaryGesture(cancelPreview = true)
+        beginPan(event.getX(fingerIndex), event.getY(fingerIndex))
+    }
+
+    private fun beginPan(x: Float, y: Float) {
         transformGestureActive = true
         dryInkView.beginViewportGesture()
         transformGestureArbiter.cancel()
-        lastGestureFocusX = event.getX(fingerIndex)
-        lastGestureFocusY = event.getY(fingerIndex)
+        lastGestureFocusX = x
+        lastGestureFocusY = y
     }
 
     private fun applySingleFingerPan(focusX: Float, focusY: Float, sensitivity: Float = panoramaSensitivity) {
         val adjusted = CanvasInputRouting.scaledPanFocus(lastGestureFocusX, lastGestureFocusY, focusX, focusY, sensitivity)
-        viewport.applyGesture(
-            previousFocusX = lastGestureFocusX,
-            previousFocusY = lastGestureFocusY,
-            focusX = adjusted.x,
-            focusY = adjusted.y,
-            requestedScaleFactor = 1f,
-        )
+        applyViewportGesture(lastGestureFocusX, lastGestureFocusY, adjusted.x, adjusted.y, 1f)
         lastGestureFocusX = focusX
         lastGestureFocusY = focusY
-        applyViewportToLayers()
     }
 
+    private fun applyViewportGesture(previousX: Float, previousY: Float, x: Float, y: Float, factor: Float) {
+        val scale = viewport.scale
+        val tx = viewport.translationX
+        val ty = viewport.translationY
+        viewport.applyGesture(previousX, previousY, x, y, factor)
+        if (scale != viewport.scale || tx != viewport.translationX || ty != viewport.translationY) applyViewportToLayers()
+    }
+
+    private val layerTransform = Matrix()
     private fun applyViewportToLayers() {
-        revealFloatingZoom()
-        dryInkView.setViewport(viewport.documentToViewMatrix())
-        if (::conflictPreview.isInitialized) conflictPreview.setViewport(viewport.documentToViewMatrix())
+        // Both layers copy the matrix. Only user zoom commands control the transient strip.
+        viewport.documentToViewMatrix(layerTransform)
+        dryInkView.setViewport(layerTransform)
+        if (::conflictPreview.isInitialized) conflictPreview.setViewport(layerTransform)
         pageSurfaceBackground.invalidate()
         pageSurfaceForeground.invalidate()
         insertContentLayer.invalidate()
@@ -6045,17 +5985,22 @@ class MainActivity : Activity() {
         positionTitleEditor()
         tagLayer.invalidate()
         selectionOverlay.invalidate()
-        // Gesture samples only change zoom; rebuilding every ribbon drawable per sample forces layout.
-        if (transformGestureActive) refreshZoomLabel() else refreshViewRibbonState()
+        refreshZoomLabel()
     }
 
+    private var displayedPercent = -1
     private fun refreshZoomLabel() {
-        val label = "${(viewport.scale * 100f).roundToInt()}%"
-        zoomPercentButton?.takeIf { it.text.toString() != label }?.text = label
-        floatingZoomLabel?.takeIf { it.text.toString() != label }?.text = label
+        val percent = (viewport.scale * 100f).roundToInt()
+        if (percent == displayedPercent) return
+        displayedPercent = percent
+        val label = "$percent%"
+        zoomPercentButton?.text = label
+        floatingZoomLabel?.text = label
+    }
+
+    private fun refreshZoomLocks() {
+        val visual = Triple(zoomLocked, TEXT_PRIMARY, ACCENT_PURPLE)
         listOfNotNull(floatingZoomLock, zoomLockButton).forEach { button ->
-            // Pan/pinch refreshes the percentage frequently; replace drawables only for a new state/palette.
-            val visual = Triple(zoomLocked, TEXT_PRIMARY, ACCENT_PURPLE)
             if (button.tag != visual) {
                 ((button as ViewGroup).getChildAt(0) as ImageView).setImageDrawable(fluentIcon(if (zoomLocked) "lock_closed" else "lock_open"))
                 val description = if (zoomLocked) "解锁缩放" else "锁定缩放"
@@ -6067,16 +6012,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun beginTransformGesture(event: MotionEvent, fingerIndices: List<Int>) {
-        val (focusX, focusY, span) = gestureGeometry(event, fingerIndices)
-        transformGestureActive = true
-        dryInkView.beginViewportGesture()
-        lastGestureFocusX = focusX
-        lastGestureFocusY = focusY
-        transformGestureArbiter.begin(focusX, focusY, span)
-    }
-
     private fun endTransformGesture() {
+        floatingZoomFeedback.endZoom()
         transformGestureActive = false
         transformGestureArbiter.cancel()
         dryInkView.endViewportGesture()
@@ -6084,18 +6021,6 @@ class MainActivity : Activity() {
 
     private fun pageNavigationBlocksSecondary(): Boolean =
         twoFingerNavigation.active || transformGestureActive || mouseCanvasGesture != CanvasDragIntent.NONE
-
-    private fun gestureGeometry(event: MotionEvent, fingerIndices: List<Int>): Triple<Float, Float, Float> {
-        val first = fingerIndices[0]
-        val second = fingerIndices[1]
-        val deltaX = event.getX(second) - event.getX(first)
-        val deltaY = event.getY(second) - event.getY(first)
-        return Triple(
-            (event.getX(first) + event.getX(second)) * 0.5f,
-            (event.getY(first) + event.getY(second)) * 0.5f,
-            sqrt(deltaX * deltaX + deltaY * deltaY).coerceAtLeast(1f),
-        )
-    }
 
     private fun schedulePressureEraser(pressure: Float, viewX: Float, viewY: Float, eventTime: Long) {
         mainHandler.removeCallbacks(activatePressureEraser)
@@ -6299,6 +6224,7 @@ class MainActivity : Activity() {
 
     private fun refreshViewRibbonState() {
         refreshZoomLabel()
+        refreshZoomLocks()
         fullViewButton?.let { updateToggleVisual(it, fullPageMode) }
         normalViewButton?.let { updateToggleVisual(it, !fullPageMode) }
         splitViewButton?.let { updateToggleVisual(it, splitViewState.enabled) }
@@ -6312,6 +6238,12 @@ class MainActivity : Activity() {
                 if (settings != null) BORDER_STRONG else Color.TRANSPARENT,
             )
     }
+
+    private fun zoomLockControl(): View = commandButton(
+        if (zoomLocked) "lock_closed" else "lock_open",
+        if (zoomLocked) "解锁缩放" else "锁定缩放",
+        zoomLocked,
+    ) { toggleZoomLock() }
 
     private fun zoomValueButton(): TextView =
         TextView(this).apply {
@@ -6396,6 +6328,7 @@ class MainActivity : Activity() {
             paperContainer.post { setZoomScale(scale) }
             return
         }
+        revealFloatingZoom()
         viewport.setScaleAround(scale, paperContainer.width * 0.5f, paperContainer.height * 0.5f)
         applyViewportToLayers()
     }
@@ -6408,6 +6341,7 @@ class MainActivity : Activity() {
             return
         }
         val documentWidth = page.viewSettings.documentWidth ?: return
+        revealFloatingZoom()
         viewport.fitDocumentWidth(
             documentLeft = 0f,
             documentWidth = documentWidth,

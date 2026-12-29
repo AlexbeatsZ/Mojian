@@ -1,5 +1,21 @@
 # Writing performance and durability
 
+## Android viewport and scene updates (0.9.17, 2026-12-29)
+
+One transform updates paper, ink, conflict preview, text, title, tags and selection, including
+when jumping to a tag. Both matrix consumers copy the reusable matrix. Stationary samples
+skip invalidation. Only rounded percentage changes refresh the labels. The zoom strip timer
+and gesture rules are in material-expressive.md.
+
+The live canvas and export worker each prepare their own object and text entries. Each entry
+references the actual editor on that thread. Omit the active editor from the static scene and
+refresh when focus changes. Export owns separate, unfocused editors and releases the ordered
+entries with its page lease. Keep layer visibility and stable ordering in SharedSceneComposer.
+
+DryInkView supplies fresh strokes for each recorded tile and manages ink revisions. The cache
+of objects and text survives ink-only edits. Refresh it on source replacement, text/object
+changes, previews and history restoration. The cache never owns a tile's ink list.
+
 ## Android shape and selection latency (0.9.16, 2026-12-29)
 
 On liuqin, saves of a roughly 91 MB page took 2.1–2.9 seconds. The former shape

@@ -3,6 +3,8 @@ package com.meta.inklab
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
@@ -92,13 +94,23 @@ class EditorExperienceIntegrationTest {
                     val viewport = field(activity, "viewport") as ViewportState
                     val paper = field(activity, "paperContainer") as View
                     val now = android.os.SystemClock.uptimeMillis()
-                    val x = viewport.translationX + 20f * DOCUMENT_UNITS_PER_MM * viewport.scale
-                    val y = viewport.translationY + 19f * DOCUMENT_UNITS_PER_MM * viewport.scale
-                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                        val event = android.view.MotionEvent.obtain(now, now + action, action, x, y, 0)
-                        paper.dispatchTouchEvent(event); event.recycle()
+                    val surface = field(activity, "pageSurfaceForeground") as PageSurfaceView
+                    val bounds = checkNotNull(surface.titleDocumentBounds())
+                    val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+                    val coords = MotionEvent.PointerCoords().apply {
+                        x = viewport.translationX + bounds.centerX() * viewport.scale
+                        y = viewport.translationY + bounds.centerY() * viewport.scale
                     }
-                    (field(activity, "titleEditor") as EditText).setText("模板与缩放")
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(now, now + action, action, 1, arrayOf(pointer), arrayOf(coords),
+                            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                        paper.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
+                    val editor = field(activity, "titleEditor") as EditText
+                    assertEquals(viewport.translationX + surface.titleTextLeftDocumentX * viewport.scale, editor.x, .01f)
+                    assertEquals(viewport.translationY + surface.titleTextTopDocumentY() * viewport.scale, editor.y, .01f)
+                    editor.setText("模板与缩放")
                     call(activity, "finishTitleEditing")
                     call(activity, "setZoomScale", arrayOf(Float::class.javaPrimitiveType!!), 1f)
                     val zoom = (field(activity, "floatingZoomBar") as android.widget.HorizontalScrollView)

@@ -29,6 +29,7 @@ class PageSurfaceView(
         }
     private val titlePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
             typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
         }
     private val documentPageRect = RectF()
@@ -57,12 +58,14 @@ class PageSurfaceView(
         invalidate()
     }
 
+    val titleTextLeftDocumentX = TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM
+    val titleTextSize get() = titlePaint.textSize
+
     /** Exact measured rendered title bounds in document units (with small padding), never a full-width strip. */
     fun titleDocumentBounds(): RectF? {
         if (!settings.pageTitleVisible || pageTitle.isBlank()) return null
-        titlePaint.textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
         val metrics = titlePaint.fontMetrics
-        val left = TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM
+        val left = titleTextLeftDocumentX
         val baseline = TITLE_BASELINE_MM * DOCUMENT_UNITS_PER_MM
         val measuredWidth = titlePaint.measureText(pageTitle).coerceAtLeast(18f * DOCUMENT_UNITS_PER_MM)
         val padX = 4f
@@ -71,7 +74,6 @@ class PageSurfaceView(
     }
 
     fun titleTextTopDocumentY(): Float {
-        titlePaint.textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
         return TITLE_BASELINE_MM * DOCUMENT_UNITS_PER_MM + titlePaint.fontMetrics.ascent
     }
 
@@ -85,7 +87,6 @@ class PageSurfaceView(
         workspacePaint.color = WORKSPACE_COLOR
         borderPaint.color = if (settings.darkBackground) 0xFF4B4B4B.toInt() else 0xFFB8B8B8.toInt()
         titlePaint.color = if (settings.darkBackground) 0xFFEFEFEF.toInt() else 0xFF202020.toInt()
-        titlePaint.textSize = TITLE_SIZE_MM * DOCUMENT_UNITS_PER_MM
 
         val pageCount = if (settings.paperSize == PaperSize.A4) settings.a4PageCount.coerceAtLeast(1) else 1
         val documentToView = viewport.documentToViewMatrix()
@@ -113,7 +114,7 @@ class PageSurfaceView(
             canvas.clipRect(documentPageRect)
             canvas.drawText(
                 pageTitle,
-                TITLE_LEFT_MM * DOCUMENT_UNITS_PER_MM,
+                titleTextLeftDocumentX,
                 TITLE_BASELINE_MM * DOCUMENT_UNITS_PER_MM,
                 titlePaint,
             )

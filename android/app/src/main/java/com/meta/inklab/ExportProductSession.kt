@@ -3,8 +3,9 @@ package com.meta.inklab
 import android.content.Context
 import android.graphics.Color
 import android.view.View
+import androidx.core.graphics.withSave
 import androidx.ink.strokes.Stroke
-import org.json.JSONObject
+import android.widget.EditText
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -128,14 +129,6 @@ class ExportProductSession(private val context: Context, private val repository:
             val snapshots=SharedContentCodec.readText(document)
             check(repository.pageUnchangedSince(notebookId,identity.id,version)) { "页面正在更新，请重新打开导出" }
             val source=document.sharedSource
-            val objects=SharedWorkspaceCodec.items(source.optJSONArray("objects")).associateBy { it.optString("id") }
-            val textItems=SharedWorkspaceCodec.items(source.optJSONArray("textItems")).associateBy { it.optString("id") }
-            val entries=mutableListOf<SharedSceneComposer.Item<Any>>()
-            document.objects.forEach { item -> entries += SharedSceneComposer.Item(item,objects[item.id]
-                ?: JSONObject().put("isPageBackground",item is InsertObject.Image && item.pageBackground)) }
-            strokes.forEach { stroke -> entries += SharedSceneComposer.Item(stroke,SharedStrokeCodec.metadata(stroke) ?: JSONObject(),SharedStrokeCodec.visible(stroke)) }
-            snapshots.forEach { item -> entries += SharedSceneComposer.Item(item.id,textItems[item.id] ?: JSONObject()) }
-            val ordered=SharedSceneComposer.ordered(source,entries)
             return worker.call {
                 checkActive()
                 val renderContext = worker.context()
@@ -144,7 +137,9 @@ class ExportProductSession(private val context: Context, private val repository:
                 var inserts: InsertContentLayer? = null
                 var tagLayer: CanvasTagLayer? = null
                 var text: CanvasTextInputLayer? = null
+                var ordered = emptyList<Any>()
                 fun release() {
+                    ordered = emptyList()
                     try { ink?.replaceStrokes(emptyList()) }
                     finally {
                         try { inserts?.bind(null) }
@@ -179,6 +174,7 @@ class ExportProductSession(private val context: Context, private val repository:
                             View.MeasureSpec.makeMeasureSpec((1200*density).toInt(),View.MeasureSpec.EXACTLY))
                         layout(0,0,measuredWidth,measuredHeight)
                     }
+                    ordered = document.sceneLayers(checkNotNull(text)).orderedTile(source, strokes, ::sceneStroke)
                     var renderer: VectorPdfSource?=VectorPdfSource(identity.settings,content,identity.originalSize) { canvas,matrix,options ->
                         worker.call {
                             checkActive()
@@ -191,7 +187,10 @@ class ExportProductSession(private val context: Context, private val repository:
                                 when(item) {
                                     is InsertObject -> inserts!!.renderSceneObject(canvas,item,matrix,output)
                                     is Stroke -> ink!!.renderVectorInkForExport(canvas,matrix,output=output,onlyStroke=item)
-                                    is String -> text!!.renderForExport(canvas,matrix,output=output,onlyId=item)
+                                    is EditText -> canvas.withSave {
+                                        concat(matrix)
+                                        text!!.drawSceneEditor(this, item, output)
+                                    }
                                 }
                             }
                             tagLayer!!.renderForExport(canvas,matrix,output=output)

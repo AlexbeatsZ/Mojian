@@ -193,6 +193,40 @@ class MaterialChromeIntegrationTest {
                     assertEquals(workspace.height, rail.height)
                     assertFalse((field(activity, "floatingFileButton") as View).isShown)
                     assertFalse((field(activity, "sectionScroll") as View).isVerticalScrollBarEnabled)
+                    val strip = field(activity, "floatingZoomBar") as View
+                    assertEquals(View.GONE, strip.visibility)
+                    val viewport = field(activity, "viewport") as ViewportState
+                    val initial = viewport.snapshot()
+                    val fingers = Array(2) { index -> MotionEvent.PointerProperties().apply {
+                        id = index
+                        toolType = MotionEvent.TOOL_TYPE_FINGER
+                    } }
+                    val downTime = SystemClock.uptimeMillis()
+                    fun gesture(action: Int, left: Float, right: Float) {
+                        val coords = Array(2) { index -> MotionEvent.PointerCoords().apply {
+                            x = if (index == 0) left else right
+                            y = 500f
+                        } }
+                        val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 2, fingers, coords,
+                            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                        try {
+                            call(activity, "handleFingerGesture", arrayOf(MotionEvent::class.java), event)
+                        } finally { event.recycle() }
+                    }
+                    gesture(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 100f, 300f)
+                    repeat(60) { gesture(MotionEvent.ACTION_MOVE, 200f + it, 400f + it) }
+                    assertEquals(initial.translationX + 59f, viewport.translationX, .01f)
+                    assertEquals(View.GONE, strip.visibility)
+                    gesture(MotionEvent.ACTION_MOVE, 170f, 550f)
+                    assertEquals(View.VISIBLE, strip.visibility)
+                    repeat(60) {
+                        gesture(MotionEvent.ACTION_MOVE, 170f - it, 550f + it)
+                        assertEquals(1f, strip.alpha, 0f)
+                    }
+                    gesture(MotionEvent.ACTION_CANCEL, 111f, 609f)
+                    assertEquals(false, field(activity, "transformGestureActive"))
+                    viewport.restore(initial)
+                    call(activity, "applyViewportToLayers")
                     val lock = field(activity, "floatingZoomLock") as android.view.ViewGroup
                     assertTrue(lock.getChildAt(0) is android.widget.ImageView)
                     fun lockPixels(): IntArray {
@@ -205,6 +239,8 @@ class MaterialChromeIntegrationTest {
                     val beforeLock = field(activity, "zoomLocked") as Boolean
                     val beforeGlyph = lockPixels()
                     assertTrue(lock.performClick())
+                    assertEquals(View.VISIBLE, strip.visibility)
+                    assertEquals(1f, strip.alpha, 0f)
                     assertEquals(!beforeLock, field(activity, "zoomLocked"))
                     assertEquals(if (beforeLock) "锁定缩放" else "解锁缩放", lock.contentDescription)
                     assertFalse(beforeGlyph.contentEquals(lockPixels()))

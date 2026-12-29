@@ -28,6 +28,7 @@ class NativeSyncClient(
     token: String,
     private val statusChanged: (String) -> Unit = {},
     private val transport: NativeSyncTransport = NativeSyncHttpTransport(endpoint, token),
+    private val transferChanged: (String) -> Unit = {},
 ) {
     private val root = root.absoluteFile.also { NativeSyncConfiguration.requireDedicatedBoundary(it) }.canonicalFile
     private val endpoint = NativeSyncFiles.endpoint(endpoint).toString()
@@ -81,11 +82,12 @@ class NativeSyncClient(
         }
     }
 
-    private fun setStatus(value: String) {
+    private fun setStatus(value: String, transfer: Boolean = false) {
         val time = if (lastSuccessMillis > 0L) java.text.DateFormat.getDateTimeInstance(
             java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(lastSuccessMillis)) else null
         status = if (time == null) value else "$value · 上次完整同步 $time"
         runCatching { statusChanged(status) }
+        if (transfer) runCatching { transferChanged(status) }
     }
 
     private fun persistState() {
@@ -229,7 +231,7 @@ class NativeSyncClient(
             if (truncated) changes.subList(batchLimit, changes.size).clear()
             lastFailures = failures
             if (changes.isNotEmpty()) {
-                setStatus("待上传 ${changes.size} 项，待接收 ${incoming.size} 项")
+                setStatus("待上传 ${changes.size} 项，待接收 ${incoming.size} 项", transfer = true)
                 changes.filter { NativeSyncFiles.isBlob(it.hash) }.forEach { change ->
                     checkCancelled(cancelled)
                     val hash = requireNotNull(change.hash)
@@ -246,7 +248,7 @@ class NativeSyncClient(
                 retryOutbox(cancelled)
             }
             if (incoming.isNotEmpty()) {
-                setStatus("正在接收 ${incoming.size} 项")
+                setStatus("正在接收 ${incoming.size} 项", transfer = true)
                 incoming.values.mapNotNull { it.hash }.filter(NativeSyncFiles::isBlob).distinct().forEach { ensureBlob(it, cancelled) }
                 val journal = resumeIncoming()
                 journal.getJSONObject("files").apply {

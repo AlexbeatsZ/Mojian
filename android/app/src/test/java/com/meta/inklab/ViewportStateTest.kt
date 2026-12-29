@@ -5,6 +5,15 @@ import org.junit.Test
 
 class ViewportStateTest {
     @Test
+    fun stationaryPanKeepsFractionalTranslationExactly() {
+        val viewport = ViewportState()
+        val before = ViewportSnapshot(1.37f, 0.0123f, -0.4567f)
+        viewport.restore(before)
+        repeat(1000) { viewport.applyGesture(1342f, 973f, 1342f, 973f, 1f) }
+        assertEquals(before, viewport.snapshot())
+    }
+
+    @Test
     fun highZoomPresetsKeepTheAnchorAndCoordinateConversion() {
         listOf(8f, 16f, 32f, 64f).forEach { scale ->
             val viewport = ViewportState()

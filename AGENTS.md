@@ -9,6 +9,8 @@
 
 # Current State
 
+- **Android 0.9.17/code68（2026-12-29，仅 liuqin 原位升级）**：缩放条仅由缩放意图触发，平移和页面绑定不显示。同步探测仅记日志。普通笔迹编辑保留文字和对象索引。见 material-expressive.md、writing-performance-and-durability.md 及十二月日志。锁屏下未验收前台和实体笔。
+
 - **Android 0.9.16/code67（2026-12-29，已原位安装至 liuqin）**：图形和选区操作复用书写防抖保存，手势完成时不要等待写入队列。重绘只对当前区域的笔迹排序。见 writing-performance-and-durability.md 和十二月日志。
 
 - **Android 0.9.15/code66（2026-12-29，仅 liuqin）**：书写自动扩页随笔迹在后台一次写入。落笔完成回调不得调用整库保存。见 writing-performance-and-durability.md 和十二月日志。

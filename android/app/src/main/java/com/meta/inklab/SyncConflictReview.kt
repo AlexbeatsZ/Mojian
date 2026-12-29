@@ -19,11 +19,10 @@ internal enum class ConflictMark(val letter: String, val color: Int, private val
     }
 }
 
-/** A conflicted item as navigation shows it; [pageId] is set for page files and page assets, [notebookId] while the page is listed. */
+/** Page IDs are library-wide and survive moves across top-level folders. */
 internal data class ConflictEntry(
     val item: NativeSyncConflictItem,
     val label: String,
-    val notebookId: String?,
     val pageId: String?,
 ) {
     val path get() = item.path
@@ -32,6 +31,24 @@ internal data class ConflictEntry(
     /** "两边都要" needs both JSON versions (the engine refuses it otherwise). */
     val canKeepBoth get() = isJson && item.local != null && item.remote != null
     val isPage get() = pageId != null && SyncConflictReview.isPageFile(item.path)
+}
+
+/** Construct on the sync worker. A page conflict overrides an asset-only modification. */
+internal class ConflictIndex(items: List<NativeSyncConflictItem>) {
+    val entries = SyncConflictReview.entries(items)
+    private val pages = mutableMapOf<String, ConflictEntry>()
+    private val affected = mutableSetOf<String>()
+
+    init {
+        for (entry in entries) {
+            val id = entry.pageId ?: continue
+            affected.add(id)
+            if (entry.isPage) pages.putIfAbsent(id, entry)
+        }
+    }
+
+    fun page(id: String): ConflictEntry? = pages[id]
+    fun mark(id: String): ConflictMark? = pages[id]?.mark ?: if (id in affected) ConflictMark.MODIFY else null
 }
 
 /** Strokes the canvas preview marks: only on the server (green), only here (red), and this device's version of strokes both changed (yellow). */
@@ -57,10 +74,9 @@ internal object SyncConflictReview {
     /** A page is labelled by its file name, which is its title; other items by their name. */
     fun label(path: String) = path.substringAfterLast('/').let { if (isPageFile(path)) it.removeSuffix(FolderNames.PAGE_EXTENSION) else it }
 
-    fun entries(items: List<NativeSyncConflictItem>, notebookOf: (String) -> String?): List<ConflictEntry> =
+    fun entries(items: List<NativeSyncConflictItem>): List<ConflictEntry> =
         items.map { item ->
-            val pageId = pageIdOf(item)
-            ConflictEntry(item, label(item.path), pageId?.let(notebookOf), pageId)
+            ConflictEntry(item, label(item.path), pageIdOf(item))
         }.sortedWith(compareBy({ !it.isPage }, { it.label }, { it.path }))
 
     /** "本机 +1 · 服务器 +1 · 改动 1"; zero counts are omitted. */

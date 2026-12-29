@@ -81,6 +81,18 @@ class NativeSyncClientTest {
     private fun client(root: File, server: Server) = NativeSyncClient(root, "https://example.test/mojian-sync/v1", "test-token", transport = server)
     private val idle: (() -> Unit) -> Boolean = { action -> action(); true }
 
+    @Test fun idleChecksDoNotPublishTransferProgress() = isolated { _, root, server ->
+        val transfers = mutableListOf<String>()
+        val client = NativeSyncClient(root, "https://example.test/mojian-sync/v1", "test-token",
+            transport = server, transferChanged = { transfers.add(it) })
+        client.sync(idle)
+        assertTrue(transfers.single().startsWith("待上传"))
+        transfers.clear()
+        client.sync(idle)
+        assertTrue(client.status.startsWith("本轮已同步"))
+        assertTrue(transfers.isEmpty())
+    }
+
     @Test fun explicitEmptySyncsAndReceiverVerifiesCheckpointWhileStaleMarkerIsCleared() = isolated { directory, root, server ->
         val store = PageContentRepository(root)
         val library = store.loadLibrary()

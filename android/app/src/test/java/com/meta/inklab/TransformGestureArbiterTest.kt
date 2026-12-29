@@ -22,6 +22,7 @@ class TransformGestureArbiterTest {
         assertNull(arbiter.update(110f, 100f, 204f, allowScale = true))
         assertEquals(TransformGestureMode.PAN, arbiter.mode)
         val update = requireNotNull(arbiter.update(120f, 105f, 212f, allowScale = true))
+        assertEquals(false, arbiter.pinchAttempted)
         assertEquals(TransformGestureMode.PAN, update.mode)
         assertEquals(1f, update.scaleFactor, 0.0001f)
     }
@@ -35,6 +36,7 @@ class TransformGestureArbiterTest {
         assertEquals(TransformGestureMode.PAN, arbiter.mode)
 
         val promotion = requireNotNull(arbiter.update(120f, 105f, 220f, allowScale = true))
+        assertEquals(true, arbiter.pinchAttempted)
         assertEquals(TransformGestureMode.SCALE, promotion.mode)
         assertEquals(1f, promotion.scaleFactor, 0.0001f)
 
@@ -62,6 +64,9 @@ class TransformGestureArbiterTest {
 
         assertNull(arbiter.update(100f, 100f, 240f, allowScale = false))
         assertEquals(TransformGestureMode.UNDECIDED, arbiter.mode)
+        assertEquals(true, arbiter.pinchAttempted)
+        arbiter.cancel()
+        assertEquals(false, arbiter.pinchAttempted)
     }
 
     @Test

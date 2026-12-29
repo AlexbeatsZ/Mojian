@@ -7,20 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageLoadingFeedbackTest {
-    private class FakeClock {
-        var now = 0L
-        val tasks = mutableListOf<Pair<Long, Runnable>>()
-        fun schedule(delay: Long, task: Runnable) { tasks += now + delay to task }
-        fun cancel(task: Runnable) { tasks.removeAll { it.second === task } }
-        fun advance(ms: Long) {
-            now += ms
-            val due = tasks.filter { it.first <= now }
-            tasks.removeAll(due)
-            due.forEach { it.second.run() }
-        }
-    }
-
-    private val clock = FakeClock()
+    private val clock = FeedbackClock()
     private val rendered = mutableListOf<Visual>()
     private val feedback = PageLoadingFeedback(clock::schedule, clock::cancel) { rendered += it }
 

@@ -201,6 +201,9 @@ at render time rather than serializing the temporary display color.
 The optional page title sits near the paper's top edge. The View ribbon can hide it. The file tree
 marks the open page, and the second-tap flyout shows the selected tool's details. Keep the canvas
 clear of permanent breadcrumb and tool cards.
+On Android, position the title input immediately after assigning it, using the same document
+origin, font size and viewport as the foreground title. Test with a typed finger or mouse event
+inside the measured title. A stylus or an unidentified input source must not open the editor.
 
 ## View ribbon and page surface
 

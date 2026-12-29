@@ -44,9 +44,15 @@ class ViewportState(
         focusY: Float,
         requestedScaleFactor: Float,
     ) {
+        val newScale = min(max(scale * requestedScaleFactor, minScale), maxScale)
+        if (newScale == scale) {
+            // No scale change: avoid rounding a stationary anchor through document space.
+            translationX += focusX - previousFocusX
+            translationY += focusY - previousFocusY
+            return
+        }
         val anchorX = (previousFocusX - translationX) / scale
         val anchorY = (previousFocusY - translationY) / scale
-        val newScale = min(max(scale * requestedScaleFactor, minScale), maxScale)
         scale = newScale
         translationX = focusX - anchorX * newScale
         translationY = focusY - anchorY * newScale
@@ -98,22 +104,10 @@ class ViewportState(
         translationY = 0f
     }
 
-    fun documentToViewMatrix(): Matrix =
-        Matrix().apply {
-            setValues(
-                floatArrayOf(
-                    scale,
-                    0f,
-                    translationX,
-                    0f,
-                    scale,
-                    translationY,
-                    0f,
-                    0f,
-                    1f,
-                ),
-            )
-        }
+    fun documentToViewMatrix(target: Matrix = Matrix()): Matrix = target.apply {
+        setScale(this@ViewportState.scale, this@ViewportState.scale)
+        postTranslate(translationX, translationY)
+    }
 
     fun viewToDocumentMatrix(): Matrix =
         Matrix().also { inverse ->

@@ -35,6 +35,10 @@ class TransformGestureArbiter(
     var mode: TransformGestureMode = TransformGestureMode.UNDECIDED
         private set
 
+    /** A locked pinch still needs to expose the unlock control. */
+    var pinchAttempted = false
+        private set
+
     private var active = false
     private var initialFocusX = 0f
     private var initialFocusY = 0f
@@ -45,6 +49,7 @@ class TransformGestureArbiter(
 
     fun begin(focusX: Float, focusY: Float, span: Float) {
         active = true
+        pinchAttempted = false
         mode = TransformGestureMode.UNDECIDED
         initialFocusX = focusX
         initialFocusY = focusY
@@ -66,9 +71,10 @@ class TransformGestureArbiter(
         }
 
         val safeSpan = span.coerceAtLeast(1f)
+        val spanDistance = abs(safeSpan - initialSpan)
+        if (spanDistance >= scaleSlop) pinchAttempted = true
         if (mode == TransformGestureMode.UNDECIDED) {
             val panDistance = hypot(focusX - initialFocusX, focusY - initialFocusY)
-            val spanDistance = abs(safeSpan - initialSpan)
             val panReady = panDistance >= panSlop
             val scaleReady = allowScale && spanDistance >= scaleSlop
             if (!panReady && !scaleReady) return null
@@ -90,7 +96,7 @@ class TransformGestureArbiter(
         if (
             mode == TransformGestureMode.PAN &&
                 allowScale &&
-                abs(safeSpan - initialSpan) >= scaleSlop
+                spanDistance >= scaleSlop
         ) {
             mode = TransformGestureMode.SCALE
             val update =
@@ -132,6 +138,7 @@ class TransformGestureArbiter(
 
     fun cancel() {
         active = false
+        pinchAttempted = false
         mode = TransformGestureMode.UNDECIDED
     }
 }

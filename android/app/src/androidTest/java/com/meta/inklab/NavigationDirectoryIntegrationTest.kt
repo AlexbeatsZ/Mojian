@@ -571,7 +571,7 @@ class NavigationDirectoryIntegrationTest {
     @Test
     fun conflictActionsFitAndUseSemanticRoles() = withLibrary { scenario, root ->
         val version = File(root, "synthetic-conflict.json").apply { writeText("{}") }
-        val entry = ConflictEntry(NativeSyncConflictItem("library.json", "modify", version, version, null), "合成冲突", null, null)
+        val entry = ConflictEntry(NativeSyncConflictItem("library.json", "modify", version, version, null), "合成冲突", null)
         scenario.onActivity { activity ->
             val bar = field(activity, "conflictReviewBar") as ConflictReviewBar
             bar.bind(entry)

@@ -81,12 +81,6 @@ class InsertContentLayer(
 
     fun currentDocument(): PageInsertDocument? = document
     var sceneComposed = false
-    private var sceneObjectId: String? = null
-    fun renderSceneObject(canvas: Canvas,id: String,matrix: android.graphics.Matrix = android.graphics.Matrix(),output: OutputAppearance = OutputAppearance()) {
-        sceneObjectId=id
-        try { drawObjects(canvas,output.printsDark(darkBackground),matrix,output=output) } finally { sceneObjectId=null }
-    }
-
     fun renderSceneObject(canvas: Canvas, item: InsertObject, matrix: android.graphics.Matrix = android.graphics.Matrix(), output: OutputAppearance = OutputAppearance(), includeCropPreview: Boolean = false) {
         drawObjects(canvas, output.printsDark(darkBackground), matrix, output = output, sceneItem = item, includeCropPreview = includeCropPreview)
     }
@@ -451,7 +445,6 @@ class InsertContentLayer(
         canvas.save()
         canvas.concat(documentMatrix)
         (sceneItem?.let(::listOf) ?: target.objects).forEach { item ->
-            if(sceneObjectId!=null && sceneObjectId!=item.id) return@forEach
             val metadata=metadataById[item.id]
             if(metadata!=null && !SharedSceneOrder.visible(target.sharedSource,metadata)) return@forEach
             if (selectedOnly && item !in selectedItems()) return@forEach
