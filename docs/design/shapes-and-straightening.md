@@ -44,7 +44,7 @@ Last verified: 2026-11-07
 图形存为可编辑笔画 `brushProfile=shape-v1`，不是图片或页面背景；沿用整笔擦除、套索、
 混合选择、移动/缩放、Undo/Redo 和导出。Windows 直接画点列，避免自由笔的平滑破坏拐角。
 Android 使用公开 AndroidX Ink 1.0.0 的固定线宽原生 BrushFamily 和 naive input model，
-每次手势复用一个 BrushFamily，避免每个 MOVE 构建原生笔刷。
+每次手势复用一个 BrushFamily。0.9.16 起 MOVE 只更新预览端点，绘制时用同一笔刷的颜色、透明度和文档线宽画圆头直线或路径。抬笔按最终端点创建一次原生笔迹，沿用普通书写的历史和停笔保存。
 
 页 JSON 与 `.mjn` 的图形点使用 Windows 96 DPI 文档坐标，Android 在其原生单位与这些点之间
 显式换算。`kind`、`color` 按现有 Windows 数字枚举序列化；移动和缩放后的当前线宽参与保存。

@@ -25,7 +25,85 @@ class DryInkTileLifecycleIntegrationTest {
         }
     }
 
+    @Test fun selectionMovesRepaintOldAndNewBoundsOnly() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            verifyLocalEdits(ApplicationProvider.getApplicationContext())
+        }
+    }
+
     companion object {
+        @JvmStatic fun verifyLocalEdits(context: Context) {
+            val view = DryInkView(context).apply { layout(0, 0, 1536, 512) }
+            fun line(x: Float, y: Float) = ShapeStrokeCodec.create(
+                listOf(ShapePoint(x, y), ShapePoint(x + 80f, y)), InkPalette.BLUE, .5f, 100, android.graphics.Color.BLUE)
+            val fixed = line(1100f, 100f)
+            view.addStrokes(listOf(fixed))
+            view.appendSelectedStrokes(listOf(line(100f, 300f)))
+            var revision = 0L
+            view.sceneRevision = { revision }
+            view.onContentChanged = { revision++ }
+            var recorded = 0
+            view.sceneRenderer = { _, strokes, draw -> recorded++; strokes.forEach(draw) }
+            try {
+                drawFrame(view)
+                check(recorded == 3)
+                view.translateSelection(512f, -100f)
+                drawFrame(view)
+                check(recorded == 5 && view.contentBottom() in 200f..210f)
+                check(view.snapshotStrokes().first() === fixed)
+                view.scaleSelection(612f, 200f, 1.5f)
+                drawFrame(view)
+                check(recorded == 6 && view.selectedBounds()!!.right > 730f)
+                check(view.deleteSelection() == 1)
+                drawFrame(view)
+                check(recorded == 7 && view.contentBottom() in 100f..110f)
+                check(view.snapshotStrokes().single() === fixed && revision == 3L)
+                // During a mixed drag a non-ink object can move outside the ink bounds.
+                revision++
+                view.insertVerticalSpace(50f, 80f)
+                drawFrame(view)
+                check(recorded == 10 && view.contentBottom() in 180f..190f)
+                check(view.eraseAtDocument(1140f, 180f, 10f) == 1)
+                drawFrame(view)
+                check(recorded == 11 && view.contentBottom() == 0f)
+            } finally { hideWindow(view) }
+        }
+
+        // Standalone timing probe, outside instrumentation. Record one dirty tile
+        // with the real editor compositor. No files are loaded or written.
+        @JvmStatic fun measureDensePage(context: Context) {
+            val activity = MainActivity()
+            val view = DryInkView(context).apply {
+                layout(0, 0, 1024, 512)
+                documentHistoryManaged = true
+                backgroundFormat = CanvasBackgroundFormat.BLANK
+            }
+            val viewport = ViewportState()
+            fun set(name: String, value: Any) = MainActivity::class.java.getDeclaredField(name)
+                .apply { isAccessible = true }.set(activity, value)
+            set("dryInkView", view)
+            set("textInputLayer", CanvasTextInputLayer(context, viewport))
+            set("insertContentLayer", InsertContentLayer(context, viewport, PageContentRepository(java.io.File("fixture"))))
+            MainActivity::class.java.getDeclaredMethod("configureSharedScene", PageInsertDocument::class.java)
+                .apply { isAccessible = true }.invoke(activity, PageInsertDocument("book", "fixture"))
+            val brush = ShapeStrokeCodec.brush(InkPalette.BLUE, .4f, 100, android.graphics.Color.BLUE)
+            fun line(index: Int) = ShapeStrokeCodec.create(
+                listOf(ShapePoint(80f, index * 8f), ShapePoint(300f, index * 8f)), brush)
+            try {
+                view.replaceStrokes(List(17_400, ::line))
+                drawFrame(view)
+                val samples = List(25) { i ->
+                    val next = line(i + 1)
+                    val start = android.os.SystemClock.elapsedRealtimeNanos()
+                    view.addStrokes(listOf(next))
+                    drawFrame(view)
+                    (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
+                }.drop(5).sorted()
+                check(view.strokeCount() == 17_425)
+                println("17400 strokes, append + record, 20 samples, median=${(samples[9]+samples[10])/2} ms p90=${samples[17]} ms")
+            } finally { hideWindow(view) }
+        }
+
         // Also callable in an isolated app_process with the product/test APKs on its classpath.
         // That runs the native regression on a device without installing a test over its notes app.
         @JvmStatic fun verifyDiscardedDisplayLists(context: Context) {

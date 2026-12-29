@@ -9,6 +9,8 @@
 
 # Current State
 
+- **Android 0.9.16/code67（2026-12-29，已签名，平板待安装）**：图形和选区操作复用书写防抖保存，手势完成时不要等待写入队列。重绘只对当前区域的笔迹排序。见 writing-performance-and-durability.md 和十二月日志。
+
 - **Android 0.9.15/code66（2026-12-29，仅 liuqin）**：书写自动扩页随笔迹在后台一次写入。落笔完成回调不得调用整库保存。见 writing-performance-and-durability.md 和十二月日志。
 
 - **2026-12-27 macOS 0.4.1/code12、sync-server 0.4.3**：打开的库每 30 秒检查，后台及最小化继续，十分钟内优先复用已验证线路，最多三个并发下载。独立页可先发布，部分检查点仍需完整复核。ROG 可用同一监听端口提供额外 DNS 证书，保留 IP 指纹。见 macos-sync.md 与 native-sync.md。

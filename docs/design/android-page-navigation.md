@@ -136,8 +136,10 @@ native sync cannot publish an intermediate index/assets snapshot.
   手势结束不再丢弃瓦片，下一静止帧按需重新锚定一次。
 - 场景键只含 `sceneRevision`（插入对象/文本）、渲染器、背景格式、深色纸、背景是否在墨迹层、视图尺寸。
   笔迹版本由 `SceneTileContentTracker` 跟踪：从已同步版本开始的连续局部编辑（`addStrokes` 加笔、
-  `eraseAtDocument` 擦除）只丢弃与其包围盒相交的瓦片（`recordBounds` 含 2 px 防接缝边距）；
-  撤销/重做、变换、删除选择、换页、插入空间等其他变更走整体重录。
+  `eraseAtDocument` 擦除）只丢弃与其包围盒相交的瓦片（`recordBounds` 含 2 px 防接缝边距）。
+  0.9.16 起笔迹移动、缩放、删除选择和插入空间也保留未变笔迹的缓存，重录新旧包围盒的并集。
+  同时移动图片等对象时，额外更新场景版本，避免遗漏笔迹范围外的内容。撤销/重做和换页仍整体重录。
+  单块瓦片按文档顺序筛出相交笔迹，再与对象、文本按共享图层和 zOrder 排序。
 - `MainActivity.markPageContentChanged` 每次内容变化都会递增 `sceneContentRevision`（含笔迹）。
   `DryInkView` 在自己触发的加笔/擦除通知前后比较 `sceneRevision()`，只把这次笔迹引起的跳变吸收进
   `tileSceneRevision`；期间若被其他来源改动则整体重录。0.7.18 曾把它直接放进缓存键，导致每笔仍整体清空。

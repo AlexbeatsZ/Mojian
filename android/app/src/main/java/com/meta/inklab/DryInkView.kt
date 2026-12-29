@@ -13,6 +13,7 @@ import android.graphics.DashPathEffect
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
+import androidx.ink.brush.Brush
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.rendering.android.view.ViewStrokeRenderer
 import androidx.ink.strokes.MutableStrokeInputBatch
@@ -48,12 +49,54 @@ class DryInkView(context: Context) : View(context) {
         backgroundFormat = settings.backgroundFormat
     }
 
-    var shapePreview: Stroke? = null
-        set(value) { field=value; invalidate() }
+    // Keep only the latest endpoints between frames. No AndroidX mesh or sample
+    // batch is needed during a drag. Preview and commit use the same document units.
+    private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val previewPath = Path()
+    private var previewBrush: Brush? = null
+    private var previewKind = ShapeKind.LINE
+    private var previewStart = ShapePoint(0f, 0f)
+    private var previewEnd = previewStart
+
+    fun previewShape(kind: ShapeKind, start: ShapePoint, end: ShapePoint, brush: Brush) {
+        if (brush !== previewBrush) {
+            previewBrush = brush
+            previewPaint.color = brush.colorIntArgb
+            previewPaint.strokeWidth = brush.size
+        } else if (kind == previewKind && start == previewStart && end == previewEnd) return
+        previewKind = kind
+        previewStart = start
+        previewEnd = end
+        invalidate()
+    }
+
+    fun clearShapePreview() {
+        if (previewBrush == null) return
+        previewBrush = null
+        invalidate()
+    }
+
+    private fun drawShapePreview(canvas: Canvas) {
+        if (previewBrush == null) return
+        if (previewKind == ShapeKind.LINE) {
+            canvas.drawLine(previewStart.x, previewStart.y, previewEnd.x, previewEnd.y, previewPaint)
+            return
+        }
+        previewPath.rewind()
+        ShapeGeometry.points(previewKind, previewStart, previewEnd).forEachIndexed { index, point ->
+            if (index == 0) previewPath.moveTo(point.x, point.y) else previewPath.lineTo(point.x, point.y)
+        }
+        canvas.drawPath(previewPath, previewPaint)
+    }
+
     private val strokes = mutableListOf<Stroke>()
     var contentRevision = 0L
         private set
-    private class StrokeMetrics(val bounds: StrokeViewportBounds, val halfWidth: Float)
+    private class StrokeMetrics(val bounds: StrokeViewportBounds, val halfWidth: Float, val hasInputs: Boolean)
     private val strokeMetrics = IdentityHashMap<Stroke, StrokeMetrics>()
     private var cachedContentBottom = 0f
     var documentHistoryManaged = false
@@ -230,7 +273,10 @@ class DryInkView(context: Context) : View(context) {
 
     fun contentBottom(): Float = cachedContentBottom
 
-    fun contentBounds(): Sequence<StrokeViewportBounds> = strokes.asSequence().filter { !it.inputs.isEmpty() }.map(::boundsFor)
+    fun contentBounds(): Sequence<StrokeViewportBounds> = strokes.asSequence().mapNotNull { stroke ->
+        val metrics = strokeMetrics[stroke] ?: cacheMetrics(stroke)
+        if (metrics.hasInputs) metrics.bounds else null
+    }
 
     fun setViewport(matrix: Matrix) {
         documentToView.set(matrix)
@@ -416,9 +462,9 @@ class DryInkView(context: Context) : View(context) {
         if (count == 0) return 0
         editHistory.clear()
         strokes.removeAll(selectedStrokes)
+        val removed = selectedStrokes.toList()
         selectedStrokes.clear()
-        rebuildStrokeMetrics()
-        invalidate()
+        updateEditedStrokes(removed, emptyList())
         return count
     }
 
@@ -465,19 +511,10 @@ class DryInkView(context: Context) : View(context) {
                 removed++
             }
         }
-        if (removed > 0) {
-            val before = contentRevision
-            inkDrivenSceneChange {
-                contentRevision++
-                if ((erasedBounds?.bottom ?: 0f) >= cachedContentBottom) {
-                    cachedContentBottom = strokes.maxOfOrNull { boundsFor(it).bottom }?.coerceAtLeast(0f) ?: 0f
-                }
-                onContentChanged?.invoke()
-            }
-            erasedBounds?.let { tileContent.markLocal(before, contentRevision, it) }
-            invalidate()
+        erasedBounds?.let {
+            editHistory.clear()
+            finishLocalEdit(it, it)
         }
-        if (removed > 0) editHistory.clear()
         return removed
     }
 
@@ -522,8 +559,7 @@ class DryInkView(context: Context) : View(context) {
         for (index in strokes.indices) {
             replacements[strokes[index]]?.let { strokes[index] = it }
         }
-        rebuildStrokeMetrics()
-        invalidate()
+        updateEditedStrokes(replacements.keys, replacements.values)
     }
 
     fun renderBackgroundForExport(canvas: Canvas, documentMatrix: Matrix = documentToView, output: OutputAppearance = OutputAppearance()) {
@@ -652,7 +688,7 @@ class DryInkView(context: Context) : View(context) {
                 if (renderBackgroundInInkLayer) drawGrid(transformedCanvas)
                 drawScene(transformedCanvas, visible) { scope.drawStroke(it) }
             }
-            shapePreview?.let { scope.drawStroke(it) }
+            drawShapePreview(transformedCanvas)
             drawLasso(transformedCanvas)
             eraserCursor?.let { cursor ->
                 transformedCanvas.drawCircle(cursor.x, cursor.y, eraserRadius, eraserCursorPaint)
@@ -971,7 +1007,7 @@ class DryInkView(context: Context) : View(context) {
     }
 
     private fun cacheMetrics(stroke: Stroke): StrokeMetrics {
-        val metrics = StrokeMetrics(computeStrokeBounds(stroke), stroke.brush.size * 0.5f)
+        val metrics = StrokeMetrics(computeStrokeBounds(stroke), stroke.brush.size * 0.5f, !stroke.inputs.isEmpty())
         strokeMetrics[stroke] = metrics
         cachedContentBottom = maxOf(cachedContentBottom, metrics.bounds.bottom)
         return metrics
@@ -1087,7 +1123,28 @@ class DryInkView(context: Context) : View(context) {
         }
         selectedStrokes.clear()
         selectedStrokes.addAll(replacements.values)
-        rebuildStrokeMetrics()
+        updateEditedStrokes(replacements.keys, replacements.values)
+    }
+
+    private fun updateEditedStrokes(removed: Collection<Stroke>, added: Collection<Stroke>) {
+        if (removed.isEmpty()) return
+        val oldBounds = removed.asSequence().map(::boundsFor).reduce(ViewportSceneCache::union)
+        removed.forEach(strokeMetrics::remove)
+        var dirty = oldBounds
+        for (stroke in added) dirty = ViewportSceneCache.union(dirty, cacheMetrics(stroke).bounds)
+        finishLocalEdit(oldBounds, dirty)
+    }
+
+    private fun finishLocalEdit(oldBounds: StrokeViewportBounds, dirty: StrokeViewportBounds) {
+        // If a previous bottommost stroke moved up or disappeared, shrink the
+        // content extent using cached scalars only. Paper growth remains monotonic.
+        if (oldBounds.bottom >= cachedContentBottom) {
+            cachedContentBottom = strokes.maxOfOrNull { boundsFor(it).bottom }?.coerceAtLeast(0f) ?: 0f
+        }
+        val before = contentRevision
+        contentRevision++
+        tileContent.markLocal(before, contentRevision, dirty)
+        inkDrivenSceneChange { onContentChanged?.invoke() }
         invalidate()
     }
 }

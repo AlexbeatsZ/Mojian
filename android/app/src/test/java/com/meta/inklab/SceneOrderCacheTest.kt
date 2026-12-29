@@ -7,7 +7,7 @@ import org.junit.Test
 
 class SceneOrderCacheTest {
     @Test fun unchangedSceneReusesOrderButContentStrokeAndSourceChangesRebuild() {
-        val cache = SceneOrderCache<String>()
+        val cache = SceneOrderCache<List<String>>()
         val source = Any()
         var preparations = 0
         fun prepare() = listOf("scene-${++preparations}")
@@ -20,7 +20,7 @@ class SceneOrderCacheTest {
     }
 
     @Test fun failedPreparationDoesNotMarkTheNewRevisionAsCached() {
-        val cache = SceneOrderCache<String>()
+        val cache = SceneOrderCache<List<String>>()
         val source = Any()
         cache.get(source, 1, 1) { listOf("old") }
         assertThrows(IllegalStateException::class.java) { cache.get(source, 2, 1) { error("failed") } }

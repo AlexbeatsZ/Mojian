@@ -479,7 +479,7 @@ class MainActivity : Activity() {
         if(!workspaceLoaded) return
         saveBoundPageSession(flush = false)
         if(contentDirty) return
-        if(selectIncomingNote(intent.data)) { persistWorkspacePreferences(saveLibrary = false);renderWorkspace() }
+        if(selectIncomingNote(intent.data)) { persistWorkspacePreferences();renderWorkspace() }
     }
 
     private fun selectIncomingNote(uri: Uri?): Boolean =
@@ -492,7 +492,11 @@ class MainActivity : Activity() {
     private val pageWrites = PageWriteQueue()
     private var contentDirtySince = 0L
     private val saveSharedContent: Runnable = Runnable {
-        if (contentDirty && activeStrokes.isNotEmpty() &&
+        // A snapped stroke has already left activeStrokes. Explicit shapes and
+        // selection gestures also own the canvas without a wet ink stroke.
+        val drawing = activeStrokes.isNotEmpty() || shapePointerId != null || pressurePointerId != null ||
+            (::paperContainer.isInitialized && paperContainer.hasActivePointerSequence)
+        if (contentDirty && drawing &&
             PageSavePolicy.deferForActiveStroke(contentDirtySince, android.os.SystemClock.uptimeMillis())) {
             mainHandler.postDelayed(saveSharedContent, PageSavePolicy.ACTIVE_STROKE_RETRY_MS)
         } else persistGeneratedShapes(flush=false)
@@ -973,7 +977,7 @@ class MainActivity : Activity() {
         if (entry.isPage && page != null && notebookLibrary.openPage(page.page.id)) {
             notebookLibrary.selectManagementFolder(page.folder.id)
             clearContentSelection()
-            persistWorkspacePreferences(saveLibrary = false)
+            persistWorkspacePreferences()
             renderWorkspace()
             workspaceChrome.dismissDrawer()
         } else showConflictDialog(entry)
@@ -1086,7 +1090,7 @@ class MainActivity : Activity() {
     private fun showNativeSyncOptions() {
         runCatching {
             WorkspaceSyncOptionsDialog(this, chromePalette, pageContentRepository.root, nativeSyncStatus) { configuration, destination ->
-                if (!saveBoundPageSession() || !persistWorkspacePreferences()) return@WorkspaceSyncOptionsDialog
+                if (!saveBoundPageSession() || !persistWorkspacePreferences(saveLibrary = true)) return@WorkspaceSyncOptionsDialog
                 val source = pageContentRepository.root
                 val progress = chromePalette.dialog(this)
                     .setView(LinearLayout(this).apply {
@@ -1568,7 +1572,7 @@ class MainActivity : Activity() {
             else if (direction < 0) pages.lastIndex else 0
         notebookLibrary.openPage(pages[next].id)
         notebookLibrary.selectManagementFolder(folder.id)
-        persistWorkspacePreferences(saveLibrary = false)
+        persistWorkspacePreferences()
         renderWorkspace()
     }
 
@@ -1648,7 +1652,7 @@ class MainActivity : Activity() {
         }
         return when (actionId) {
             "file:backstage" -> { showBackstage(); true }
-            "file:save" -> { if (saveBoundPageSession() && persistWorkspacePreferences()) Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show(); true }
+            "file:save" -> { if (saveBoundPageSession() && persistWorkspacePreferences(saveLibrary = true)) Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show(); true }
             "file:export-page-pdf" -> {
                 if (saveBoundPageSession()) {
                     exports.startOutput(exportSelection(ExportScope.PAGE), pageContentRepository, appearancePreferences)
@@ -2274,7 +2278,7 @@ class MainActivity : Activity() {
             .apply()
     }
 
-    private fun persistWorkspacePreferences(saveLibrary: Boolean = true): Boolean {
+    private fun persistWorkspacePreferences(saveLibrary: Boolean = false): Boolean {
         var libraryChanged = false
         if(saveLibrary && ::pageContentRepository.isInitialized && pageContentRepository.isShared) {
             try { libraryChanged = pageContentRepository.saveLibrary(notebookLibrary) }
@@ -3366,7 +3370,7 @@ class MainActivity : Activity() {
                 addView(addPageButton, toolbarTarget())
                 addView(commandButton("collapse", "全部折叠", false) {
                     notebookLibrary.notebooks.forEach { book -> book.expanded = false; book.allSections().forEach { it.expanded = false } }
-                    persistWorkspacePreferences(saveLibrary = false)
+                    persistWorkspacePreferences()
                     renderSections()
                 }, toolbarTarget())
             }, LinearLayout.LayoutParams(MATCH, toolbarTargetSize + dp(6)))
@@ -3459,18 +3463,19 @@ class MainActivity : Activity() {
                     tagLayer.translateSelection(deltaX, deltaY)
                     textInputLayer.translateSelection(deltaX, deltaY)
                     insertContentLayer.translateSelection(deltaX, deltaY)
+                    invalidateMovingObjects()
                 }
                 onScaleSelection = { anchorX, anchorY, factorX, factorY ->
                     dryInkView.scaleSelection(anchorX, anchorY, factorX, factorY)
                     tagLayer.scaleSelection(anchorX, anchorY, factorX, factorY)
                     textInputLayer.scaleSelection(anchorX, anchorY, factorX, factorY)
                     insertContentLayer.scaleSelection(anchorX, anchorY, factorX, factorY)
+                    invalidateMovingObjects()
                 }
                 onTransformFinished = {
                     insertContentLayer.finishSelectionTransform()
                     pageHistory.end()
                     expandPageIfNeeded()
-                    saveBoundPageSession()
                     renderToolDetails()
                 }
                 selectedContentHitTest = ::selectedContentHitAt
@@ -3624,7 +3629,7 @@ class MainActivity : Activity() {
             floatingZoomLock = commandButton(if (zoomLocked) "lock_closed" else "lock_open", if (zoomLocked) "解锁缩放" else "锁定缩放", zoomLocked) {
                 revealFloatingZoom()
                 zoomLocked = !zoomLocked
-                persistWorkspacePreferences(saveLibrary = false)
+                persistWorkspacePreferences()
                 refreshViewRibbonState()
             }.also { addView(it, toolbarTarget()) }
         }
@@ -3714,7 +3719,7 @@ class MainActivity : Activity() {
     private fun enterSplitView() {
         val current = notebookLibrary.captureLocation()
         if (!splitViewState.enter(current)) return
-        saveBoundPageSession()
+        saveBoundPageSession(flush = false)
         rightPageHost.visibility = View.VISIBLE
         splitDivider.visibility = View.VISIBLE
         showSplitFocusPulse()
@@ -3903,12 +3908,12 @@ class MainActivity : Activity() {
                 folder.id == notebookLibrary.selectedFolderId, folder.expanded.takeIf { hasContents },
                 click = {
                     notebookLibrary.selectManagementFolder(folder.id)
-                    persistWorkspacePreferences(saveLibrary = false)
+                    persistWorkspacePreferences()
                     renderSections()
                 },
                 toggle = {
                     folder.expanded = !folder.expanded
-                    persistWorkspacePreferences(saveLibrary = false)
+                    persistWorkspacePreferences()
                     renderSections()
                 })
             directoryTree.bindRow(folderRow, SectionRowTag(folder.notebook.id, folder.id), { !editorPages.isLoading }) {
@@ -3923,7 +3928,7 @@ class MainActivity : Activity() {
                     click = {
                         notebookLibrary.selectManagementFolder(folder.id)
                         notebookLibrary.openPage(page.id)
-                        persistWorkspacePreferences(saveLibrary = false)
+                        persistWorkspacePreferences()
                         renderPages()
                         workspaceChrome.dismissDrawer()
                     }, toggle = {})
@@ -4322,7 +4327,7 @@ class MainActivity : Activity() {
                 insertContentLayer.currentDocument()?.let { document ->
                     notebookLibrary.findPage(document.pageId)?.let { document.notebookId = it.folder.notebook.id }
                 }
-                persistWorkspacePreferences(saveLibrary = false)
+                persistWorkspacePreferences()
                 persistPageViewSettings(saveLibrary = false)
             }
             renderPages()
@@ -4553,7 +4558,7 @@ class MainActivity : Activity() {
     }
 
     private fun configureSharedScene(document: PageInsertDocument?) {
-        val orderCache = SceneOrderCache<Any>()
+        val layerCache = SceneOrderCache<SharedSceneComposer.TileLayers<Any>>()
         insertContentLayer.sceneComposed=document!=null
         textInputLayer.sceneComposed=document!=null
         textInputLayer.contentVisible={ id -> document?.let { doc ->
@@ -4563,29 +4568,27 @@ class MainActivity : Activity() {
         dryInkView.sceneRevision={ sceneContentRevision }
         dryInkView.sceneRenderer=if(document==null) null else { canvas,strokes,draw ->
             val source=document.sharedSource
-            val ordered = orderCache.get(source, sceneContentRevision, dryInkView.contentRevision) {
-                val objects=SharedWorkspaceCodec.items(source.optJSONArray("objects")).associateBy { it.optString("id") }
-                val textItems=SharedWorkspaceCodec.items(source.optJSONArray("textItems")).associateBy { it.optString("id") }
-                val entries=mutableListOf<SharedSceneComposer.Item<Any>>()
-                document.objects.forEach { item ->
-                    val metadata=objects[item.id] ?: JSONObject().put("isPageBackground",item is InsertObject.Image && item.pageBackground)
-                    entries+=SharedSceneComposer.Item(item,metadata)
-                }
-                dryInkView.snapshotStrokes().forEach { stroke ->
-                    val metadata=SharedStrokeCodec.metadata(stroke) ?: JSONObject()
-                    entries+=SharedSceneComposer.Item(stroke,metadata,SharedStrokeCodec.visible(stroke))
-                }
-                textInputLayer.sceneEditorIds().forEach { id ->
-                    entries+=SharedSceneComposer.Item(id,textItems[id] ?: JSONObject())
-                }
-                SharedSceneComposer.ordered(source,entries)
+            val layers = layerCache.get(source, sceneContentRevision, dryInkView.contentRevision) {
+                val objects = SharedWorkspaceCodec.items(source.optJSONArray("objects")).associateBy { it.optString("id") }
+                val textItems = SharedWorkspaceCodec.items(source.optJSONArray("textItems")).associateBy { it.optString("id") }
+                SharedSceneComposer.TileLayers<Any>(
+                    document.objects.map { item ->
+                        val metadata = objects[item.id] ?: JSONObject().put("isPageBackground", item is InsertObject.Image && item.pageBackground)
+                        SharedSceneComposer.Item(item, metadata)
+                    },
+                    textInputLayer.sceneEditorIds().map { id ->
+                        SharedSceneComposer.Item(id, textItems[id] ?: JSONObject())
+                    },
+                )
             }
-            val visibleStrokes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<androidx.ink.strokes.Stroke, Boolean>())
-            visibleStrokes.addAll(strokes)
+            // DryInkView has already culled the immutable strokes to the recording bounds.
+            val ordered = layers.orderedTile(source, strokes) { stroke ->
+                SharedSceneComposer.Item(stroke, SharedStrokeCodec.metadata(stroke) ?: JSONObject(), SharedStrokeCodec.visible(stroke))
+            }
             ordered.forEach { item ->
                 when(item) {
                     is InsertObject -> insertContentLayer.renderSceneObject(canvas,item, includeCropPreview = true)
-                    is androidx.ink.strokes.Stroke -> if (item in visibleStrokes) draw(item)
+                    is androidx.ink.strokes.Stroke -> draw(item)
                     is String -> textInputLayer.renderForExport(canvas,android.graphics.Matrix(),onlyId=item)
                 }
             }
@@ -4989,7 +4992,8 @@ class MainActivity : Activity() {
                         { "${it + 25}%" },
                     ) {
                         panoramaSensitivity = ((it + 25) / 100f).coerceIn(MINIMUM_PANORAMA_SENSITIVITY, MAXIMUM_PANORAMA_SENSITIVITY)
-                        persistWorkspacePreferences()
+                        getSharedPreferences(OPTIONS_PREFERENCES, MODE_PRIVATE).edit()
+                            .putFloat(KEY_PANORAMA_SENSITIVITY, panoramaSensitivity).apply()
                     },
                     LinearLayout.LayoutParams(MATCH, WRAP),
                 )
@@ -5288,19 +5292,24 @@ class MainActivity : Activity() {
         syncPressureEraserWithTool()
     }
 
-    private fun updateShapePreview(kind: ShapeKind) {
-        val preset = shapePreset ?: return
+    private fun currentShapeBrush(): Brush? {
+        shapeBrush?.let { return it }
+        val preset = shapePreset ?: return null
         val opacity = if (preset.kind == DrawingToolKind.HIGHLIGHTER) preset.opacityPercent else 100
-        val brush = shapeBrush ?: ShapeStrokeCodec.brush(preset.color, preset.widthMm, opacity, displayColor(preset.color)).also { shapeBrush = it }
-        dryInkView.shapePreview = ShapeStrokeCodec.create(ShapeGeometry.points(kind,shapeStart,shapeEnd),brush)
+        return ShapeStrokeCodec.brush(preset.color, preset.widthMm, opacity, displayColor(preset.color)).also { shapeBrush = it }
+    }
+
+    private fun updateShapePreview(kind: ShapeKind) {
+        dryInkView.previewShape(kind, shapeStart, shapeEnd, currentShapeBrush() ?: return)
     }
 
     private fun commitShape(kind: ShapeKind) {
         if (kotlin.math.hypot(shapeEnd.x-shapeStart.x,shapeEnd.y-shapeStart.y)<2f) return
-        updateShapePreview(kind)
-        dryInkView.shapePreview?.let { dryInkView.addStrokes(listOf(it)) }
-        dryInkView.shapePreview = null
-        saveBoundPageSession()
+        // UP may differ from the last rendered MOVE. Build one editable stroke at
+        // the actual endpoint. addStrokes already records history and schedules autosave.
+        val brush = currentShapeBrush() ?: return
+        val stroke = ShapeStrokeCodec.create(ShapeGeometry.points(kind, shapeStart, shapeEnd), brush)
+        dryInkView.addStrokes(listOf(stroke))
     }
 
     private fun cancelShapeGesture() {
@@ -5309,7 +5318,7 @@ class MainActivity : Activity() {
         shapePointerId=null
         shapePreset=null
         shapeBrush=null
-        if (::dryInkView.isInitialized) dryInkView.shapePreview=null
+        if (::dryInkView.isInitialized) dryInkView.clearShapePreview()
     }
 
     private fun handleShapePointer(event: MotionEvent): Boolean {
@@ -6135,7 +6144,6 @@ class MainActivity : Activity() {
                 textInputLayer.deleteSelection() +
                 insertContentLayer.deleteSelection()
         }
-        saveBoundPageSession()
         selectionOverlay.invalidate()
         return removed
     }
@@ -6158,7 +6166,7 @@ class MainActivity : Activity() {
     private fun toggleSectionPane() {
         if (workspaceChrome.toggleDrawer()) return
         sectionPaneVisible = !sectionPaneVisible
-        persistWorkspacePreferences(saveLibrary = false)
+        persistWorkspacePreferences()
         applyChromeVisibility()
     }
 
@@ -6222,7 +6230,7 @@ class MainActivity : Activity() {
         persistPageViewSettings()
         if (!workspaceLoaded) return
         applySelectedPageAppearance()
-        persistWorkspacePreferences(saveLibrary = false)
+        persistWorkspacePreferences()
     }
 
     private fun ensureA4Capacity(page: NotePage? = workspace.selectedPage()): Boolean {
@@ -7028,6 +7036,15 @@ class MainActivity : Activity() {
     private fun pasteInsertionPoint(): DocumentPoint = textInputLayer.pasteInsertionPoint()
         ?: viewport.viewToDocument(dp(34).toFloat(), dp(68).toFloat()).let { DocumentPoint(it.x, it.y) }
 
+    private fun invalidateMovingObjects() {
+        // InsertContentLayer reports the edit only at gesture end. During a mixed drag
+        // the image can extend beyond the ink tiles, so refresh the composed scene too.
+        if (insertContentLayer.selectedCount() > 0) {
+            sceneContentRevision++
+            dryInkView.invalidate()
+        }
+    }
+
     private fun beginSelectionMove() {
         if (insertContentLayer.currentDocument() == null) return
         val bounds = RectF(combinedSelectionBounds() ?: return).apply { inset(-2f, -2f) }
@@ -7085,7 +7102,6 @@ class MainActivity : Activity() {
                 insertContentLayer.appendSelectedObjects(objects)
             }
             expandPageIfNeeded()
-            saveBoundPageSession()
             updateSelectionInteraction()
         } catch (error: Exception) {
             Toast.makeText(this, "粘贴失败：${error.message}", Toast.LENGTH_SHORT).show()
@@ -7302,7 +7318,7 @@ class MainActivity : Activity() {
                                             refreshInactiveSplitPreview()
                                         }
                                     }
-                                    persistWorkspacePreferences(saveLibrary = false)
+                                    persistWorkspacePreferences()
                                     persistPageViewSettings(saveLibrary = false)
                                     renderWorkspace()
                                     nativeSyncController.localSaved()
@@ -7758,7 +7774,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "链接的笔记已不存在", Toast.LENGTH_SHORT).show()
             return
         }
-        persistWorkspacePreferences(saveLibrary = false)
+        persistWorkspacePreferences()
         renderWorkspace()
     }
 

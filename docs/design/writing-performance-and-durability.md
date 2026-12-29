@@ -1,5 +1,30 @@
 # Writing performance and durability
 
+## Android shape and selection latency (0.9.16, 2026-12-29)
+
+On liuqin, saves of a roughly 91 MB page took 2.1–2.9 seconds. The former shape
+commit ran on the input thread and waited for all queued writes, even when a previous
+write was still running. Both the explicit line tool and hold-to-straighten use this path.
+
+Let the content change callbacks schedule the same 2 s idle / 20 s maximum delay as
+freehand for shapes, selection transforms, deletes and paste. Defer a pending snapshot
+during pointer input up to the existing deadline. A snapped line has no wet stroke.
+Keep the pause timeout, page-switch worker barrier and explicit save/export barriers.
+An abrupt process loss can still lose edits since the previous save. Local preference
+changes must not publish a library. Moving the sensitivity slider writes only its key.
+
+The preview holds the latest endpoints and a per-gesture brush. Draw lines directly,
+use a reusable path for other shapes and construct the editable stroke from UP.
+The scene renderer receives strokes in document order, already culled to the tile.
+Sort only those alongside the cached object and text entries. The stable input order
+is objects, ink, text. Never cache the first tile's visible strokes as the whole page.
+
+Run StraightenedWidthIntegrationTest.verifyBusyQueue and verifyHold on isolated views.
+DryInkTileLifecycleIntegrationTest.measureDensePage times append and RenderNode recording
+on a synthetic page with 17,400 two-point strokes. Discard five warmups and report 20
+samples. This excludes pen hardware, GPU presentation, history capture and page I/O.
+The device results are in the December log.
+
 ## Android automatic page growth (0.9.15, 2026-12-29)
 
 On liuqin the 0.9.14 pen-up handoff entered a full library save. The ANR trace caught
