@@ -9,7 +9,7 @@
 
 # Current State
 
-- **Android 0.9.16/code67（2026-12-29，已签名，平板待安装）**：图形和选区操作复用书写防抖保存，手势完成时不要等待写入队列。重绘只对当前区域的笔迹排序。见 writing-performance-and-durability.md 和十二月日志。
+- **Android 0.9.16/code67（2026-12-29，已原位安装至 liuqin）**：图形和选区操作复用书写防抖保存，手势完成时不要等待写入队列。重绘只对当前区域的笔迹排序。见 writing-performance-and-durability.md 和十二月日志。
 
 - **Android 0.9.15/code66（2026-12-29，仅 liuqin）**：书写自动扩页随笔迹在后台一次写入。落笔完成回调不得调用整库保存。见 writing-performance-and-durability.md 和十二月日志。
 
