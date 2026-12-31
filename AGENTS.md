@@ -9,6 +9,8 @@
 
 # Current State
 
+- **macOS 0.4.2/code13（2026-12-31，已原位更新）**：打开已启用同步的笔记库时按服务器、工作区和设备 ID 自动同步。路径只用于查找私有连接配置，不把路径、磁盘或 inode 绑定到同步身份。见 macos-sync.md 和十二月日志。
+
 - **Android 0.9.17/code68（2026-12-29，仅 liuqin 原位升级）**：缩放条仅由缩放意图触发，平移和页面绑定不显示。同步探测仅记日志。普通笔迹编辑保留文字和对象索引。见 material-expressive.md、writing-performance-and-durability.md 及十二月日志。锁屏下未验收前台和实体笔。
 
 - **Android 0.9.16/code67（2026-12-29，已原位安装至 liuqin）**：图形和选区操作复用书写防抖保存，手势完成时不要等待写入队列。重绘只对当前区域的笔迹排序。见 writing-performance-and-durability.md 和十二月日志。

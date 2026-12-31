@@ -120,10 +120,9 @@ public final class CanonicalStore: @unchecked Sendable {
 
     private func checkOwnership() throws {
         if let authorization {
+            try authorization.validate(at: root)
             let saved = try checked(Self.syncMetadata + "/device.json")
             guard try WorkspacePaths.identity(saved)?.isRegular == true,
-                  try MacWorkspaceAuthorization(root: root, endpoint: authorization.endpoint, workspaceId: authorization.workspaceId,
-                                                deviceId: authorization.deviceId) == authorization,
                   try JSONDecoder().decode(MacWorkspaceAuthorization.self, from: Data(contentsOf: saved)) == authorization else {
                 throw MojianError.invalid("此笔记库未在本机启用同步写入")
             }
@@ -184,10 +183,7 @@ public final class CanonicalStore: @unchecked Sendable {
                 throw MojianError.invalid("只有本机可写笔记库可以恢复目录事务")
             }
             let device = try JSONDecoder().decode(MacWorkspaceAuthorization.self, from: Data(contentsOf: saved))
-            guard try MacWorkspaceAuthorization(root: root, endpoint: device.endpoint, workspaceId: device.workspaceId,
-                                                deviceId: device.deviceId) == device else {
-                throw MojianError.invalid("同步身份不属于待恢复的笔记库")
-            }
+            try device.validate(at: root)
         }
         let descriptor = try lock(root)
         defer { unlock(descriptor) }

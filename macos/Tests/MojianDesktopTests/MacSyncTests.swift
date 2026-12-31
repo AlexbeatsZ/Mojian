@@ -528,7 +528,32 @@ final class MacSyncTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: incomingPath.path))
     }
 
-    func testCopiedDeviceIdentityAndDuplicateWriterAreRejected() async throws {
+    func testLegacyReceiptReopensAfterRemountWithoutRewritingDevice() async throws {
+        let (server, roots) = try setup()
+        let root = roots[0], receipt = root.appendingPathComponent(metadata + "/device.json")
+        do {
+            let sync = try engine(server, root: root)
+            try await sync.activate()
+        }
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receipt)) as? [String: Any])
+        XCTAssertEqual(Set(saved.keys), ["endpoint", "workspaceId", "deviceId"])
+        saved["rootPath"] = root.path
+        saved["volume"] = 0
+        saved["inode"] = try fm.attributesOfItem(atPath: root.path)[.systemFileNumber]
+        let legacy = try JSONSerialization.data(withJSONObject: saved)
+        try legacy.write(to: receipt, options: .atomic)
+        try setPage("offline edit", root: root)
+        let reopened = try engine(server, root: root, restart: true)
+        let auth = await reopened.authorization
+        XCTAssertEqual(auth?.deviceId, saved["deviceId"] as? String)
+        let store = try CanonicalStore(root: root, synchronization: try XCTUnwrap(auth))
+        XCTAssertFalse(store.readOnly)
+        let result = try await reopened.synchronize()
+        XCTAssertEqual(result.uploaded, 1)
+        XCTAssertEqual(try Data(contentsOf: receipt), legacy)
+    }
+
+    func testConfiguredCopySyncsAndDuplicateWriterIsRejected() async throws {
         let (server, roots) = try setup()
         let root = roots[0]
         let sync = try engine(server, root: root)
@@ -536,7 +561,13 @@ final class MacSyncTests: XCTestCase {
         XCTAssertThrowsError(try engine(server, root: root))
         let clone = temp.appendingPathComponent("clone")
         try fm.copyItem(at: root, to: clone)
-        XCTAssertThrowsError(try engine(server, root: clone, restart: true))
+        let copy = try engine(server, root: clone, restart: true)
+        let originalDevice = await sync.authorization, copiedDevice = await copy.authorization
+        XCTAssertEqual(originalDevice, copiedDevice)
+        _ = try server.request(Bool.self, "update", text: "server edit")
+        _ = try await copy.synchronize()
+        XCTAssertEqual(try pageText(clone), "server edit")
+        XCTAssertEqual(try pageText(root), "initial")
     }
 
     func testSharedJsonMergeFixturesMatchContract() throws {

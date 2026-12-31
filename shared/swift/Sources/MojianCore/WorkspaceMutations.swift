@@ -62,28 +62,25 @@ public final class WorkspaceMutations: @unchecked Sendable {
     }
 }
 
-/// Device authorization is checked against the receipt persisted by the explicitly activated
-/// sync client and against the current directory's path and filesystem identity.
+/// Sync follows the configured service, workspace and device. Codable ignores the obsolete
+/// rootPath, volume and inode fields in existing receipts without rewriting them.
 public struct MacWorkspaceAuthorization: Codable, Equatable, Sendable {
-    public let rootPath: String
-    public let volume: UInt64
-    public let inode: UInt64
     public let endpoint: String
     public let workspaceId: String
     public let deviceId: String
 
     public init(root: URL, endpoint: String, workspaceId: String, deviceId: String) throws {
-        let root = try CanonicalStore.validateSynchronizedRoot(root)
-        guard !endpoint.isEmpty, !workspaceId.isEmpty, !deviceId.isEmpty,
-              let identity = try WorkspacePaths.identity(root), identity.isDirectory else {
-            throw MojianError.invalid("同步笔记库授权无效")
-        }
-        rootPath = root.path
-        volume = identity.volume
-        inode = identity.inode
         self.endpoint = endpoint
         self.workspaceId = workspaceId
         self.deviceId = deviceId
+        try validate(at: root)
+    }
+
+    func validate(at root: URL) throws {
+        _ = try CanonicalStore.validateSynchronizedRoot(root)
+        guard !endpoint.isEmpty, !workspaceId.isEmpty, !deviceId.isEmpty else {
+            throw MojianError.invalid("同步笔记库授权无效")
+        }
     }
 }
 

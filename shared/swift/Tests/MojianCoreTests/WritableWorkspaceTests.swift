@@ -153,7 +153,7 @@ final class WritableWorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.assetURL("file.bin", document: written)), Data([2]))
     }
 
-    func testActivationRequiresPersistedMatchingDeviceAndRejectsCloneAndSymlinks() throws {
+    func testActivationFollowsPersistedDeviceAcrossCopiesAndRejectsSymlinks() throws {
         let base = try scratch(), root = base.appendingPathComponent("library")
         do { _ = try CanonicalStore(root: root, create: true) }
         try fm.removeItem(at: root.appendingPathComponent(".mojian-macos-library"))
@@ -167,7 +167,11 @@ final class WritableWorkspaceTests: XCTestCase {
         try synced.saveLibrary([folder("编辑")])
         let copy = base.appendingPathComponent("copy")
         try fm.copyItem(at: root, to: copy)
-        XCTAssertThrowsError(try CanonicalStore(root: copy, writable: true, synchronization: authorization))
+        let other = try MacWorkspaceAuthorization(root: copy, endpoint: authorization.endpoint,
+                                                  workspaceId: authorization.workspaceId, deviceId: "other")
+        XCTAssertThrowsError(try CanonicalStore(root: copy, writable: true, synchronization: other))
+        let copied = try CanonicalStore(root: copy, writable: true, synchronization: authorization)
+        XCTAssertFalse(copied.readOnly)
         let alias = base.appendingPathComponent("link")
         try fm.createSymbolicLink(at: alias, withDestinationURL: root)
         XCTAssertThrowsError(try CanonicalStore(root: alias, writable: true, synchronization: authorization))

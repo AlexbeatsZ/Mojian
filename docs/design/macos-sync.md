@@ -12,7 +12,12 @@ The File menu imports a connection JSON through `连接同步服务…` and asks
 An existing connection without a `mode` is also pending. Upgrading or opening a library with an
 existing receive-only configuration does not resume network checks or authorize writes. The
 pending connection has its own `启用双向同步…` action. Existing activated connections require
-their own verified `device.json` and checkpoint, bound to the canonical root, endpoint and workspace.
+a matching `device.json` and checkpoint. From 0.4.2, sync identity consists of the configured
+endpoint, workspace ID and device ID. Opening an enabled library starts synchronization automatically.
+Ignore legacy root paths, mount device numbers and directory inodes without rewriting the receipt.
+A copy may use the same identity when configured for the same service and workspace. Users choose
+the connection for each copy. Connection credentials remain outside the library and are looked up
+by canonical path. The lock still excludes simultaneous writers to the same folder.
 
 Activation accepts a dedicated v3 Mac library. It refuses paths through symlinks, Syncthing-managed
 trees, copies carrying another client's native workspace or sync state, archive staging libraries

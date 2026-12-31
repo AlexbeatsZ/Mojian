@@ -103,7 +103,7 @@ actor MacSync {
                 let expected = try MacWorkspaceAuthorization(root: self.root, endpoint: configuration.endpoint,
                                                              workspaceId: configuration.workspaceId, deviceId: device.deviceId)
                 guard device == expected, MacSyncFiles.validID(device.deviceId), checkpoint != nil else {
-                    throw MojianError.invalid("此同步身份不属于当前笔记库")
+                    throw MojianError.invalid("同步设备记录与连接配置不一致，或缺少同步检查点")
                 }
                 deviceAuthorization = device
             }
